@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#15120f" />
+    <title>地下城冒险：勇者传说 · V1.0</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="grain" aria-hidden="true"></div>
+
+    <div id="app">
+      <header id="topbar" class="topbar hidden">
+        <div class="brand">
+          <div class="brand-mark">勇</div>
+          <div>
+            <div class="brand-title">地下城冒险</div>
+            <div class="brand-sub">勇者传说 · V1.0</div>
+          </div>
+        </div>
+        <div class="top-stats">
+          <span id="topName">冒险者</span>
+          <span class="divider"></span>
+          <span>Lv <b id="topLevel">1</b></span>
+          <span class="gold">金 <b id="topGold">0</b></span>
+        </div>
+        <nav class="topnav">
+          <button data-nav="hall" class="nav-btn active">大厅</button>
+          <button data-nav="formation" class="nav-btn">编队</button>
+          <button data-nav="gear" class="nav-btn">装备</button>
+          <button id="btnReset" class="nav-btn ghost">重开</button>
+        </nav>
+      </header>
+
+      <main>
+        <section id="screen-title" class="screen active">
+          <div class="title-layout">
+            <div class="title-copy">
+              <div class="eyebrow">HTML5 PLAYABLE PROTOTYPE</div>
+              <h1>地下城冒险<br /><span>勇者传说</span></h1>
+              <p class="title-desc">
+                基于详细版策划案的 V1.0 可运行切片：2 个职业、4 人队伍、1 座地下城、5 类房间、基础装备与本地存档。
+              </p>
+              <div class="title-actions">
+                <button id="btnContinue" class="primary large">继续冒险</button>
+                <button id="btnNew" class="secondary large">新的旅程</button>
+              </div>
+              <div class="title-note">无需联网 · 自动保存在本机浏览器</div>
+            </div>
+            <div class="title-art" aria-hidden="true">
+              <div class="arch arch-one"></div>
+              <div class="arch arch-two"></div>
+              <div class="sigil">勇</div>
+              <div class="torch torch-left"></div>
+              <div class="torch torch-right"></div>
+              <div class="floor-line"></div>
+            </div>
+          </div>
+        </section>
+
+        <section id="screen-hall" class="screen">
+          <div class="page-head split">
+            <div>
+              <div class="eyebrow">ADVENTURER HALL</div>
+              <h2>冒险者大厅</h2>
+              <p>整理队伍，强化装备，然后进入灰烬地窖。</p>
+            </div>
+            <div class="seal-card">
+              <div class="seal">灰</div>
+              <div>
+                <b>当前目标</b>
+                <span>通关灰烬地窖</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="hall-grid">
+            <div class="panel team-panel">
+              <div class="panel-head">
+                <h3>出战队伍</h3>
+                <button class="text-btn" data-nav="formation">调整编队</button>
+              </div>
+              <div id="hallTeam" class="team-grid"></div>
+            </div>
+
+            <div class="panel dungeon-panel">
+              <div class="panel-head">
+                <h3>地下城</h3>
+                <span class="pill">普通</span>
+              </div>
+              <div class="dungeon-name">灰烬地窖</div>
+              <p>废弃教堂下方的古代墓室，深渊腐蚀正在扩散。</p>
+              <ul class="mini-list">
+                <li>5 个房间</li>
+                <li>推荐等级 1</li>
+                <li>奖励：金币 / 装备 / 经验</li>
+              </ul>
+              <button id="btnStartRun" class="primary block">开始探索</button>
+            </div>
+          </div>
+
+          <div class="panel ledger">
+            <div class="panel-head"><h3>冒险记录</h3></div>
+            <div class="ledger-grid">
+              <div><span>探索次数</span><b id="statRuns">0</b></div>
+              <div><span>通关次数</span><b id="statWins">0</b></div>
+              <div><span>当前等级</span><b id="statLevel">1</b></div>
+              <div><span>背包数量</span><b id="statBag">0</b></div>
+            </div>
+          </div>
+        </section>
+
+        <section id="screen-formation" class="screen">
+          <div class="page-head">
+            <div class="eyebrow">FORMATION</div>
+            <h2>队伍编成</h2>
+            <p>先点击阵位，再从右侧选择角色。前排角色更容易成为敌人目标。</p>
+          </div>
+
+          <div class="formation-grid">
+            <div class="panel">
+              <div class="panel-head"><h3>阵位</h3><span class="small">4 人上阵</span></div>
+              <div id="formationSlots" class="formation-slots"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-head"><h3>角色名册</h3><span class="small">点击指派</span></div>
+              <div id="rosterList" class="roster-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <section id="screen-gear" class="screen">
+          <div class="page-head">
+            <div class="eyebrow">EQUIPMENT</div>
+            <h2>装备工坊</h2>
+            <p>选择角色和装备，进行穿戴或强化。V1.0 强化上限为 +5。</p>
+          </div>
+
+          <div class="gear-layout">
+            <div class="panel">
+              <div class="panel-head"><h3>角色</h3></div>
+              <div id="gearHeroTabs" class="gear-hero-tabs"></div>
+              <div class="panel-head spaced"><h3>已装备</h3></div>
+              <div id="gearSlots" class="gear-slots"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-head"><h3>背包</h3><span id="bagCount" class="small">0 件</span></div>
+              <div id="gearInventory" class="inventory-list"></div>
+              <div id="gearDetail" class="gear-detail empty">选择一件装备查看详情</div>
+            </div>
+          </div>
+        </section>
+
+        <section id="screen-dungeon" class="screen">
+          <div class="page-head split">
+            <div>
+              <div class="eyebrow">DUNGEON RUN</div>
+              <h2>灰烬地窖</h2>
+              <p id="runHint">选择一个房间进入。清空全部房间即可通关。</p>
+            </div>
+            <div class="run-meter">
+              <span>探索度</span>
+              <b id="runExploration">0%</b>
+              <div class="meter"><i id="runExplorationBar"></i></div>
+            </div>
+          </div>
+
+          <div class="dungeon-layout">
+            <div class="panel">
+              <div class="panel-head"><h3>房间路线</h3></div>
+              <div id="roomList" class="room-list"></div>
+            </div>
+            <div class="panel room-detail">
+              <div id="roomPanel" class="room-panel"></div>
+            </div>
+          </div>
+        </section>
+
+        <section id="screen-battle" class="screen">
+          <div class="battle-head">
+            <div>
+              <div class="eyebrow">LIVE COMBAT</div>
+              <h2 id="battleRoomName">战斗</h2>
+            </div>
+            <div class="battle-clock">战斗时间 <b id="battleTime">0.0</b>s</div>
+          </div>
+
+          <div class="arena">
+            <div class="arena-side hero-side">
+              <div class="side-label">远征队</div>
+              <div id="heroUnits" class="unit-row"></div>
+            </div>
+            <div class="arena-divider">
+              <span>VS</span>
+            </div>
+            <div class="arena-side enemy-side">
+              <div class="side-label">腐蚀造物</div>
+              <div id="enemyUnits" class="unit-row"></div>
+            </div>
+            <div id="floatLayer" class="float-layer" aria-hidden="true"></div>
+          </div>
+
+          <div class="battle-bottom">
+            <div class="panel command-panel">
+              <div class="panel-head">
+                <h3>指令</h3>
+                <span id="activeHeroLabel" class="small">选择角色</span>
+              </div>
+              <div id="skillButtons" class="skill-buttons"></div>
+            </div>
+            <div class="panel log-panel">
+              <div class="panel-head"><h3>战斗记录</h3></div>
+              <div id="battleLog" class="battle-log"></div>
+            </div>
+          </div>
+        </section>
+
+        <section id="screen-result" class="screen">
+          <div class="result-card">
+            <div id="resultBadge" class="result-badge">胜</div>
+            <div class="eyebrow">RUN SUMMARY</div>
+            <h2 id="resultTitle">探索完成</h2>
+            <p id="resultDesc">灰烬地窖已被清理。</p>
+            <div id="resultStats" class="result-stats"></div>
+            <div class="result-actions">
+              <button id="btnResultHall" class="secondary">返回大厅</button>
+              <button id="btnResultAgain" class="primary">再次探索</button>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div id="toast" class="toast"></div>
+
+    <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-backdrop" data-close-modal></div>
+      <div class="modal-card">
+        <div class="eyebrow">CONFIRM</div>
+        <h3 id="modalTitle">确认操作</h3>
+        <p id="modalText">确定继续吗？</p>
+        <div class="modal-actions">
+          <button id="modalCancel" class="secondary">取消</button>
+          <button id="modalConfirm" class="primary danger">确认</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="./data.js"></script>
+    <script src="./engine.js"></script>
+    <script src="./game.js"></script>
+  </body>
+</html>

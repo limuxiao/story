@@ -1,0 +1,1230 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>《地下城冒险：勇者传说》游戏策划方案 · 详细版</title>
+    <style>
+      :root {
+        --paper: #faf7f2;
+        --card: #fffdfa;
+        --ink: #2b2620;
+        --ink2: #5f574d;
+        --muted: #8a8075;
+        --line: #e6dfd4;
+        --accent: #b4702c;
+        --accent-soft: #fbf1e4;
+        --accent-deep: #8c5220;
+        --green: #4c7a5d;
+        --green-soft: #edf5ef;
+        --blue: #3f6f82;
+        --blue-soft: #eaf3f6;
+        --red: #a4441a;
+        --red-soft: #fbe9e0;
+        --code-bg: #f4efe7;
+        --shadow: 0 12px 28px rgba(65, 50, 30, 0.08);
+      }
+
+      * { box-sizing: border-box; }
+
+      html { scroll-behavior: smooth; }
+
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+          "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+        font-size: 15px;
+        line-height: 1.78;
+      }
+
+      a { color: var(--accent-deep); }
+
+      .wrap {
+        max-width: 1080px;
+        margin: 0 auto;
+        padding: 48px 28px 96px;
+      }
+
+      header.hero {
+        padding: 42px 40px 34px;
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        background:
+          radial-gradient(circle at 88% 12%, rgba(180, 112, 44, 0.16), transparent 31%),
+          linear-gradient(135deg, #fffdfa, #f7efe4);
+        box-shadow: var(--shadow);
+      }
+
+      .tag {
+        display: inline-block;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.14em;
+        color: var(--accent-deep);
+        background: var(--accent-soft);
+        border: 1px solid #ead7bd;
+        border-radius: 999px;
+        padding: 4px 12px;
+        margin-bottom: 14px;
+      }
+
+      h1 {
+        font-size: 36px;
+        line-height: 1.3;
+        margin: 0 0 12px;
+        letter-spacing: -0.02em;
+      }
+
+      h2 {
+        margin: 52px 0 16px;
+        font-size: 24px;
+        line-height: 1.35;
+        padding-bottom: 8px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      h3 {
+        margin: 28px 0 10px;
+        font-size: 18px;
+      }
+
+      h4 {
+        margin: 18px 0 8px;
+        font-size: 15px;
+        color: var(--accent-deep);
+      }
+
+      p { margin: 10px 0; }
+
+      .lead {
+        color: var(--ink2);
+        font-size: 15.5px;
+        margin: 0 0 18px;
+      }
+
+      .meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 20px;
+      }
+
+      .meta span {
+        font-size: 12.5px;
+        color: var(--ink2);
+        background: rgba(255, 255, 255, 0.72);
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        padding: 4px 11px;
+      }
+
+      nav.toc {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        margin: 24px 0 10px;
+        padding: 12px 14px;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        background: rgba(255, 253, 250, 0.94);
+        backdrop-filter: blur(10px);
+        box-shadow: 0 6px 18px rgba(64, 48, 28, 0.06);
+      }
+
+      nav.toc strong {
+        font-size: 12px;
+        letter-spacing: 0.1em;
+        color: var(--muted);
+        margin-right: 8px;
+      }
+
+      nav.toc a {
+        display: inline-block;
+        font-size: 13px;
+        margin: 4px 10px 4px 0;
+        text-decoration: none;
+        color: var(--ink2);
+      }
+
+      nav.toc a:hover { color: var(--accent-deep); }
+
+      .callout {
+        background: var(--green-soft);
+        border: 1px solid #cfe2d3;
+        border-left: 4px solid var(--green);
+        border-radius: 12px;
+        padding: 14px 18px;
+        margin: 18px 0;
+        color: var(--ink2);
+      }
+
+      .callout.warn {
+        background: var(--red-soft);
+        border-color: #edd3c4;
+        border-left-color: var(--red);
+      }
+
+      .callout.info {
+        background: var(--blue-soft);
+        border-color: #cfe0e7;
+        border-left-color: var(--blue);
+      }
+
+      .callout strong { color: var(--ink); }
+
+      .grid {
+        display: grid;
+        gap: 14px;
+      }
+
+      .grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 18px;
+        box-shadow: 0 7px 18px rgba(65, 50, 30, 0.05);
+      }
+
+      .card h3 { margin-top: 0; }
+      .card p:last-child { margin-bottom: 0; }
+
+      .kicker {
+        font-size: 12px;
+        color: var(--muted);
+        letter-spacing: 0.08em;
+        font-weight: 700;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 16px 0;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        overflow: hidden;
+        font-size: 14px;
+      }
+
+      th,
+      td {
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--line);
+        text-align: left;
+        vertical-align: top;
+      }
+
+      th {
+        background: #f6efe6;
+        font-weight: 800;
+      }
+
+      tr:last-child td { border-bottom: none; }
+
+      ul, ol { padding-left: 22px; }
+      li { margin: 6px 0; }
+
+      pre {
+        background: var(--code-bg);
+        border: 1px solid #e3d8ca;
+        border-radius: 12px;
+        padding: 14px 16px;
+        overflow: auto;
+        font-size: 13px;
+        line-height: 1.6;
+        color: #39342e;
+      }
+
+      code {
+        font-family: "SFMono-Regular", Menlo, Consolas, monospace;
+      }
+
+      code.inline {
+        background: var(--code-bg);
+        border: 1px solid #e3d8ca;
+        border-radius: 5px;
+        padding: 1px 5px;
+        font-size: 13px;
+      }
+
+      .pill {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 700;
+        background: var(--accent-soft);
+        color: var(--accent-deep);
+        border: 1px solid #ead7bd;
+      }
+
+      .pill.green {
+        background: var(--green-soft);
+        color: var(--green);
+        border-color: #cfe2d3;
+      }
+
+      .pill.blue {
+        background: var(--blue-soft);
+        color: var(--blue);
+        border-color: #cfe0e7;
+      }
+
+      .pill.red {
+        background: var(--red-soft);
+        color: var(--red);
+        border-color: #edd3c4;
+      }
+
+      .flow {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: stretch;
+        margin: 14px 0;
+      }
+
+      .flow .step {
+        flex: 1 1 145px;
+        min-width: 140px;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 12px 14px;
+      }
+
+      .flow .step b {
+        display: block;
+        font-size: 12px;
+        color: var(--accent-deep);
+        margin-bottom: 4px;
+      }
+
+      .flow .arrow {
+        align-self: center;
+        color: var(--muted);
+      }
+
+      details {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 10px 14px;
+        margin: 10px 0;
+      }
+
+      summary {
+        cursor: pointer;
+        font-weight: 700;
+      }
+
+      .small {
+        font-size: 13px;
+        color: var(--muted);
+      }
+
+      footer {
+        margin-top: 64px;
+        padding-top: 20px;
+        border-top: 1px solid var(--line);
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      @media (max-width: 860px) {
+        .grid.two, .grid.three { grid-template-columns: 1fr; }
+        header.hero { padding: 30px 24px; }
+        h1 { font-size: 28px; }
+        .wrap { padding: 28px 18px 70px; }
+      }
+
+      @media print {
+        body { background: white; }
+        nav.toc { position: static; box-shadow: none; }
+        .card, header.hero { box-shadow: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="hero">
+        <div class="tag">GAME DESIGN DOC · DETAILED VERSION</div>
+        <h1>《地下城冒险：勇者传说》<br />游戏策划方案 · 详细版</h1>
+        <p class="lead">
+          本文件由简略版《游戏策划方案.md》扩写而来，补充了产品定位、核心循环、战斗规则、职业与地下城细节、经济系统、美术音效、运营策略、开发技术方案、架构决策记录、里程碑与验收标准，可直接作为原型开发和评审用文档。
+        </p>
+        <div class="meta">
+          <span>版本：v1.0 详细版</span>
+          <span>平台：iOS / Android</span>
+          <span>引擎：Cocos Creator 3.x</span>
+          <span>语言：TypeScript</span>
+          <span>文档日期：2026-11-30</span>
+          <span>源文档：./游戏策划方案.md</span>
+        </div>
+      </header>
+
+      <nav class="toc">
+        <strong>目录</strong>
+        <a href="#summary">产品摘要</a>
+        <a href="#world">世界观</a>
+        <a href="#coreloop">核心循环</a>
+        <a href="#battle">战斗系统</a>
+        <a href="#classes">职业</a>
+        <a href="#dungeon">地下城</a>
+        <a href="#progression">成长与装备</a>
+        <a href="#economy">经济与商业化</a>
+        <a href="#social">社交与运营</a>
+        <a href="#art">美术音效</a>
+        <a href="#tech">技术方案</a>
+        <a href="#adr">架构决策</a>
+        <a href="#roadmap">开发计划</a>
+        <a href="#risk">风险指标</a>
+      </nav>
+
+      <div class="callout">
+        <strong>详细版核心结论：</strong>
+        本项目定位为“移动端 2.5D 横版半自动 ARPG”。玩家组建 4 人队伍进入随机地下城，通过站位、技能释放时机和职业连携完成战斗，并通过装备、技能、角色养成和社交系统形成长期成长。技术层面采用 Cocos Creator 3.x + TypeScript 客户端，Node.js + NestJS + MongoDB + Redis 服务端，战斗采用服务端权威、客户端表现预测的架构。
+      </div>
+
+      <h2 id="summary">1. 产品摘要</h2>
+
+      <h3>1.1 产品定位</h3>
+      <table>
+        <thead>
+          <tr><th>项目</th><th>定义</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>游戏名称</td><td>《地下城冒险：勇者传说》 / Dungeon Adventure: Legend of Heroes</td></tr>
+          <tr><td>核心类型</td><td>动作角色扮演 ARPG</td></tr>
+          <tr><td>细分类型</td><td>地下城探索、队伍养成、半自动即时战斗</td></tr>
+          <tr><td>目标平台</td><td>iOS / Android，横屏</td></tr>
+          <tr><td>画面表现</td><td>2.5D 横版，Q 版卡通角色，哥特式地下城场景</td></tr>
+          <tr><td>核心卖点</td><td>职业连携、随机地下城、装备 Build、公会协作</td></tr>
+          <tr><td>目标用户</td><td>18-40 岁，喜欢放置/ARPG/地下城玩法的移动端玩家</td></tr>
+          <tr><td>商业化模式</td><td>免费下载 + 月卡/季卡/外观/礼包/战令</td></tr>
+        </tbody>
+      </table>
+
+      <h3>1.2 设计支柱</h3>
+      <div class="grid three">
+        <div class="card">
+          <div class="kicker">PILLAR 01</div>
+          <h3>易上手，有深度</h3>
+          <p>自动普攻降低操作门槛；技能时机、站位、连携和装备词条提供深度。</p>
+        </div>
+        <div class="card">
+          <div class="kicker">PILLAR 02</div>
+          <h3>每次探索都有变化</h3>
+          <p>地下城房间、事件、精英词缀、掉落组合随机化，保证重复可玩。</p>
+        </div>
+        <div class="card">
+          <div class="kicker">PILLAR 03</div>
+          <h3>长期成长可见</h3>
+          <p>角色、装备、技能、公会、图鉴多线成长，让玩家每天都有明确目标。</p>
+        </div>
+      </div>
+
+      <h3>1.3 目标体验</h3>
+      <ul>
+        <li>单次战斗：30-90 秒，节奏紧凑，有明确技能释放反馈。</li>
+        <li>单次地下城：5-10 分钟，适合移动端碎片时间。</li>
+        <li>单日目标：完成日常、推进主线、强化装备、参与公会。</li>
+        <li>长期目标：收集稀有装备、解锁传说地下城、提升公会排名。</li>
+      </ul>
+
+      <h2 id="world">2. 世界观与叙事</h2>
+
+      <p>
+        故事发生在西方中世纪奇幻大陆“艾尔文”。古代魔法文明留下了遍布大陆的地下城，这些遗迹既是宝藏所在，也是灾难源头。玩家作为新晋冒险者，将组建队伍探索地下城，逐步揭开“深渊之门”与古代文明陨落的秘密。
+      </p>
+
+      <h3>2.1 核心设定</h3>
+      <table>
+        <thead>
+          <tr><th>设定</th><th>说明</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>艾尔文大陆</td><td>人类、精灵、矮人、兽人共存的奇幻大陆。</td></tr>
+          <tr><td>古代魔法文明</td><td>掌握符文、元素与空间魔法，因过度探索深渊而消失。</td></tr>
+          <tr><td>地下城</td><td>古代遗迹、封印空间、战争地牢、自然洞窟等不同来源。</td></tr>
+          <tr><td>深渊腐蚀</td><td>地下城深处出现的异常力量，使怪物变异并破坏秩序。</td></tr>
+          <tr><td>冒险者公会</td><td>玩家所属组织，提供任务、装备、社交与地下城许可。</td></tr>
+        </tbody>
+      </table>
+
+      <h3>2.2 主线章节建议</h3>
+      <ol>
+        <li>第一章：新手村与废弃矿洞，建立基础战斗和探索体验。</li>
+        <li>第二章：灰烬教堂，引入元素机关和精英怪。</li>
+        <li>第三章：皇家陵墓，引入亡灵、陷阱和 Boss 机制。</li>
+        <li>第四章：秘法塔，引入魔法护盾、符文机关与高层挑战。</li>
+        <li>第五章：深渊裂隙，揭示腐蚀来源，开放传说地下城。</li>
+      </ol>
+
+      <h2 id="coreloop">3. 核心玩法循环</h2>
+
+      <h3>3.1 即时循环：战斗内 30-90 秒</h3>
+      <div class="flow">
+        <div class="step"><b>自动普攻</b>角色按目标自动攻击</div>
+        <div class="arrow">→</div>
+        <div class="step"><b>积攒能量</b>普攻/受击获得能量</div>
+        <div class="arrow">→</div>
+        <div class="step"><b>释放技能</b>玩家选择时机和目标</div>
+        <div class="arrow">→</div>
+        <div class="step"><b>触发连携</b>元素或职业 Tag 联动</div>
+        <div class="arrow">→</div>
+        <div class="step"><b>清场结算</b>掉落、评价、推进房间</div>
+      </div>
+
+      <h3>3.2 单局循环：地下城 5-10 分钟</h3>
+      <ol>
+        <li>选择地下城类型与难度。</li>
+        <li>进入房间，遭遇战斗、事件、陷阱、宝箱或休息点。</li>
+        <li>根据房间类型调整阵型和技能策略。</li>
+        <li>击败 Boss，完成探索度目标。</li>
+        <li>结算装备、材料、金币与评分。</li>
+      </ol>
+
+      <h3>3.3 长期循环：版本周期 2-6 周</h3>
+      <ol>
+        <li>抽取/招募新英雄。</li>
+        <li>强化装备、提升技能等级和角色突破。</li>
+        <li>挑战更高难度地下城。</li>
+        <li>参与公会战、限时活动和战令。</li>
+        <li>收集图鉴与赛季奖励。</li>
+      </ol>
+
+      <h2 id="battle">4. 战斗系统详细设计</h2>
+
+      <h3>4.1 战斗形态</h3>
+      <table>
+        <thead>
+          <tr><th>项目</th><th>设计</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>视角</td><td>2.5D 横版，角色按前/中/后排站位。</td></tr>
+          <tr><td>上阵人数</td><td>4 人上阵，队伍仓库可容纳更多角色。</td></tr>
+          <tr><td>阵型</td><td>3×3 站位格：前排、中排、后排；玩家可拖拽调整。</td></tr>
+          <tr><td>操作方式</td><td>普攻自动；玩家手动释放技能、切换主控角色、调整站位。</td></tr>
+          <tr><td>胜负条件</td><td>敌方全灭获胜；我方全灭失败；部分 Boss 有特殊失败条件。</td></tr>
+          <tr><td>战斗时长</td><td>普通房间 20-40 秒，精英 40-70 秒，Boss 60-120 秒。</td></tr>
+        </tbody>
+      </table>
+
+      <h3>4.2 基础属性</h3>
+      <table>
+        <thead>
+          <tr><th>属性</th><th>作用</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>生命 HP</td><td>角色生存基础值，归零退出战斗。</td></tr>
+          <tr><td>物理攻击 ATK</td><td>影响剑侍、弓箭手、刺客、火枪手伤害。</td></tr>
+          <tr><td>魔法攻击 MATK</td><td>影响魔法师伤害和部分元素效果强度。</td></tr>
+          <tr><td>物理防御 DEF</td><td>减免物理伤害。</td></tr>
+          <tr><td>魔法防御 MDEF</td><td>减免魔法伤害。</td></tr>
+          <tr><td>速度 SPD</td><td>影响普攻频率、能量回复和行动优先级。</td></tr>
+          <tr><td>暴击 CRIT / 暴伤 CRITDMG</td><td>影响爆发伤害。</td></tr>
+          <tr><td>命中 / 闪避</td><td>影响攻击是否命中。</td></tr>
+          <tr><td>元素伤害 / 抗性</td><td>火、冰、雷、毒、暗等伤害加成与减免。</td></tr>
+        </tbody>
+      </table>
+
+      <h3>4.3 伤害计算</h3>
+      <pre><code>物理伤害 = ATK × 技能系数 × 暴击修正 × 防御减免 × 元素修正 × 增益修正
+魔法伤害 = MATK × 技能系数 × 暴击修正 × 魔抗减免 × 元素修正 × 增益修正
+
+防御减免 = 100 / (100 + 目标防御)
+暴击修正 = 暴击时 1 + CRITDMG，否则 1
+最终伤害 = max(1, floor(计算结果))
+</code></pre>
+
+      <p class="small">
+        说明：最低伤害保底为 1；PVP 中额外加入伤害上限和韧性修正，避免爆发过高。
+      </p>
+
+      <h3>4.4 能量与技能</h3>
+      <ul>
+        <li>角色初始能量 0，上限 100。</li>
+        <li>普攻命中获得 8-12 能量，受击获得 5，击杀获得 15。</li>
+        <li>普通技能消耗 20-40 能量，Ultimate 消耗 100。</li>
+        <li>技能有冷却时间，冷却期间不可释放。</li>
+        <li>玩家可切换主控角色释放技能，其他角色按 AI 自动释放低消耗技能。</li>
+      </ul>
+
+      <h3>4.5 状态效果</h3>
+      <table>
+        <thead>
+          <tr><th>状态</th><th>效果</th><th>可触发连携</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>灼烧</td><td>每秒造成火系伤害，持续 4 秒。</td><td>被冰霜命中触发“蒸汽爆发”。</td></tr>
+          <tr><td>冰冻</td><td>移动/攻击速度下降，严重时可冻结。</td><td>被物理重击触发“碎冰”。</td></tr>
+          <tr><td>感电</td><td>受到攻击时向附近敌人传导少量伤害。</td><td>被火球命中触发“过载”。</td></tr>
+          <tr><td>中毒</td><td>持续掉血，可叠加层数。</td><td>刺客毒刃可刷新持续时间。</td></tr>
+          <tr><td>破甲</td><td>物理防御下降。</td><td>剑侍与火枪手共享破甲收益。</td></tr>
+          <tr><td>护盾</td><td>吸收伤害，可被法术穿透。</td><td>守护之盾可触发反击。</td></tr>
+        </tbody>
+      </table>
+
+      <h3>4.6 技能连携</h3>
+      <table>
+        <thead>
+          <tr><th>连携</th><th>触发组合</th><th>效果</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>冰火交融</td><td>魔法师冰霜新星 + 火球术</td><td>范围蒸汽爆炸，附加 2 秒易伤。</td></tr>
+          <tr><td>破甲追击</td><td>剑侍盾击 + 火枪手穿透弹</td><td>对直线敌人造成额外物理伤害。</td></tr>
+          <tr><td>背后突袭</td><td>弓箭手冰冻箭 + 刺客背刺</td><td>对被控制目标造成高额暴击伤害。</td></tr>
+          <tr><td>守护反击</td><td>剑侍守护之盾 + 任意受击</td><td>护盾破碎时对周围敌人反击。</td></tr>
+          <tr><td>雷毒感染</td><td>魔法师闪电链 + 刺客毒刃</td><td>中毒目标传导毒素给附近敌人。</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="classes">5. 职业系统详细设计</h2>
+
+      <h3>5.1 职业总览</h3>
+      <table>
+        <thead>
+          <tr><th>职业</th><th>定位</th><th>推荐站位</th><th>核心属性</th><th>团队价值</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>剑侍</td><td>坦克 / 近战输出</td><td>前排</td><td>HP / DEF / ATK</td><td>承伤、控制、护盾</td></tr>
+          <tr><td>刺客</td><td>爆发 / 持续伤害</td><td>中排</td><td>CRIT / SPD / ATK</td><td>切后排、叠毒、收割</td></tr>
+          <tr><td>弓箭手</td><td>远程物理 / 控制</td><td>后排</td><td>ATK / CRIT / SPD</td><td>控制、范围输出</td></tr>
+          <tr><td>魔法师</td><td>范围魔法 / 元素</td><td>后排</td><td>MATK / 元素伤害</td><td>AOE、元素连携</td></tr>
+          <tr><td>火枪手</td><td>单体爆发 / 穿透</td><td>后排</td><td>ATK / CRITDMG</td><td>破甲、Boss 输出</td></tr>
+        </tbody>
+      </table>
+
+      <h3>5.2 剑侍 Sword Knight</h3>
+      <table>
+        <thead>
+          <tr><th>技能</th><th>类型</th><th>消耗 / 冷却</th><th>效果</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>盾击</td><td>单体控制</td><td>20 / 6s</td><td>造成伤害，降低目标攻击力 20%，持续 4 秒。</td></tr>
+          <tr><td>守护之盾</td><td>护盾</td><td>30 / 12s</td><td>为最低血量队友提供相当于剑侍生命上限一定比例的护盾，吸收伤害。</td></tr>
+          <tr><td>剑刃风暴</td><td>范围伤害</td><td>40 / 15s</td><td>对周围敌人造成多段物理伤害。</td></tr>
+          <tr><td>钢铁意志</td><td>Ultimate</td><td>100 / 30s</td><td>大幅提升防御与韧性，期间嘲讽附近敌人。</td></tr>
+        </tbody>
+      </table>
+      <p class="small">建议：剑侍是前排核心，适合与火枪手、魔法师组成破甲元素队。</p>
+
+      <h3>5.3 弓箭手 Archer</h3>
+      <table>
+        <thead>
+          <tr><th>技能</th><th>类型</th><th>消耗 / 冷却</th><th>效果</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>连珠箭</td><td>单体连击</td><td>20 / 5s</td><td>快速射出 3 箭，每箭造成物理伤害。</td></tr>
+          <tr><td>冰冻箭</td><td>控制</td><td>30 / 10s</td><td>造成伤害并降低目标速度 35%，持续 3 秒。</td></tr>
+          <tr><td>箭雨</td><td>范围伤害</td><td>45 / 16s</td><td>对指定区域造成持续物理伤害。</td></tr>
+          <tr><td>精准射击</td><td>Ultimate</td><td>100 / 28s</td><td>对单体造成高额伤害，目标血量越低伤害越高。</td></tr>
+        </tbody>
+      </table>
+
+      <h3>5.4 魔法师 Mage</h3>
+      <table>
+        <thead>
+          <tr><th>技能</th><th>类型</th><th>消耗 / 冷却</th><th>效果</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>火球术</td><td>单体魔法</td><td>20 / 5s</td><td>造成火系伤害并附加灼烧。</td></tr>
+          <tr><td>冰霜新星</td><td>范围控制</td><td>35 / 12s</td><td>造成冰系伤害并减速。</td></tr>
+          <tr><td>闪电链</td><td>连锁伤害</td><td>30 / 9s</td><td>在多个目标之间弹射，附加感电。</td></tr>
+          <tr><td>魔法护盾</td><td>生存</td><td>25 / 14s</td><td>为自身提供魔法护盾，减少受到的魔法伤害。</td></tr>
+        </tbody>
+      </table>
+
+      <h3>5.5 刺客 Assassin</h3>
+      <table>
+        <thead>
+          <tr><th>技能</th><th>类型</th><th>消耗 / 冷却</th><th>效果</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>背刺</td><td>单体爆发</td><td>25 / 7s</td><td>对背后或被控制目标造成额外伤害。</td></tr>
+          <tr><td>隐身</td><td>生存 / 突袭</td><td>20 / 14s</td><td>短暂无敌并提升下一次攻击伤害。</td></tr>
+          <tr><td>毒刃</td><td>持续伤害</td><td>20 / 6s</td><td>附加中毒，可叠层。</td></tr>
+          <tr><td>致命一击</td><td>Ultimate</td><td>100 / 30s</td><td>大幅提升暴击伤害，对低血量目标斩杀。</td></tr>
+        </tbody>
+      </table>
+
+      <h3>5.6 火枪手 Gunner</h3>
+      <table>
+        <thead>
+          <tr><th>技能</th><th>类型</th><th>消耗 / 冷却</th><th>效果</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>精准射击</td><td>单体伤害</td><td>20 / 5s</td><td>高命中率单体伤害。</td></tr>
+          <tr><td>穿透弹</td><td>直线伤害</td><td>30 / 9s</td><td>穿透多个敌人并附加破甲。</td></tr>
+          <tr><td>爆炸弹</td><td>范围伤害</td><td>40 / 14s</td><td>造成范围爆炸伤害。</td></tr>
+          <tr><td>快速装填</td><td>Ultimate</td><td>100 / 26s</td><td>短时间大幅提升攻速与暴击率。</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="dungeon">6. 地下城系统详细设计</h2>
+
+      <h3>6.1 地下城类型</h3>
+      <table>
+        <thead>
+          <tr><th>类型</th><th>定位</th><th>主要奖励</th><th>解锁条件</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>普通地下城</td><td>日常刷资源与装备</td><td>金币、白绿装、强化材料</td><td>默认解锁</td></tr>
+          <tr><td>精英地下城</td><td>中期成长挑战</td><td>紫装、技能书、突破材料</td><td>通关普通第 3 章</td></tr>
+          <tr><td>传说地下城</td><td>高阶目标</td><td>橙装、传说碎片</td><td>战力达到阈值</td></tr>
+          <tr><td>限时地下城</td><td>活动玩法</td><td>限定外观、活动币</td><td>活动期间</td></tr>
+          <tr><td>公会地下城</td><td>多人协作</td><td>公会币、稀有材料</td><td>加入公会</td></tr>
+        </tbody>
+      </table>
+
+      <h3>6.2 房间结构</h3>
+      <p>每局地下城由 8-12 个房间组成，使用有向无环图生成。玩家从入口层进入，通过分支选择路线。</p>
+      <table>
+        <thead>
+          <tr><th>房间类型</th><th>内容</th><th>风险 / 收益</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>入口层</td><td>安全探索、教学提示</td><td>低风险，低收益</td></tr>
+          <tr><td>战斗房</td><td>1-3 波普通敌人</td><td>稳定奖励</td></tr>
+          <tr><td>精英房</td><td>精英怪 + 随机词缀</td><td>高风险，高掉落</td></tr>
+          <tr><td>机关房</td><td>陷阱、限时通过、环境伤害</td><td>考验站位与技能</td></tr>
+          <tr><td>事件房</td><td>随机选择，可能获得增益或损失</td><td>随机性</td></tr>
+          <tr><td>宝藏房</td><td>宝箱、材料、隐藏探索点</td><td>高收益</td></tr>
+          <tr><td>休息房</td><td>恢复血量、升级临时增益</td><td>战略选择</td></tr>
+          <tr><td>Boss 房</td><td>机制型 Boss</td><td>主要结算奖励</td></tr>
+        </tbody>
+      </table>
+
+      <h3>6.3 难度与词缀</h3>
+      <table>
+        <thead>
+          <tr><th>难度</th><th>敌人强度</th><th>奖励倍率</th><th>额外规则</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>简单</td><td>1.0</td><td>1.0</td><td>适合新手和挂机。</td></tr>
+          <tr><td>普通</td><td>1.35</td><td>1.4</td><td>标准推荐难度。</td></tr>
+          <tr><td>困难</td><td>1.8</td><td>2.0</td><td>敌人获得 1 条词缀。</td></tr>
+          <tr><td>噩梦</td><td>2.4</td><td>2.8</td><td>敌人获得 2 条词缀，部分房间限时。</td></tr>
+        </tbody>
+      </table>
+      <p>常见词缀：狂暴、护盾、再生、反伤、减速光环、召唤小怪、元素强化。</p>
+
+      <h3>6.4 探索度</h3>
+      <ul>
+        <li>击败普通敌人：+5%</li>
+        <li>击败精英敌人：+10%</li>
+        <li>开启隐藏宝箱：+8%</li>
+        <li>完成事件房：+5%</li>
+        <li>无伤通过机关房：+10%</li>
+        <li>击败 Boss：+30%</li>
+      </ul>
+      <p>探索度 100% 可获得额外宝箱、评分加成和成就进度。</p>
+
+      <h2 id="progression">7. 角色成长与装备系统</h2>
+
+      <h3>7.1 角色成长</h3>
+      <table>
+        <thead>
+          <tr><th>成长线</th><th>上限</th><th>消耗</th><th>效果</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>等级</td><td>80</td><td>经验药、地下城经验</td><td>提升基础属性。</td></tr>
+          <tr><td>突破</td><td>6 阶</td><td>突破石、同名碎片</td><td>提升成长率和等级上限。</td></tr>
+          <tr><td>技能等级</td><td>10</td><td>技能书、金币</td><td>提升技能系数。</td></tr>
+          <tr><td>天赋</td><td>3 系</td><td>天赋点</td><td>改变流派，如输出/辅助/生存。</td></tr>
+          <tr><td>羁绊</td><td>按组合</td><td>特定角色同时上阵</td><td>提供队伍被动效果。</td></tr>
+        </tbody>
+      </table>
+
+      <h3>7.2 装备槽位</h3>
+      <ul>
+        <li>武器：剑、弓、法杖、匕首、火枪。</li>
+        <li>防具：头盔、胸甲、护手、护腿、靴子。</li>
+        <li>饰品：戒指、项链、腰带、披风。</li>
+        <li>特殊：翅膀、坐骑、宠物。</li>
+      </ul>
+
+      <h3>7.3 装备品质</h3>
+      <table>
+        <thead>
+          <tr><th>品质</th><th>颜色</th><th>词条数量</th><th>定位</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>普通</td><td>白</td><td>1</td><td>过渡装备</td></tr>
+          <tr><td>优秀</td><td>绿</td><td>2</td><td>前期主力</td></tr>
+          <tr><td>稀有</td><td>紫</td><td>3</td><td>中期核心</td></tr>
+          <tr><td>史诗</td><td>橙</td><td>4</td><td>后期核心</td></tr>
+          <tr><td>神话</td><td>红</td><td>5 + 特殊效果</td><td>毕业 / 收藏</td></tr>
+        </tbody>
+      </table>
+
+      <h3>7.4 装备强化</h3>
+      <ul>
+        <li>强化：提升基础属性，消耗金币与强化石。</li>
+        <li>精炼：提升特殊词条，消耗精炼粉尘。</li>
+        <li>镶嵌：宝石提供元素、暴击、生命等属性。</li>
+        <li>附魔：随机附加特殊效果，可用锁定石保留词条。</li>
+        <li>套装：2 件 / 4 件 / 6 件触发套装效果。</li>
+      </ul>
+
+      <h2 id="economy">8. 经济系统与商业化</h2>
+
+      <h3>8.1 货币</h3>
+      <table>
+        <thead>
+          <tr><th>货币</th><th>来源</th><th>消耗</th><th>定位</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>金币</td><td>地下城、出售、任务</td><td>强化、技能、商店</td><td>基础软货币</td></tr>
+          <tr><td>钻石</td><td>付费、活动、成就</td><td>高级商店、抽卡、礼包</td><td>高级货币</td></tr>
+          <tr><td>公会币</td><td>公会任务、公会战</td><td>公会商店</td><td>社交循环货币</td></tr>
+          <tr><td>荣誉币</td><td>PVP、排行榜</td><td>荣誉商店</td><td>竞技奖励货币</td></tr>
+          <tr><td>体力</td><td>自然恢复、补给</td><td>进入地下城</td><td>节奏控制器</td></tr>
+        </tbody>
+      </table>
+
+      <h3>8.2 通胀控制</h3>
+      <ul>
+        <li>金币产出与地下城难度绑定，防止低难度无限刷取。</li>
+        <li>高级装备材料绑定账号，降低交易通胀。</li>
+        <li>强化失败不销毁装备，但消耗材料，降低挫败感。</li>
+        <li>商店设置每日限购和动态价格。</li>
+        <li>付费主要售卖外观、便利、月卡权益，避免直接售卖核心战力。</li>
+      </ul>
+
+      <h3>8.3 商业化设计</h3>
+      <table>
+        <thead>
+          <tr><th>项目</th><th>内容</th><th>设计原则</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>月卡 / 季卡</td><td>每日钻石、体力、扫荡券</td><td>稳定长期价值</td></tr>
+          <tr><td>战令</td><td>任务奖励、外观、材料</td><td>提高活跃与付费动机</td></tr>
+          <tr><td>限时礼包</td><td>成长阶段对应资源包</td><td>按需求触发，不强迫</td></tr>
+          <tr><td>外观</td><td>皮肤、武器特效、翅膀</td><td>不影响数值平衡</td></tr>
+          <tr><td>角色抽取</td><td>限定角色与复刻</td><td>保底机制，公开概率</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="social">9. 社交系统与运营策略</h2>
+
+      <h3>9.1 公会系统</h3>
+      <ul>
+        <li>公会创建与加入、职位权限、公告。</li>
+        <li>公会任务：每日协作目标，产出公会币。</li>
+        <li>公会地下城：多人协作副本，按贡献结算。</li>
+        <li>公会战：赛季制对抗，匹配相近战力公会。</li>
+        <li>公会商店：稀有材料、外观、图纸。</li>
+      </ul>
+
+      <h3>9.2 好友系统</h3>
+      <ul>
+        <li>好友申请、推荐、黑名单。</li>
+        <li>好友助战：借用好友角色，每日次数限制。</li>
+        <li>赠礼与互助任务。</li>
+        <li>聊天：文字、快捷语音、表情。</li>
+      </ul>
+
+      <h3>9.3 活动运营</h3>
+      <table>
+        <thead>
+          <tr><th>活动类型</th><th>周期</th><th>目标</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>签到</td><td>每日 / 连续 7 日</td><td>留存</td></tr>
+          <tr><td>限时地下城</td><td>周末 / 节日</td><td>活跃</td></tr>
+          <tr><td>战令赛季</td><td>6 周</td><td>长期目标</td></tr>
+          <tr><td>公会战赛季</td><td>2 周</td><td>社交与竞争</td></tr>
+          <tr><td>新角色 UP</td><td>2-3 周</td><td>付费与内容更新</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="art">10. 美术、UI 与音效</h2>
+
+      <h3>10.1 美术风格</h3>
+      <ul>
+        <li>西方中世纪奇幻，Q 版卡通角色，比例 2.5-3 头身。</li>
+        <li>整体暖金色调，地下城内部偏冷灰紫色。</li>
+        <li>角色使用 Spine 骨骼动画，场景使用分层视差与 Tilemap。</li>
+        <li>技能特效使用序列帧 + 粒子系统，UI 动效保持轻量。</li>
+      </ul>
+
+      <h3>10.2 UI 设计原则</h3>
+      <ul>
+        <li>横屏布局，核心战斗信息居中偏下，技能按钮右手可达。</li>
+        <li>所有弹窗有明确关闭路径。</li>
+        <li>重要数值用高对比色，弱化非必要信息。</li>
+        <li>统一按钮状态：normal / pressed / disabled / red dot。</li>
+      </ul>
+
+      <h3>10.3 音效</h3>
+      <table>
+        <thead>
+          <tr><th>类别</th><th>示例</th><th>要求</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>BGM</td><td>主城、战斗、地下城、Boss</td><td>可循环，强度分层</td></tr>
+          <tr><td>技能音效</td><td>剑击、火球、箭雨、爆炸</td><td>职业辨识度强</td></tr>
+          <tr><td>环境音</td><td>火焰、滴水、风声、机关</td><td>与房间类型绑定</td></tr>
+          <tr><td>UI 音效</td><td>点击、获得、失败、强化成功</td><td>短促清晰</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="tech">11. 开发技术方案</h2>
+
+      <h3>11.1 技术目标</h3>
+      <ul>
+        <li>支持中低端安卓设备稳定运行，目标 45-60 FPS。</li>
+        <li>支持 5-10 分钟地下城单局，房间制战斗可快速进入。</li>
+        <li>支持版本化配置表和热更新资源。</li>
+        <li>服务端权威管理账号、经济、掉落和战斗结算。</li>
+        <li>所有关键行为可追踪、可回滚、可观测。</li>
+      </ul>
+
+      <h3>11.2 总体架构</h3>
+      <pre><code>客户端 Cocos Creator 3.x / TypeScript
+  ├─ UI 层：Prefab + ViewController
+  ├─ 玩法层：Battle / Hero / Dungeon / Equip / Guild
+  ├─ 资源层：AssetBundle / Atlas / Spine / Audio
+  ├─ 网络层：HTTP + WebSocket
+  └─ 本地层：设置 / 缓存 / 日志
+
+服务端 Node.js 20 + NestJS + TypeScript
+  ├─ API Gateway：登录、账号、配置、商店、背包
+  ├─ Battle Room：房间制战斗逻辑，10Hz tick
+  ├─ Economy Service：货币、掉落、强化、交易校验
+  ├─ Social Service：公会、好友、聊天
+  └─ Ops Service：活动、战令、公告、埋点
+
+数据层
+  ├─ MongoDB：玩家、角色、装备、背包、公会、日志
+  ├─ Redis：会话、缓存、排行榜、锁、房间状态
+  └─ Object Storage：资源包、头像、配置快照
+</code></pre>
+
+      <h3>11.3 客户端技术方案</h3>
+      <table>
+        <thead>
+          <tr><th>模块</th><th>方案</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>引擎</td><td>Cocos Creator 3.x LTS，锁定稳定版本。</td></tr>
+          <tr><td>语言</td><td>TypeScript strict mode，统一 ESLint / Prettier。</td></tr>
+          <tr><td>架构模式</td><td>UI 使用 MVVM 思路；玩法模块按 Feature 划分；状态集中在 Store。</td></tr>
+          <tr><td>资源管理</td><td>Asset Bundle 分包：ui、role、dungeon、effect、audio、config。</td></tr>
+          <tr><td>动画</td><td>Spine 骨骼动画；UI 使用 Cocos Tween。</td></tr>
+          <tr><td>配置</td><td>Excel 配表导出 JSON，运行时按表加载，不在代码中硬编码数值。</td></tr>
+          <tr><td>战斗表现</td><td>客户端负责特效、受击反馈、动画播放；关键结算由服务端确认。</td></tr>
+          <tr><td>热更新</td><td>首包只含核心 UI 和第一章；资源包通过版本清单增量更新。</td></tr>
+        </tbody>
+      </table>
+
+      <h4>客户端目录建议</h4>
+      <pre><code>assets/
+  scripts/
+    core/       网络、事件总线、资源、音频、日志
+    ui/         界面控制器
+    battle/     战斗表现、技能按钮、伤害数字
+    hero/       角色展示、模型、技能配置
+    dungeon/    房间、地图、机关
+    equip/      装备、背包、强化
+    social/     公会、好友
+    store/      全局状态
+  resources/
+    config/
+    prefabs/
+    atlas/
+</code></pre>
+
+      <h3>11.4 服务端技术方案</h3>
+      <table>
+        <thead>
+          <tr><th>项目</th><th>方案</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>运行环境</td><td>Node.js 20 LTS。</td></tr>
+          <tr><td>框架</td><td>NestJS + TypeScript，模块化分层。</td></tr>
+          <tr><td>数据库</td><td>MongoDB 7，玩家档案、背包、公会、日志。</td></tr>
+          <tr><td>缓存</td><td>Redis 7，会话、排行榜、热点配置、幂等键、分布式锁。</td></tr>
+          <tr><td>通信</td><td>HTTPS REST 处理账号/配置/商店，WSS 处理战斗房间。</td></tr>
+          <tr><td>战斗同步</td><td>服务端 10Hz tick，客户端插值表现；技能释放发送 command，服务端校验后广播 snapshot。</td></tr>
+          <tr><td>部署</td><td>Docker + Linux 服务器，灰度发布；前期单体模块化，后期按服务拆分。</td></tr>
+          <tr><td>日志监控</td><td>Sentry 抓异常，Prometheus + Grafana 看 QPS/延迟/错误率。</td></tr>
+        </tbody>
+      </table>
+
+      <h3>11.5 网络协议</h3>
+      <pre><code>REST 示例
+POST /api/auth/login
+GET  /api/player/profile
+POST /api/dungeon/start
+POST /api/dungeon/settle
+POST /api/equip/enhance
+GET  /api/shop/list
+
+WebSocket 消息信封
+{
+  "seq": 1024,
+  "type": "BattleCommand",
+  "ts": 1764480000000,
+  "payload": {
+    "action": "UseSkill",
+    "heroId": "hero_001",
+    "skillId": "skill_mage_fireball",
+    "targetId": "monster_023"
+  }
+}
+
+服务端广播
+{
+  "type": "BattleSnapshot",
+  "tick": 512,
+  "stateHash": "a8f3c1",
+  "units": [],
+  "events": []
+}
+</code></pre>
+
+      <h3>11.6 核心数据结构</h3>
+      <pre><code>Player
+  id, accountId, nickname, level, exp, diamond, gold, stamina
+  heroes, inventory, guildId, createdAt, updatedAt
+
+Hero
+  id, configId, level, ascension, skillLevels, equipment, talents
+
+Equipment
+  id, configId, level, quality, affixes, gems, ownerHeroId
+
+DungeonRun
+  id, playerId, dungeonId, difficulty, roomSeed, state, rewards, startedAt
+
+Guild
+  id, name, leaderId, members, level, coins, rankScore
+
+WalletLog
+  id, playerId, currency, delta, reason, relatedId, createdAt
+</code></pre>
+
+      <h3>11.7 安全与反作弊</h3>
+      <ul>
+        <li>所有登录使用 JWT access token + refresh token。</li>
+        <li>所有奖励由服务端生成和发放，客户端不得提交奖励结果。</li>
+        <li>技能释放校验冷却、能量、目标距离、战斗状态。</li>
+        <li>掉落和强化使用幂等键，防止重复结算。</li>
+        <li>关键货币变更写 WalletLog，支持审计和回滚。</li>
+        <li>接口限流、异常行为检测、设备指纹、封禁策略。</li>
+      </ul>
+
+      <h3>11.8 性能预算</h3>
+      <table>
+        <thead>
+          <tr><th>指标</th><th>目标</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>中端机帧率</td><td>45-60 FPS</td></tr>
+          <tr><td>低端机帧率</td><td>不低于 30 FPS</td></tr>
+          <tr><td>首包体积</td><td>控制在 150 MB 以内</td></tr>
+          <tr><td>单局加载时间</td><td>冷启动后进入战斗 &lt; 8 秒</td></tr>
+          <tr><td>战斗网络延迟</td><td>国内 P95 &lt; 150 ms</td></tr>
+          <tr><td>服务端战斗 tick</td><td>10 Hz，snapshot 5-10 Hz</td></tr>
+          <tr><td>崩溃率</td><td>低于 0.5%</td></tr>
+        </tbody>
+      </table>
+
+      <h3>11.9 测试与发布</h3>
+      <ul>
+        <li>单元测试：伤害公式、掉落、强化、货币流水。</li>
+        <li>集成测试：登录、进本、战斗、结算、背包变更。</li>
+        <li>压测：模拟 1000+ 并发房间，验证战斗服务稳定性。</li>
+        <li>兼容测试：覆盖主流安卓机型与 iOS 两代系统。</li>
+        <li>CI/CD：lint → test → build client → build server → deploy staging。</li>
+        <li>灰度发布：先 5% 用户，观察崩溃率、延迟、付费异常。</li>
+      </ul>
+
+      <h2 id="adr">12. 架构决策记录</h2>
+
+      <div class="callout info">
+        本节采用 ADR 思路记录“为什么这样选”，避免后期只看到技术方案却不知道取舍原因。
+      </div>
+
+      <h3>ADR-001：客户端使用 Cocos Creator 3.x</h3>
+      <table>
+        <thead><tr><th>项目</th><th>内容</th></tr></thead>
+        <tbody>
+          <tr><td>状态</td><td><span class="pill green">accepted</span></td></tr>
+          <tr><td>备选</td><td>Unity、Godot、自研 Web 引擎。</td></tr>
+          <tr><td>选择</td><td>Cocos Creator 3.x + TypeScript。</td></tr>
+          <tr><td>理由</td><td>2D/2.5D 移动游戏支持成熟，TS 开发效率高，国内生态和资源管线适配较好。</td></tr>
+          <tr><td>代价</td><td>3D 表现能力不如 Unity，后续若升级为重度 3D 需要迁移成本。</td></tr>
+        </tbody>
+      </table>
+
+      <h3>ADR-002：服务端采用模块化单体，而非初期微服务</h3>
+      <table>
+        <thead><tr><th>项目</th><th>内容</th></tr></thead>
+        <tbody>
+          <tr><td>状态</td><td><span class="pill green">accepted</span></td></tr>
+          <tr><td>备选</td><td>微服务拆分、Serverless、完整单体。</td></tr>
+          <tr><td>选择</td><td>NestJS 模块化单体，按领域划分模块。</td></tr>
+          <tr><td>理由</td><td>团队初期规模小，模块化单体迭代最快，部署和排障成本低。</td></tr>
+          <tr><td>代价</td><td>规模扩大后需要按模块拆分，需提前保持模块边界清晰。</td></tr>
+        </tbody>
+      </table>
+
+      <h3>ADR-003：战斗采用服务端权威</h3>
+      <table>
+        <thead><tr><th>项目</th><th>内容</th></tr></thead>
+        <tbody>
+          <tr><td>状态</td><td><span class="pill green">accepted</span></td></tr>
+          <tr><td>备选</td><td>客户端结算 + 服务端验算、纯客户端结算。</td></tr>
+          <tr><td>选择</td><td>服务端房间模拟，客户端只做表现和输入预测。</td></tr>
+          <tr><td>理由</td><td>涉及公会、掉落、PVP 和排行榜，必须避免客户端篡改。</td></tr>
+          <tr><td>代价</td><td>服务端复杂度上升，需要房间扩容和延迟补偿。</td></tr>
+        </tbody>
+      </table>
+
+      <h3>ADR-004：MongoDB + Redis 组合</h3>
+      <table>
+        <thead><tr><th>项目</th><th>内容</th></tr></thead>
+        <tbody>
+          <tr><td>状态</td><td><span class="pill green">accepted</span></td></tr>
+          <tr><td>备选</td><td>PostgreSQL、MySQL、纯 Redis。</td></tr>
+          <tr><td>选择</td><td>MongoDB 存玩家文档，Redis 存缓存、会话、锁和排行榜。</td></tr>
+          <tr><td>理由</td><td>装备词条、角色数据、活动快照结构变化频繁，文档模型更灵活。</td></tr>
+          <tr><td>代价</td><td>需要额外设计事务边界和索引，避免数据一致性问题。</td></tr>
+        </tbody>
+      </table>
+
+      <h3>ADR-005：数值全部配置化</h3>
+      <table>
+        <thead><tr><th>项目</th><th>内容</th></tr></thead>
+        <tbody>
+          <tr><td>状态</td><td><span class="pill green">accepted</span></td></tr>
+          <tr><td>备选</td><td>代码硬编码、远程配置平台、Excel 导出 JSON。</td></tr>
+          <tr><td>选择</td><td>Excel 配表 → 校验工具 → JSON 资源包 → 客户端/服务端共用。</td></tr>
+          <tr><td>理由</td><td>策划调参频繁，配置化能降低发版依赖。</td></tr>
+          <tr><td>代价</td><td>需要建设配表校验、版本管理和灰度发布流程。</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="roadmap">13. 开发计划与里程碑</h2>
+
+      <h3>13.1 阶段划分</h3>
+      <table>
+        <thead>
+          <tr><th>阶段</th><th>周期</th><th>目标</th><th>交付物</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>阶段 0：预研</td><td>2 周</td><td>验证 Cocos、Spine、服务端战斗 tick</td><td>技术 PoC、工程模板</td></tr>
+          <tr><td>阶段 1：垂直切片</td><td>6-8 周</td><td>完成 2 职业、1 地下城、基础战斗</td><td>可玩 Demo</td></tr>
+          <tr><td>阶段 2：核心系统</td><td>10-12 周</td><td>5 职业、装备、成长、地下城类型</td><td>Alpha 版本</td></tr>
+          <tr><td>阶段 3：社交运营</td><td>8-10 周</td><td>公会、好友、商店、活动、战令</td><td>Beta 版本</td></tr>
+          <tr><td>阶段 4：测试上线</td><td>6-8 周</td><td>压测、兼容、风控、灰度</td><td>上线候选版本</td></tr>
+          <tr><td>阶段 5：持续运营</td><td>长期</td><td>新角色、新地下城、赛季活动</td><td>版本更新</td></tr>
+        </tbody>
+      </table>
+
+      <h3>13.2 MVP / 垂直切片范围</h3>
+      <div class="grid two">
+        <div class="card">
+          <h3>MVP 包含</h3>
+          <ul>
+            <li>2 个职业：剑侍、魔法师</li>
+            <li>4 人队伍基础战斗</li>
+            <li>1 个普通地下城</li>
+            <li>5 种房间类型</li>
+            <li>基础装备与强化</li>
+            <li>登录与存档</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>MVP 不包含</h3>
+          <ul>
+            <li>公会战</li>
+            <li>PVP</li>
+            <li>复杂社交</li>
+            <li>付费系统</li>
+            <li>多语言</li>
+            <li>赛季活动</li>
+          </ul>
+        </div>
+      </div>
+
+      <h3>13.3 团队配置建议</h3>
+      <table>
+        <thead><tr><th>角色</th><th>人数</th><th>主要职责</th></tr></thead>
+        <tbody>
+          <tr><td>制作人 / 项目经理</td><td>1</td><td>范围控制、排期、跨团队协调。</td></tr>
+          <tr><td>客户端程序</td><td>2-3</td><td>Cocos 战斗、UI、资源管理。</td></tr>
+          <tr><td>服务端程序</td><td>2</td><td>API、战斗房间、数据库、运维。</td></tr>
+          <tr><td>策划</td><td>2</td><td>系统、数值、关卡、活动。</td></tr>
+          <tr><td>美术</td><td>2-3</td><td>角色、场景、UI、特效。</td></tr>
+          <tr><td>测试</td><td>1-2</td><td>功能、兼容、性能、压力测试。</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="risk">14. 风险、指标与验收</h2>
+
+      <h3>14.1 风险与应对</h3>
+      <table>
+        <thead>
+          <tr><th>风险</th><th>等级</th><th>应对</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>战斗手感不佳</td><td>高</td><td>早期做垂直切片，反复调技能前摇、伤害数字、镜头震动。</td></tr>
+          <tr><td>服务端战斗复杂</td><td>高</td><td>先做 PvE 房间，MVP 限制职业和技能数量。</td></tr>
+          <tr><td>美术资源不足</td><td>中</td><td>先用 AI 生成概念与临时资源，核心角色再精修。</td></tr>
+          <tr><td>数值膨胀</td><td>中</td><td>配表版本管理，定期做数值审查和玩家战力曲线监控。</td></tr>
+          <tr><td>留存不足</td><td>高</td><td>强化每日目标、战令和公会协作，监控 D1/D7。</td></tr>
+          <tr><td>移动端性能</td><td>中</td><td>设定资源预算，低画质档位，合并 Draw Call。</td></tr>
+        </tbody>
+      </table>
+
+      <h3>14.2 成功指标</h3>
+      <table>
+        <thead>
+          <tr><th>类别</th><th>指标</th><th>目标</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>新手</td><td>教程完成率</td><td>≥ 85%</td></tr>
+          <tr><td>留存</td><td>D1 / D7 / D30</td><td>≥ 35% / 12% / 4%</td></tr>
+          <tr><td>活跃</td><td>人均每日在线时长</td><td>≥ 45 分钟</td></tr>
+          <tr><td>付费</td><td>付费率 / ARPPU</td><td>按区域市场调研后设定</td></tr>
+          <tr><td>技术</td><td>崩溃率</td><td>&lt; 0.5%</td></tr>
+          <tr><td>体验</td><td>战斗 P95 延迟</td><td>&lt; 150 ms</td></tr>
+        </tbody>
+      </table>
+
+      <h3>14.3 验收标准</h3>
+      <ul>
+        <li>可在中端安卓和 iPhone 稳定完成 10 分钟地下城。</li>
+        <li>5 个职业均可独立完成任务，无明显强弱失衡。</li>
+        <li>装备强化、掉落、结算、货币流水可审计。</li>
+        <li>所有关键接口有自动化测试。</li>
+        <li>服务端可水平扩容战斗房间。</li>
+        <li>配置表修改后不需要改代码即可调整数值。</li>
+      </ul>
+
+      <h3>14.4 下一步行动</h3>
+      <ol>
+        <li>确认 MVP 范围：2 职业 + 1 地下城 + 基础装备。</li>
+        <li>建立 Cocos + NestJS 工程模板。</li>
+        <li>制作战斗垂直切片：自动普攻、手动技能、伤害数字、房间推进。</li>
+        <li>完成首版配表：职业、技能、怪物、装备、地下城。</li>
+        <li>用 AI 工具生成概念图与临时资源，验证美术风格。</li>
+        <li>完成第一次内部试玩，根据手感数据调整战斗参数。</li>
+      </ol>
+
+      <footer>
+        《地下城冒险：勇者传说》游戏策划方案 · 详细版 · 基于 ./游戏策划方案.md 扩写 · 可直接作为研发评审文档使用。
+      </footer>
+    </div>
+  </body>
+</html>
