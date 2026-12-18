@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Agent 开发 · W5 周度学习手册｜向量库与 RAG 检索增强</title>
+<style>
+:root{--paper:#f7f8fb;--card:#fff;--ink:#1f2430;--ink2:#4a5263;--muted:#8a92a3;--line:#e4e8f0;--accent:#4f46e5;--accent-soft:#eef2ff;--green:#15803d;--green-soft:#ecfdf5;--amber:#b45309;--amber-soft:#fffbeb;--red:#b91c1c;--red-soft:#fef2f2;--code-bg:#1e1e2e;--code-ink:#e0e0e6;--shadow:0 10px 30px rgba(31,36,48,.07)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:15px;line-height:1.8}a{color:#3730a3;text-decoration:none}a:hover{text-decoration:underline}code,pre{font-family:"SFMono-Regular",Menlo,Consolas,monospace}
+.wrap{max-width:1080px;margin:0 auto;padding:32px 24px 80px}
+header{padding:34px 38px;border:1px solid var(--line);border-radius:18px;background:radial-gradient(circle at 88% 12%,rgba(79,70,229,.14),transparent 32%),linear-gradient(135deg,#fff,#f5f6ff);box-shadow:var(--shadow)}
+.tag{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.14em;color:#3730a3;background:var(--accent-soft);border:1px solid #dcd8ff;border-radius:999px;padding:4px 12px;margin-bottom:12px}
+h1{font-size:30px;margin:0 0 10px;line-height:1.3}.lead{color:#6b7280;margin:0}
+.pills{margin-top:14px}.pill{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;margin:2px 4px 2px 0}.pi{background:var(--accent-soft);color:#3730a3}.pg{background:var(--green-soft);color:var(--green)}.pa{background:var(--amber-soft);color:var(--amber)}
+h2{font-size:22px;margin:44px 0 14px;padding-bottom:8px;border-bottom:2px solid var(--line)}h3{font-size:17px;margin:24px 0 8px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 22px;margin:14px 0;box-shadow:var(--shadow)}
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}th,td{border:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top}th{background:#f3f5fa}tr:nth-child(even) td{background:#fafbfe}
+.day{display:flex;gap:14px;align-items:flex-start;margin:12px 0}.day .d{flex:none;width:46px;height:34px;border-radius:9px;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:800;font-size:13px}.day .b{flex:1}.day h3{margin:1px 0 5px}.day p{margin:4px 0;color:var(--ink2)}
+pre{background:var(--code-bg);color:var(--code-ink);border-radius:12px;padding:14px 16px;overflow:auto;font-size:13px;line-height:1.6}:not(pre)>code{background:#eef0f6;color:#b91c1c;padding:1px 6px;border-radius:5px;font-size:13px}
+.note{border-left:4px solid var(--accent);background:#f8f9ff;padding:11px 16px;border-radius:0 10px 10px 0;margin:14px 0}.warn{border-left-color:#f59e0b;background:#fffbeb}.ok{border-left-color:#22c55e;background:#f0fdf4}
+ul,ol{padding-left:22px;color:var(--ink2)}li{margin:5px 0}.check li{list-style:none;padding-left:24px;position:relative}.check li::before{content:"☐";position:absolute;left:0;color:var(--accent);font-size:16px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 0}nav a{font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 10px}
+footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;padding-top:18px;border-top:1px solid var(--line)}
+@media(max-width:760px){.wrap{padding:18px 14px 60px}h1{font-size:25px}header{padding:24px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">WEEK 5 / 8 · RAG</span>
+  <h1>W5 · 向量库与 RAG 检索增强</h1>
+  <p class="lead">本周目标：让 Agent 拥有「私有知识」。掌握文档切分、Embedding、向量库检索与重排序，搭建一个带引用来源的知识库问答助手。</p>
+  <div class="pills"><span class="pill pi">周期：5 天学习 + 2 天实战</span><span class="pill pg">产出：知识库问答助手</span><span class="pill pa">前置：W4 框架基础</span></div>
+  <nav><a href="#plan">每日安排</a><a href="#core">核心知识</a><a href="#lab">实战任务</a><a href="#accept">验收标准</a><a href="#next">下周预告</a></nav>
+</header>
+
+<h2 id="plan">一、每日详细安排</h2>
+<div class="day"><div class="d">Day 1</div><div class="b"><h3>RAG 全貌与文档切分</h3>
+<p><strong>上午（1.5h）：</strong>理解 RAG 流水线：切分 → 向量化 → 存储 → 检索 → 注入 Prompt。搞清「为什么模型需要外部知识」。</p>
+<p><strong>下午（1h）：</strong>用 Markdown 文档练习切分：按标题语义切 vs 固定长度切，比较效果。</p>
+<p><strong>交付：</strong>一个能把 MD 切成带标题上下文片段的脚本。</p></div></div>
+
+<div class="day"><div class="d">Day 2</div><div class="b"><h3>Embedding 模型</h3>
+<p><strong>上午（1h）：</strong>理解 Embedding = 把文本变成语义向量，语义相近的向量距离近。</p>
+<p><strong>下午（2h）：</strong>调用 <code>text-embedding-3-small</code> 或本地 bge-m3，对 10 句话向量化，用余弦相似度找最相近的两句。</p>
+<p><strong>交付：</strong>相似度矩阵 + 中文效果观察记录。</p></div></div>
+
+<div class="day"><div class="d">Day 3</div><div class="b"><h3>向量库入门</h3>
+<p><strong>上午（1.5h）：</strong>安装 Chroma（或 FAISS），把切分后的片段向量化并入库，理解 collection、metadata、distance。</p>
+<p><strong>下午（1.5h）：</strong>实现 Top-K 检索，返回片段文本 + 来源文件 + 相似度分数。</p>
+<p><strong>交付：</strong>可查询的本地向量库。</p></div></div>
+
+<div class="day"><div class="d">Day 4</div><div class="b"><h3>组装 RAG 问答</h3>
+<p><strong>上午（1h）：</strong>把检索结果拼进 Prompt：上下文段落 + 用户问题 + 「只依据上下文回答」约束。</p>
+<p><strong>下午（1.5h）：</strong>要求模型输出引用来源编号，验证答案可溯源。</p>
+<p><strong>交付：</strong>带引用的问答函数 <code>ask_with_rag(question)</code>。</p></div></div>
+
+<div class="day"><div class="d">Day 5</div><div class="b"><h3>检索质量优化</h3>
+<p><strong>上午（1.5h）：</strong>学习混合检索（关键词 + 向量）、重排序（Rerank）、query 改写。</p>
+<p><strong>下午（1h）：</strong>测试 10 个问题，统计「检索到正确片段」的命中率，针对性调 chunk_size 与 Top-K。</p>
+<p><strong>交付：</strong>优化前后命中率对比表。</p></div></div>
+
+<div class="day"><div class="d">Day 6-7</div><div class="b"><h3>周末实战：个人知识库助手</h3>
+<p>把你自己的 5~10 篇笔记做成知识库，实现一个 CLI 助手：提问后先检索，再回答，并打印「参考了哪几篇文档的哪几段」。故意问一个知识库里没有的问题，观察是否会胡编。</p></div></div>
+
+<h2 id="core">二、核心知识点精讲</h2>
+<div class="card">
+<h3>1. RAG 标准流程</h3>
+<pre><code># 入库（一次性）
+chunks = split_documents(md_files, chunk_size=800, overlap=100)
+vectors = embed(chunks)
+collection.add(ids, vectors, documents=chunks, metadatas=sources)
+
+# 查询（每次）
+qvec = embed([question])
+res = collection.query(qvec, n_results=4)
+context = "\n\n".join(f"[{i+1}] {doc}" for i, doc in enumerate(res["documents"][0]))
+prompt = f"只依据以下资料回答问题，并标注来源编号：\n{context}\n\n问题：{question}"</code></pre>
+</div>
+<div class="card">
+<h3>2. 切分策略要点</h3>
+<ul>
+<li>chunk_size：中文 500~1000 字为宜，太大的噪声多，太小语义断裂。</li>
+<li>overlap：10~20% 重叠，避免句子被切断。</li>
+<li>保留元数据：每片带上文件名、标题、段落位置，便于溯源。</li>
+</ul>
+</div>
+<table>
+<tr><th>组件</th><th>入门选型</th><th>生产选型</th></tr>
+<tr><td>Embedding</td><td>text-embedding-3-small</td><td>bge-m3（中文强）</td></tr>
+<tr><td>向量库</td><td>Chroma / FAISS</td><td>Qdrant / Milvus / pgvector</td></tr>
+<tr><td>重排序</td><td>无</td><td>bge-reranker</td></tr>
+</table>
+<div class="note warn"><strong>常见坑：</strong>① 切分丢了标题上下文 → 片段语义不完整；② Top-K 太大引入噪声；③ 没有「资料不足时说不知道」的约束 → 模型胡编；④ 中文用英文 embedding 效果差。</div>
+
+<h2 id="lab">三、实战任务：知识库问答助手</h2>
+<ol>
+<li>建立 <code>agent-w5/</code>，准备 5 篇 Markdown 知识文档。</li>
+<li>实现切分 + Embedding + Chroma 入库脚本 <code>ingest.py</code>。</li>
+<li>实现 <code>ask_with_rag()</code>，返回答案 + 引用编号 + 原文片段。</li>
+<li>设计 10 个测试问题（5 个有答案、3 个需多片段、2 个无答案）。</li>
+<li>调优 chunk_size 与 Top-K，记录命中率。</li>
+</ol>
+<div class="note ok"><strong>完成标志：</strong>能画出 RAG 流程图，并解释为什么「无答案问题」必须让模型说不知道。</div>
+
+<h2 id="accept">四、验收标准</h2>
+<ul class="check">
+<li>能把 Markdown 切成带元数据的片段并入库</li>
+<li>检索返回文本 + 来源 + 相似度</li>
+<li>答案带可点击/可查的引用编号</li>
+<li>知识库中没有的答案能正确拒答</li>
+<li>10 个测试问题命中率 ≥ 8/10</li>
+</ul>
+
+<h2 id="next">五、下周预告</h2>
+<p><strong>W6 · 记忆与上下文压缩</strong>：RAG 解决「知道」，记忆解决「记住」。下周学习短期/长期记忆分层、对话摘要、事实抽取与上下文压缩，让 Agent 真正「记得你」。</p>
+<footer>Agent 开发 8 周学习手册 · W5 · 全栈学习目录</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Redis 使用学习手册｜从入门到 Agent 实战</title>
+<style>
+:root{--paper:#f7f8fb;--card:#fff;--ink:#1f2430;--ink2:#4a5263;--muted:#8a92a3;--line:#e4e8f0;--accent:#4f46e5;--accent-soft:#eef2ff;--green:#15803d;--green-soft:#ecfdf5;--amber:#b45309;--amber-soft:#fffbeb;--red:#b91c1c;--red-soft:#fef2f2;--code-bg:#1e1e2e;--code-ink:#e0e0e6;--shadow:0 10px 30px rgba(31,36,48,.07)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:15px;line-height:1.8}a{color:#3730a3;text-decoration:none}a:hover{text-decoration:underline}code,pre{font-family:"SFMono-Regular",Menlo,Consolas,monospace}
+.wrap{max-width:1080px;margin:0 auto;padding:32px 24px 80px}
+header{padding:34px 38px;border:1px solid var(--line);border-radius:18px;background:radial-gradient(circle at 88% 12%,rgba(79,70,229,.14),transparent 32%),linear-gradient(135deg,#fff,#f5f6ff);box-shadow:var(--shadow)}
+.tag{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.14em;color:#3730a3;background:var(--accent-soft);border:1px solid #dcd8ff;border-radius:999px;padding:4px 12px;margin-bottom:12px}
+h1{font-size:30px;margin:0 0 10px;line-height:1.3}.lead{color:#6b7280;margin:0}
+.pills{margin-top:14px}.pill{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;margin:2px 4px 2px 0}.pi{background:var(--accent-soft);color:#3730a3}.pg{background:var(--green-soft);color:var(--green)}.pa{background:var(--amber-soft);color:var(--amber)}
+h2{font-size:22px;margin:44px 0 14px;padding-bottom:8px;border-bottom:2px solid var(--line)}h3{font-size:17px;margin:24px 0 8px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 22px;margin:14px 0;box-shadow:var(--shadow)}
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}th,td{border:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top}th{background:#f3f5fa}tr:nth-child(even) td{background:#fafbfe}
+pre{background:var(--code-bg);color:var(--code-ink);border-radius:12px;padding:14px 16px;overflow:auto;font-size:13px;line-height:1.6}:not(pre)>code{background:#eef0f6;color:#b91c1c;padding:1px 6px;border-radius:5px;font-size:13px}
+.note{border-left:4px solid var(--accent);background:#f8f9ff;padding:11px 16px;border-radius:0 10px 10px 0;margin:14px 0}.warn{border-left-color:#f59e0b;background:#fffbeb}.ok{border-left-color:#22c55e;background:#f0fdf4}
+ul,ol{padding-left:22px;color:var(--ink2)}li{margin:5px 0}.check li{list-style:none;padding-left:24px;position:relative}.check li::before{content:"☐";position:absolute;left:0;color:var(--accent);font-size:16px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 0}nav a{font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 10px}
+footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;padding-top:18px;border-top:1px solid var(--line)}
+@media(max-width:760px){.wrap{padding:18px 14px 60px}h1{font-size:25px}header{padding:24px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">REDIS · LEARNING MANUAL</span>
+  <h1>Redis 使用学习手册</h1>
+  <p class="lead">从数据结构与命令入手，到缓存设计、持久化，最后落到 Agent 开发中的会话记忆、工具缓存与限流实战。</p>
+  <div class="pills"><span class="pill pi">适合：后端 / 全栈开发者</span><span class="pill pg">产出：能设计缓存与会话方案</span><span class="pill pa">配套：Agent 全栈学习路线</span></div>
+  <nav><a href="#why">Redis 是什么</a><a href="#types">五大数据类型</a><a href="#keys">Key 与过期</a><a href="#pubsub">发布订阅</a><a href="#persist">持久化</a><a href="#cache">缓存设计</a><a href="#agent">Agent 实战</a><a href="#python">Python 操作</a><a href="#prod">生产要点</a><a href="#check">自检清单</a></nav>
+</header>
+
+<h2 id="why">一、Redis 是什么，为什么 Agent 开发要学</h2>
+<div class="card">
+<p>Redis 是一个<strong>基于内存的键值数据库</strong>，读写极快（每秒十万级），数据可持久化到磁盘。它不是用来替代 MySQL 的，而是用来做「冷热分离」里的「热数据层」。</p>
+<table>
+<tr><th>Agent 场景</th><th>Redis 的作用</th></tr>
+<tr><td>对话会话</td><td>存 messages 历史 / 摘要，按 session_id 隔离，带过期自动清理</td></tr>
+<tr><td>工具结果缓存</td><td>同样的检索/API 调用结果缓存起来，省钱省延迟</td></tr>
+<tr><td>限流</td><td>按用户限制每分钟请求数，防止 Agent 无限循环烧钱</td></tr>
+<tr><td>任务队列</td><td>List / Stream 做异步任务，解耦耗时 Agent 任务</td></tr>
+<tr><td>向量检索缓存</td><td>缓存热点 query 的 Top-K 结果</td></tr>
+</table>
+<pre><code># Docker 一键启动
+docker run -d --name redis -p 6379:6379 redis:7-alpine redis-server --appendonly yes
+
+# 命令行连接
+redis-cli
+&gt; PING
+PONG</code></pre>
+</div>
+
+<h2 id="types">二、五大数据类型与常用命令</h2>
+<div class="card">
+<h3>1. String —— 缓存单个值 / JSON</h3>
+<pre><code>SET user:1 "{\"name\":\"Alice\",\"age\":30}" EX 3600   # 存值并设1小时过期
+GET user:1
+SETNX lock:agent 1              # 不存在才设置，分布式锁基础
+INCR counter:requests           # 原子自增，计数器
+MSET k1 v1 k2 v2 ; MGET k1 k2    # 批量读写</code></pre>
+<h3>2. Hash —— 存对象字段（会话属性很合适）</h3>
+<pre><code>HSET session:abc user_id 1001 step 3 status running
+HGET session:abc step           # "3"
+HGETALL session:abc             # 所有字段
+HINCRBY session:abc step 1      # 字段自增</code></pre>
+<h3>3. List —— 队列 / 消息历史</h3>
+<pre><code>RPUSH queue:agent "task1"       # 右侧入队
+LPOP queue:agent                # 左侧出队（FIFO）
+LRANGE messages:s1 0 -1         # 查看全部（对话历史）
+LLEN messages:s1                # 长度
+BLPOP queue:agent 5             # 阻塞式出队，等5秒</code></pre>
+<h3>4. Set —— 去重 / 标签</h3>
+<pre><code>SADD tags:doc1 rag agent astro
+SISMEMBER tags:doc1 rag         # 1 = 存在
+SMEMBERS tags:doc1
+SINTER tags:doc1 tags:doc2      # 交集
+SCARD tags:doc1                 # 元素个数</code></pre>
+<h3>5. ZSet —— 有序集合（排行榜 / 带权重检索）</h3>
+<pre><code>ZADD hot:queries 100 "黑洞" 85 "引力波"
+ZREVRANGE hot:queries 0 9 WITHSCORES   # 按分数降序取前10
+ZINCRBY hot:queries 1 "黑洞"           # 热度+1
+ZRANGEBYSCORE hot:queries 80 100       # 分数区间</code></pre>
+<table>
+<tr><th>类型</th><th>典型用途</th><th>核心命令</th></tr>
+<tr><td>String</td><td>缓存值、计数、锁</td><td>SET/GET/INCR/SETNX</td></tr>
+<tr><td>Hash</td><td>对象属性、会话</td><td>HSET/HGET/HGETALL</td></tr>
+<tr><td>List</td><td>队列、消息列表</td><td>RPUSH/LPOP/LRANGE</td></tr>
+<tr><td>Set</td><td>去重、标签、共同好友</td><td>SADD/SISMEMBER/SINTER</td></tr>
+<tr><td>ZSet</td><td>排行榜、带分数排序</td><td>ZADD/ZREVRANGE/ZINCRBY</td></tr>
+</table>
+</div>
+
+<h2 id="keys">三、Key 管理、过期与内存淘汰</h2>
+<div class="card">
+<pre><code>EXPIRE session:abc 1800     # 设30分钟过期
+TTL session:abc             # 剩余秒数；-1永不过期，-2已不存在
+PERSIST session:abc         # 移除过期时间
+DEL session:abc             # 删除
+EXISTS session:abc          # 是否存在
+SCAN 0 MATCH "session:*" COUNT 100    # 安全遍历（生产禁用 KEYS *）
+</code></pre>
+<div class="note warn"><strong>生产铁律：</strong>永远别用 <code>KEYS *</code>——它会阻塞单线程 Redis，数据量大时直接卡死服务。用 <code>SCAN</code> 游标分批遍历。</div>
+<h3>内存淘汰策略（redis.conf）</h3>
+<table>
+<tr><th>策略</th><th>含义</th><th>适用</th></tr>
+<tr><td>noeviction</td><td>内存满则报错（默认）</td><td>不允许丢数据</td></tr>
+<tr><td>allkeys-lru</td><td>所有 key 中淘汰最近最少用的</td><td>纯缓存场景，最常用</td></tr>
+<tr><td>volatile-lru</td><td>只淘汰设了过期时间的 key</td><td>缓存+重要数据混存</td></tr>
+<tr><td>allkeys-lfu</td><td>淘汰访问频率最低的</td><td>热点相对固定</td></tr>
+</table>
+</div>
+
+<h2 id="pubsub">四、发布订阅与 Stream</h2>
+<div class="card">
+<pre><code># 发布订阅（简单，消息不持久化）
+SUBSCRIBE agent:events        # 订阅
+PUBLISH agent:events "task_done"   # 发布
+
+# Stream（支持持久化、消费组，适合任务队列）
+XADD agent:tasks * user_id 1001 question "什么是黑洞"
+XGROUP CREATE agent:tasks g1 0
+XREADGROUP GROUP g1 c1 STREAMS agent:tasks &gt;   # 消费
+XACK agent:tasks g1 &lt;message-id&gt;              # 确认处理</code></pre>
+<div class="note"><strong>怎么选：</strong>简单通知用 Pub/Sub（断开就丢）；需要可靠投递、消费组、消息回溯用 Stream。Agent 异步任务建议 Stream。</div>
+</div>
+
+<h2 id="persist">五、持久化：RDB 与 AOF</h2>
+<div class="card">
+<table>
+<tr><th>方式</th><th>原理</th><th>优点</th><th>缺点</th></tr>
+<tr><td>RDB</td><td>定时全量快照</td><td>文件小、恢复快</td><td>可能丢最后一次快照后的数据</td></tr>
+<tr><td>AOF</td><td>记录每条写命令</td><td>数据更安全（每秒刷盘）</td><td>文件大、恢复慢</td></tr>
+</table>
+<pre><code># 配置（redis.conf）
+save 900 1                  # 900秒内1次修改就快照
+appendonly yes              # 开启AOF
+appendfsync everysec        # 每秒刷盘（推荐折中）
+
+# 手动操作
+BGSAVE                      # 后台生成RDB快照
+INFO persistence            # 查看持久化状态</code></pre>
+<div class="note ok"><strong>生产建议：</strong>RDB + AOF 同时开启。缓存数据丢一点通常可接受（可重建），但会话状态建议存 DB 或开启 AOF。</div>
+</div>
+
+<h2 id="cache">六、缓存设计：三大经典问题</h2>
+<div class="card">
+<h3>1. 缓存穿透 —— 查一个根本不存在的数据</h3>
+<p>解决：布隆过滤器拦截；或对空结果也缓存短 TTL（<code>SET key "" EX 60</code>）。</p>
+<h3>2. 缓存击穿 —— 热点 key 过期瞬间被并发打穿</h3>
+<p>解决：互斥锁重建（SETNX），或热点 key 永不过期 + 后台异步更新。</p>
+<h3>3. 缓存雪崩 —— 大量 key 同时过期</h3>
+<p>解决：过期时间加随机抖动（<code>EX 3600 + random(0,300)</code>），或多级缓存。</p>
+<pre><code># 旁路缓存（Cache Aside）标准流程
+# 读：先查缓存 → 未命中查DB → 写回缓存 → 返回
+# 写：更新DB → 删除缓存（删比更新更安全）</code></pre>
+</div>
+
+<h2 id="agent">七、Agent 开发实战场景</h2>
+<div class="card">
+<h3>场景1：会话记忆（替代 W6 的 JSON 文件）</h3>
+<pre><code># 存对话历史，带过期
+RPUSH session:s1:messages '{...}'
+EXPIRE session:s1:messages 86400
+LRANGE session:s1:messages 0 -1
+
+# 存用户长期事实（Hash）
+HSET profile:u1001 language python prefer "简洁回答"</code></pre>
+<h3>场景2：工具结果缓存（省钱省延迟）</h3>
+<pre><code># key 用「工具名 + 参数」的哈希
+cache_key = f"tool:{name}:{hashlib.md5(json.dumps(args).encode()).hexdigest()}"
+cached = redis.get(cache_key)
+if cached:
+    return json.loads(cached)
+result = expensive_tool(args)
+redis.setex(cache_key, 300, json.dumps(result))   # 缓存5分钟</code></pre>
+<h3>场景3：按用户限流（防 Agent 死循环烧钱）</h3>
+<pre><code>key = f"rate:{user_id}:{minute}"
+n = redis.incr(key)
+if n == 1:
+    redis.expire(key, 60)
+if n &gt; 20:
+    raise RateLimitError("每分钟最多20次请求")</code></pre>
+<div class="note ok"><strong>对应关系：</strong>这三个场景分别落地了 Agent 手册的 W6（记忆）、W2/W5（工具与检索缓存）、W8（护栏与成本）。</div>
+</div>
+
+<h2 id="python">八、Python 操作 Redis（redis-py）</h2>
+<div class="card">
+<pre><code># pip install redis
+import redis, json, hashlib
+r = redis.Redis(host="localhost", port=6379, db=0, decode_responses=True)
+
+# String
+r.set("k", "v", ex=60); print(r.get("k"))
+
+# Hash（会话属性）
+r.hset("session:s1", mapping={"step": 3, "status": "running"})
+print(r.hget("session:s1", "step"))
+
+# List（对话历史）
+r.rpush("session:s1:messages", json.dumps({"role": "user", "content": "你好"}))
+msgs = [json.loads(m) for m in r.lrange("session:s1:messages", 0, -1)]
+
+# 工具结果缓存封装
+def cached_tool(name, args, fn, ttl=300):
+    key = f"tool:{name}:{hashlib.md5(json.dumps(args, sort_keys=True).encode()).hexdigest()}"
+    hit = r.get(key)
+    if hit:
+        return json.loads(hit)
+    result = fn(**args)
+    r.setex(key, ttl, json.dumps(result, ensure_ascii=False))
+    return result
+
+# 限流
+def rate_ok(user_id, limit=20):
+    key = f"rate:{user_id}"
+    n = r.incr(key)
+    if n == 1:
+        r.expire(key, 60)
+    return n &lt;= limit
+</code></pre>
+<div class="note"><code>decode_responses=True</code> 让返回值是字符串而不是 bytes，少很多折腾。生产用连接池：<code>redis.Redis(connection_pool=...)</code>。</div>
+</div>
+
+<h2 id="prod">九、生产环境要点</h2>
+<div class="card">
+<ul>
+<li><strong>键命名规范</strong>：<code>业务:对象:ID:属性</code>（如 <code>agent:session:s1:messages</code>），便于 SCAN 和排查。</li>
+<li><strong>必须设过期时间</strong>：会话、缓存、限流 key 都要 TTL，否则内存泄漏。</li>
+<li><strong>大 key 拆分</strong>：单个 List/Hash 别超过 1 万元素，否则操作阻塞。</li>
+<li><strong>慢查询监控</strong>：<code>SLOWLOG GET 10</code> 找出耗时命令。</li>
+<li><strong>连接池</strong>：复用连接，避免每次新建 TCP。</li>
+<li><strong>高可用</strong>：主从复制 + 哨兵（Sentinel）或 Redis Cluster。</li>
+</ul>
+<pre><code>SLOWLOG GET 10          # 查看慢查询
+INFO memory             # 内存使用
+--bigkeys               # redis-cli --bigkeys 扫描大key</code></pre>
+</div>
+
+<h2 id="check">十、自检清单</h2>
+<div class="card">
+<ul class="check">
+<li>能说出五种数据类型各自适合什么场景</li>
+<li>会用 EXPIRE / TTL 管理 key 生命周期</li>
+<li>知道为什么生产禁用 KEYS，改用 SCAN</li>
+<li>能解释缓存穿透 / 击穿 / 雪崩及对策</li>
+<li>能讲清 RDB 与 AOF 的区别</li>
+<li>能用 redis-py 实现工具结果缓存与限流</li>
+<li>能设计一个带 TTL 的 Agent 会话存储方案</li>
+</ul>
+</div>
+<footer>Redis 使用学习手册 · 全栈学习目录 · 面向 Agent 开发</footer>
+</div>
+</body>
+</html>

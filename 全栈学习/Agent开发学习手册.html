@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AI Agent 开发学习手册｜从零到可落地</title>
+    <style>
+      :root {
+        --paper: #f7f8fb;
+        --card: #ffffff;
+        --ink: #1f2430;
+        --ink2: #4a5263;
+        --muted: #8a92a3;
+        --line: #e4e8f0;
+        --accent: #4f46e5;
+        --accent-soft: #eef2ff;
+        --accent-deep: #3730a3;
+        --green: #15803d;
+        --green-soft: #ecfdf5;
+        --blue: #0369a1;
+        --blue-soft: #f0f9ff;
+        --amber: #b45309;
+        --amber-soft: #fffbeb;
+        --red: #b91c1c;
+        --red-soft: #fef2f2;
+        --code-bg: #1e1e2e;
+        --code-ink: #e0e0e6;
+        --shadow: 0 10px 30px rgba(31, 36, 48, 0.07);
+      }
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+        font-size: 15px;
+        line-height: 1.8;
+      }
+      a { color: var(--accent-deep); text-decoration: none; }
+      a:hover { text-decoration: underline; }
+      code, pre { font-family: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace; }
+      .layout { display: flex; max-width: 1280px; margin: 0 auto; gap: 28px; padding: 32px 24px 80px; }
+      nav.toc {
+        width: 232px;
+        flex: none;
+        position: sticky;
+        top: 24px;
+        align-self: flex-start;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 18px 16px;
+        box-shadow: var(--shadow);
+        max-height: calc(100vh - 48px);
+        overflow: auto;
+      }
+      nav.toc h4 { margin: 0 0 10px; font-size: 13px; letter-spacing: .08em; color: var(--muted, #8a92a3); text-transform: uppercase; }
+      nav.toc a { display: block; padding: 5px 8px; border-radius: 7px; font-size: 13px; color: #4b5563; }
+      nav.toc a:hover { background: #eef2ff; color: var(--accent-deep); text-decoration: none; }
+      main { flex: 1; min-width: 0; }
+      header.hero {
+        padding: 38px 40px 32px;
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        background: radial-gradient(circle at 88% 12%, rgba(79, 70, 229, .14), transparent 32%), linear-gradient(135deg, #ffffff, #f5f6ff);
+        box-shadow: var(--shadow);
+      }
+      .tag { display: inline-block; font-size: 11px; font-weight: 800; letter-spacing: .14em; color: var(--accent-deep); background: var(--accent-soft, #eef2ff); border: 1px solid #dcd8ff; border-radius: 999px; padding: 4px 12px; margin-bottom: 14px; }
+      h1 { font-size: 34px; line-height: 1.25; margin: 0 0 12px; letter-spacing: -.02em; }
+      .sub { color: #6b7280; margin: 0; font-size: 15px; }
+      h2 { margin: 48px 0 16px; font-size: 23px; line-height: 1.35; padding-bottom: 8px; border-bottom: 2px solid var(--line); }
+      h3 { margin: 28px 0 10px; font-size: 18px; }
+      p { margin: 10px 0; color: var(--ink2); }
+      .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px 22px; margin: 16px 0; box-shadow: var(--shadow); }
+      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
+      .grid .card { margin: 0; }
+      .pill { display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 999px; margin: 2px 4px 2px 0; }
+      .p-indigo { background: var(--accent-soft); color: var(--accent-deep); }
+      .p-green { background: var(--green-soft); color: var(--green); }
+      .p-blue { background: var(--blue-soft); color: var(--blue); }
+      .p-amber { background: var(--amber-soft); color: var(--amber); }
+      .p-red { background: var(--red-soft); color: var(--red); }
+      .note { border-left: 4px solid var(--accent); background: #f8f9ff; padding: 12px 16px; border-radius: 0 10px 10px 0; margin: 16px 0; }
+      .warn { border-left-color: #f59e0b; background: #fffbeb; }
+      .ok { border-left-color: #22c55e; background: #f0fdf4; }
+      pre { background: var(--code-bg); color: var(--code-ink); border-radius: 12px; padding: 16px 18px; overflow: auto; font-size: 13px; line-height: 1.6; margin: 12px 0; }
+      pre code { background: none; padding: 0; }
+      :not(pre) > code { background: #eef0f6; color: #b91c1c; padding: 1px 6px; border-radius: 5px; font-size: 13px; }
+      table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 14px; }
+      th, td { border: 1px solid var(--line); padding: 9px 12px; text-align: left; vertical-align: top; }
+      th { background: #f3f5fa; font-weight: 700; }
+      tr:nth-child(even) td { background: #fafbfe; }
+      ol, ul { padding-left: 22px; color: var(--ink2); }
+      li { margin: 6px 0; }
+      .stage { display: flex; gap: 14px; align-items: flex-start; margin: 14px 0; }
+      .stage .num { flex: none; width: 34px; height: 34px; border-radius: 10px; background: var(--accent); color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 14px; }
+      .stage .body { flex: 1; }
+      .stage .body h3 { margin: 2px 0 6px; font-size: 17px; }
+      .stage .body p { margin: 4px 0; }
+      .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0; }
+      .flow .box { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; font-weight: 600; font-size: 13px; box-shadow: 0 2px 8px rgba(0,0,0,.03); }
+      .flow .arrow { color: var(--accent); font-weight: 800; }
+      .check li { list-style: none; padding-left: 26px; position: relative; }
+      .check li::before { content: "☐"; position: absolute; left: 0; color: var(--accent); font-size: 16px; }
+      footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 60px; padding-top: 20px; border-top: 1px solid var(--line); }
+      @media (max-width: 860px) {
+        .layout { flex-direction: column; padding: 20px 16px 60px; }
+        nav.toc { width: 100%; position: static; max-height: none; }
+        h1 { font-size: 27px; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="layout">
+      <nav class="toc">
+        <h4>目录</h4>
+        <a href="#s0">0. 先搞清楚 Agent 是什么</a>
+        <a href="#s1">1. 整体学习路线</a>
+        <a href="#s2">2. 阶段一：基础与 API</a>
+        <a href="#s3">3. 阶段二：工具调用</a>
+        <a href="#s4">4. 阶段三：手写 Agent 循环</a>
+        <a href="#s5">5. 阶段四：框架与多 Agent</a>
+        <a href="#s6">6. 阶段五：RAG 与记忆</a>
+        <a href="#s7">7. 阶段六：工程化落地</a>
+        <a href="#s8">8. 主流框架对比</a>
+        <a href="#s9">9. 实战项目清单</a>
+        <a href="#s10">10. 8 周学习排期</a>
+        <a href="#s11">11. 资源与检查清单</a>
+      </nav>
+      <main>
+        <header class="hero">
+          <span class="tag">AI AGENT · LEARNING PATH</span>
+          <h1>AI Agent 开发学习手册</h1>
+          <p class="sub">从「调用大模型」到「让模型自主完成任务」——一条可执行的全栈工程师进阶路线</p>
+          <div style="margin-top:18px">
+            <span class="pill p-indigo">适合：有 TypeScript/Node 或 Python 基础</span>
+            <span class="pill p-green">周期：8~12 周</span>
+            <span class="pill p-blue">产出：可运行的 Agent 项目</span>
+          </div>
+        </header>
+
+        <section id="s0" class="card">
+          <h2 style="margin-top:8px">0. 先搞清楚 Agent 是什么</h2>
+          <p><strong>Agent（智能体）= 大模型 + 记忆 + 工具 + 循环。</strong>它不是一次性问答，而是让模型在循环中「观察 → 思考 → 调用工具 → 观察结果 → 继续」，直到达成目标。</p>
+          <div class="flow">
+            <span class="box">用户目标</span><span class="arrow">→</span>
+            <span class="box">LLM 规划下一步</span><span class="arrow">→</span>
+            <span class="box">调用工具</span><span class="arrow">→</span>
+            <span class="box">工具返回结果</span><span class="arrow">→</span>
+            <span class="box">继续推理 / 输出答案</span>
+          </div>
+          <table>
+            <tr><th>概念</th><th>说明</th><th>类比</th></tr>
+            <tr><td>Prompt / Workflow</td><td>固定流程，人写好每一步，模型只做其中一环</td><td>流水线工人</td></tr>
+            <tr><td>Agent</td><td>模型自己决定下一步做什么、调用哪个工具</td><td>能自己安排工作的助理</td></tr>
+            <tr><td>Multi-Agent</td><td>多个角色分工协作，各自有不同工具和记忆</td><td>一个项目团队</td></tr>
+          </table>
+          <div class="note warn"><strong>别一上来就学框架。</strong>先用原生 API 手写一个能跑通的 Agent 循环，理解「消息格式、工具调用、终止条件」三件事，再上 LangChain 等框架，否则会被封装绕晕。</div>
+        </section>
+
+        <h2 id="s1">1. 整体学习路线（六阶段）</h2>
+        <div class="grid">
+          <div class="card"><span class="pill p-indigo">阶段 1</span><h3>基础与 API</h3><p>Python/TS、HTTP、大模型 API、Token 与上下文。</p></div>
+          <div class="card"><span class="pill p-blue">阶段 2</span><h3>工具调用</h3><p>Function Calling / Tool Use，把外部能力交给模型。</p></div>
+          <div class="card"><span class="pill p-green">阶段 3</span><h3>Agent 循环</h3><p>ReAct 手写实现，记忆、停止条件、错误处理。</p></div>
+          <div class="card"><span class="pill p-amber">阶段 4</span><h3>框架与多 Agent</h3><p>LangGraph / OpenAI Agents SDK，角色分工与编排。</p></div>
+          <div class="card"><span class="pill p-red">阶段 5</span><h3>RAG 与记忆</h3><p>向量库、检索、长期记忆、上下文压缩。</p></div>
+          <div class="card"><span class="pill p-indigo">阶段 6</span><h3>工程化落地</h3><p>可观测、评测、安全护栏、前后端整合上线。</p></div>
+        </div>
+
+        <h2 id="s2">2. 阶段一：基础与 API（3~5 天）</h2>
+        <div class="stage"><div class="num">1</div><div class="body">
+          <h3>掌握大模型的对话协议</h3>
+          <p>消息角色：<code>system</code>（人设与规则）、<code>user</code>（用户输入）、<code>assistant</code>（模型回复）、<code>tool</code>（工具结果）。多轮对话就是把历史消息数组整体传给模型。</p>
+          <p>关键概念：上下文窗口（context window）、Token 计费、temperature、流式输出（stream）。</p>
+        </div></div>
+        <pre><code># Python：OpenAI 兼容接口（DeepSeek / 通义 / 本地模型同样适用）
+from openai import OpenAI
+client = OpenAI(api_key="sk-xxx", base_url="https://api.deepseek.com")
+
+resp = client.chat.completions.create(
+    model="deepseek-chat",
+    messages=[
+        {"role": "system", "content": "你是一个简洁的助手"},
+        {"role": "user", "content": "用一句话解释 Agent"},
+    ],
+    temperature=0.3,
+)
+print(resp.choices[0].message.content)</code></pre>
+        <div class="note ok"><strong>动手任务：</strong>写一个命令行聊天程序，支持多轮对话 + <code>stream=True</code> 流式打印。理解「历史消息要自己维护」这件事。</div>
+
+        <h2 id="s3">3. 阶段二：工具调用 Tool Use（1 周）</h2>
+        <p>这是 Agent 的核心能力：把函数描述（JSON Schema）交给模型，模型返回「要调用哪个函数、参数是什么」，你执行函数并把结果回传。</p>
+        <pre><code>import json
+from openai import OpenAI
+client = OpenAI()
+
+tools = [{
+    "type": "function",
+    "function": {
+        "name": "get_weather",
+        "description": "查询指定城市的当前天气",
+        "parameters": {
+            "type": "object",
+            "properties": {"city": {"type": "string", "description": "城市名"}},
+            "required": ["city"],
+        },
+    },
+}]
+
+resp = client.chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[{"role": "user", "content": "北京今天天气怎么样？"}],
+    tools=tools,
+)
+call = resp.choices[0].message.tool_calls[0]
+print(call.function.name, json.loads(call.function.arguments))  # get_weather {'city': '北京'}</code></pre>
+        <div class="card">
+          <h3>工具设计四原则</h3>
+          <ul>
+            <li><strong>描述要具体</strong>：写清「什么时候用、参数含义、返回格式」，比函数名重要。</li>
+            <li><strong>职责单一</strong>：一个工具做一件事，别做「万能工具」。</li>
+            <li><strong>参数用 JSON Schema 约束</strong>：类型、枚举、必填项写全，减少乱填。</li>
+            <li><strong>错误也要返回结构化信息</strong>：让模型知道失败原因，才能重试或换招。</li>
+          </ul>
+        </div>
+        <div class="note ok"><strong>动手任务：</strong>实现 3 个工具：查天气、查数据库、发邮件（先打印日志模拟）。让模型能根据用户问题自动选对工具。</div>
+
+        <h2 id="s4">4. 阶段三：手写 Agent 循环（1~2 周）</h2>
+        <p>把「模型 → 工具 → 模型」写成一个循环，就是最朴素的 Agent。重点是<strong>终止条件</strong>和<strong>上下文管理</strong>。</p>
+        <pre><code>def run_agent(user_input, max_steps=8):
+    messages = [
+        {"role": "system", "content": "你可使用工具完成任务，完成后直接给出答案。"},
+        {"role": "user", "content": user_input},
+    ]
+    for step in range(max_steps):
+        resp = client.chat.completions.create(
+            model="gpt-4o-mini", messages=messages, tools=tools
+        )
+        msg = resp.choices[0].message
+        messages.append(msg)                       # 记录 assistant 消息（含 tool_calls）
+
+        if not msg.tool_calls:                     # 没有工具调用 = 任务完成
+            return msg.content
+
+        for call in msg.tool_calls:                # 执行工具并回传结果
+            args = json.loads(call.function.arguments)
+            result = dispatch(call.function.name, args)
+            messages.append({
+                "role": "tool",
+                "tool_call_id": call.id,
+                "content": json.dumps(result, ensure_ascii=False),
+            })
+    return "达到最大步数，任务未完成"</code></pre>
+        <table>
+          <tr><th>要点</th><th>做法</th></tr>
+          <tr><td>终止条件</td><td>无 tool_calls 即结束；另设最大步数防死循环。</td></tr>
+          <tr><td>记忆</td><td>短期：messages 数组；长期：外部存储 + 检索注入。</td></tr>
+          <tr><td>错误恢复</td><td>工具报错把错误信息回传给模型，让它自己纠错。</td></tr>
+          <tr><td>成本控制</td><td>裁剪历史消息、压缩工具返回、设置 token 上限。</td></tr>
+        </table>
+        <div class="note"><strong>进阶：</strong>实现 ReAct 格式（Thought / Action / Observation）让推理过程可见；用<strong>计划-执行</strong>模式先让模型输出步骤清单再逐步执行。</div>
+
+        <h2 id="s5">5. 阶段四：框架与多 Agent（2 周）</h2>
+        <p>当你手写循环觉得繁琐时，再上框架。框架解决的是：状态管理、分支循环、人工介入、持久化、并行。</p>
+        <div class="grid">
+          <div class="card"><h3>LangGraph</h3><p>把 Agent 建成「图」：节点是函数/模型调用，边是条件路由。适合复杂流程与可中断恢复。</p><span class="pill p-green">推荐主力</span></div>
+          <div class="card"><h3>OpenAI Agents SDK</h3><p>官方轻量 SDK，Handoff（任务转交）+ Guardrails（护栏）+ Tracing 开箱即用。</p><span class="pill p-blue">上手最快</span></div>
+          <div class="card"><h3>AutoGen / CrewAI</h3><p>以「角色对话」为中心的多 Agent 框架，适合模拟团队分工：研究员、写手、审核员。</p><span class="pill p-amber">多角色场景</span></div>
+        </div>
+        <pre><code># LangGraph 最小骨架：一个会循环调用工具的 Agent
+from langgraph.prebuilt import create_react_agent
+from langchain_openai import ChatOpenAI
+
+llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+agent = create_react_agent(llm, tools=[get_weather, search_db])
+result = agent.invoke({"messages": [{"role": "user", "content": "查北京天气并记入日志"}]})
+print(result["messages"][-1].content)</code></pre>
+        <div class="note warn"><strong>多 Agent 不是越多越好。</strong>先单 Agent + 好工具；确实遇到「角色冲突 / 上下文过大」才拆多 Agent，否则调试成本剧增。</div>
+
+        <h2 id="s6">6. 阶段五：RAG 与记忆（1~2 周）</h2>
+        <p>模型不知道你的私有数据，也记不住上次对话。RAG（检索增强生成）解决「知道」，记忆系统解决「记住」。</p>
+        <div class="flow">
+          <span class="box">文档切分</span><span class="arrow">→</span>
+          <span class="box">向量化 Embedding</span><span class="arrow">→</span>
+          <span class="box">存入向量库</span><span class="arrow">→</span>
+          <span class="box">用户提问 → 检索 Top-K</span><span class="arrow">→</span>
+          <span class="box">拼进 Prompt → 模型回答</span>
+        </div>
+        <table>
+          <tr><th>组件</th><th>选型建议</th></tr>
+          <tr><td>Embedding</td><td>text-embedding-3-small / bge-m3（中文好）</td></tr>
+          <tr><td>向量库</td><td>入门 Chroma / FAISS；生产 Qdrant / Milvus / pgvector</td></tr>
+          <tr><td>切分</td><td>按语义或固定 500~1000 字，带 overlap，保留标题上下文</td></tr>
+          <tr><td>记忆</td><td>短期用 messages；长期用「摘要 + 事实库」定时压缩写入</td></tr>
+        </table>
+        <div class="note ok"><strong>动手任务：</strong>把你的一批 Markdown 笔记做成知识库助手：能回答「我在 XX 笔记里怎么说的」，并给出来源段落。</div>
+
+        <h2 id="s7">7. 阶段六：工程化落地（持续）</h2>
+        <div class="grid">
+          <div class="card"><h3>可观测</h3><p>记录每一步的输入输出、token 消耗、耗时、工具调用链。推荐 LangSmith / Langfuse。</p></div>
+          <div class="card"><h3>评测</h3><p>准备 30~100 条测试用例，比较不同 Prompt / 模型的任务完成率，别只靠感觉。</p></div>
+          <div class="card"><h3>安全护栏</h3><p>工具白名单、参数校验、敏感信息脱敏、人工确认高危操作（转账/删库/发信）。</p></div>
+          <div class="card"><h3>全栈整合</h3><p>NestJS/Next.js 提供 API + SSE 流式输出；前端渲染 Agent 的思考过程与工具卡片。</p></div>
+        </div>
+        <pre><code>// Next.js Route Handler：SSE 流式返回 Agent 输出
+export async function POST(req: Request) {
+  const { question } = await req.json();
+  const stream = new ReadableStream({
+    async start(controller) {
+      for await (const chunk of agentStream(question)) {
+        controller.enqueue(`data: ${JSON.stringify(chunk)}\n\n`);
+      }
+      controller.close();
+    },
+  });
+  return new Response(stream, {
+    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" },
+  });
+}</code></pre>
+        <div class="note warn"><strong>成本与延迟</strong>是 Agent 落地两大杀手。设置最大步数、缓存工具结果、用小模型做路由分类，大模型只做关键决策。</div>
+
+        <h2 id="s8">8. 主流框架 / 工具对比</h2>
+        <table>
+          <tr><th>方案</th><th>定位</th><th>适合</th><th>学习成本</th></tr>
+          <tr><td>原生 API + 手写循环</td><td>理解原理、简单任务</td><td>学习期、轻量脚本</td><td>低</td></tr>
+          <tr><td>OpenAI Agents SDK</td><td>官方轻量编排</td><td>快速原型、生产可用</td><td>低</td></tr>
+          <tr><td>LangChain / LangGraph</td><td>生态最全、图式编排</td><td>复杂流程、需持久化</td><td>中高</td></tr>
+          <tr><td>AutoGen</td><td>多 Agent 对话</td><td>研究、模拟团队</td><td>中</td></tr>
+          <tr><td>CrewAI</td><td>角色化团队</td><td>内容生产、业务流程</td><td>低中</td></tr>
+          <tr><td>Dify / Coze</td><td>可视化低代码</td><td>非程序员、快速验证</td><td>低</td></tr>
+        </table>
+
+        <h2 id="s9">9. 实战项目清单（由易到难）</h2>
+        <ol>
+          <li><strong>命令行 Agent</strong>：能查天气 + 查汇率，手写循环，打印每步思考。</li>
+          <li><strong>个人知识库助手</strong>：RAG 你的笔记，回答带引用来源。</li>
+          <li><strong>代码审查 Agent</strong>：读 Git diff → 调用静态检查工具 → 输出审查报告。</li>
+          <li><strong>内容生产流水线</strong>：多 Agent 分工：选题 → 写作 → 校对 → 发布（模拟）。</li>
+          <li><strong>全栈 Agent 应用</strong>：Next.js 前端 + NestJS 后端 + SSE 流式 + 登录 + 任务历史。</li>
+        </ol>
+        <p>每个项目都问自己三个问题：<em>它真的需要 Agent 吗？工具边界清楚吗？出错时会怎样？</em></p>
+
+        <h2 id="s10">10. 8 周推荐排期</h2>
+        <table>
+          <tr><th>周</th><th>主题</th><th>产出</th></tr>
+          <tr><td>W1</td><td>API、消息协议、流式输出</td><td>CLI 多轮聊天</td></tr>
+          <tr><td>W2</td><td>Function Calling、工具设计</td><td>3 个可调用工具</td></tr>
+          <tr><td>W3</td><td>手写 Agent 循环、ReAct</td><td>可追踪步骤的 Agent</td></tr>
+          <tr><td>W4</td><td>LangGraph / Agents SDK</td><td>框架版重构</td></tr>
+          <tr><td>W5</td><td>Embedding 与向量库</td><td>知识库 Demo</td></tr>
+          <tr><td>W6</td><td>记忆、上下文压缩</td><td>带长期记忆的助手</td></tr>
+          <tr><td>W7</td><td>多 Agent 协作</td><td>内容生产流水线</td></tr>
+          <tr><td>W8</td><td>可观测、评测、前端整合</td><td>可演示的全栈应用</td></tr>
+        </table>
+
+        <h2 id="s11">11. 资源与自检清单</h2>
+        <div class="grid">
+          <div class="card"><h3>官方文档</h3><p>OpenAI Function Calling / Agents SDK 文档、LangGraph 教程、Anthropic Tool Use 指南。</p></div>
+          <div class="card"><h3>动手优先</h3><p>不要收藏教程成瘾。每学一个概念，立刻写 30 行代码验证。</p></div>
+        </div>
+        <div class="card">
+          <h3>达到以下状态即算「入门完成」</h3>
+          <ul class="check">
+            <li>能解释 Agent 与普通聊天机器人的区别</li>
+            <li>能独立设计 3 个工具并写出 JSON Schema</li>
+            <li>能手写带终止条件和错误处理的 Agent 循环</li>
+            <li>能用框架重构同一需求，并说出框架解决了什么</li>
+            <li>能搭一个带引用来源的 RAG 助手</li>
+            <li>能记录并分析一次 Agent 运行的完整轨迹</li>
+            <li>能给出一个真实业务场景，判断该不该用 Agent</li>
+          </ul>
+        </div>
+
+        <footer>AI Agent 开发学习手册 · 全栈学习目录 · 建议在浏览器打开并使用目录导航</footer>
+      </main>
+    </div>
+  </body>
+</html>

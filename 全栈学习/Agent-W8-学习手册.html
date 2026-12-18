@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Agent 开发 · W8 周度学习手册｜工程化落地与全栈整合</title>
+<style>
+:root{--paper:#f7f8fb;--card:#fff;--ink:#1f2430;--ink2:#4a5263;--muted:#8a92a3;--line:#e4e8f0;--accent:#4f46e5;--accent-soft:#eef2ff;--green:#15803d;--green-soft:#ecfdf5;--amber:#b45309;--amber-soft:#fffbeb;--red:#b91c1c;--red-soft:#fef2f2;--code-bg:#1e1e2e;--code-ink:#e0e0e6;--shadow:0 10px 30px rgba(31,36,48,.07)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:15px;line-height:1.8}a{color:#3730a3;text-decoration:none}a:hover{text-decoration:underline}code,pre{font-family:"SFMono-Regular",Menlo,Consolas,monospace}
+.wrap{max-width:1080px;margin:0 auto;padding:32px 24px 80px}
+header{padding:34px 38px;border:1px solid var(--line);border-radius:18px;background:radial-gradient(circle at 88% 12%,rgba(79,70,229,.14),transparent 32%),linear-gradient(135deg,#fff,#f5f6ff);box-shadow:var(--shadow)}
+.tag{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.14em;color:#3730a3;background:var(--accent-soft);border:1px solid #dcd8ff;border-radius:999px;padding:4px 12px;margin-bottom:12px}
+h1{font-size:30px;margin:0 0 10px;line-height:1.3}.lead{color:#6b7280;margin:0}
+.pills{margin-top:14px}.pill{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;margin:2px 4px 2px 0}.pi{background:var(--accent-soft);color:#3730a3}.pg{background:var(--green-soft);color:var(--green)}.pa{background:var(--amber-soft);color:var(--amber)}
+h2{font-size:22px;margin:44px 0 14px;padding-bottom:8px;border-bottom:2px solid var(--line)}h3{font-size:17px;margin:24px 0 8px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 22px;margin:14px 0;box-shadow:var(--shadow)}
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}th,td{border:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top}th{background:#f3f5fa}tr:nth-child(even) td{background:#fafbfe}
+.day{display:flex;gap:14px;align-items:flex-start;margin:12px 0}.day .d{flex:none;width:46px;height:34px;border-radius:9px;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:800;font-size:13px}.day .b{flex:1}.day h3{margin:1px 0 5px}.day p{margin:4px 0;color:var(--ink2)}
+pre{background:var(--code-bg);color:var(--code-ink);border-radius:12px;padding:14px 16px;overflow:auto;font-size:13px;line-height:1.6}:not(pre)>code{background:#eef0f6;color:#b91c1c;padding:1px 6px;border-radius:5px;font-size:13px}
+.note{border-left:4px solid var(--accent);background:#f8f9ff;padding:11px 16px;border-radius:0 10px 10px 0;margin:14px 0}.warn{border-left-color:#f59e0b;background:#fffbeb}.ok{border-left-color:#22c55e;background:#f0fdf4}
+ul,ol{padding-left:22px;color:var(--ink2)}li{margin:5px 0}.check li{list-style:none;padding-left:24px;position:relative}.check li::before{content:"☐";position:absolute;left:0;color:var(--accent);font-size:16px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 0}nav a{font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 10px}
+footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;padding-top:18px;border-top:1px solid var(--line)}
+@media(max-width:760px){.wrap{padding:18px 14px 60px}h1{font-size:25px}header{padding:24px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">WEEK 8 / 8 · SHIP IT</span>
+  <h1>W8 · 工程化落地与全栈整合</h1>
+  <p class="lead">本周目标：把前 7 周的技能串起来，把 Demo 变成可演示的产品——可观测、评测、安全护栏、流式前端，并部署上线。</p>
+  <div class="pills"><span class="pill pi">周期：5 天学习 + 2 天综合项目</span><span class="pill pg">产出：全栈 Agent 应用</span><span class="pill pa">前置：W1~W7 全部</span></div>
+  <nav><a href="#plan">每日安排</a><a href="#core">核心知识</a><a href="#lab">实战任务</a><a href="#accept">验收标准</a><a href="#next">结业与回顾</a></nav>
+</header>
+
+<h2 id="plan">一、每日详细安排</h2>
+<div class="day"><div class="d">Day 1</div><div class="b"><h3>可观测性 Trace</h3>
+<p><strong>上午（1.5h）：</strong>接入 Langfuse（或 LangSmith），记录每次运行的：输入、每步输出、token、耗时、工具调用链。</p>
+<p><strong>下午（1h）：</strong>学会在 Trace 里定位「为什么这次回答错了」——是检索没命中，还是模型推理错。</p>
+<p><strong>交付：</strong>带完整 Trace 的 Demo。</p></div></div>
+
+<div class="day"><div class="d">Day 2</div><div class="b"><h3>评测体系</h3>
+<p><strong>上午（1.5h）：</strong>构建 30 条测试集：问题 + 期望要点 + 是否允许拒答。定义评分维度：正确性、引用准确、拒答率。</p>
+<p><strong>下午（1h）：</strong>用脚本批量跑评测，对比两个 Prompt 版本的得分。</p>
+<p><strong>交付：</strong>可重复运行的评测脚本 + 分数表。</p></div></div>
+
+<div class="day"><div class="d">Day 3</div><div class="b"><h3>安全护栏与成本</h3>
+<p><strong>上午（1.5h）：</strong>加输入校验（防注入）、工具白名单、高危操作人工确认、敏感信息脱敏。</p>
+<p><strong>下午（1h）：</strong>成本优化：小模型做路由、缓存工具结果、限制最大步数、设置每用户配额。</p>
+<p><strong>交付：</strong>带护栏与配额的项目。</p></div></div>
+
+<div class="day"><div class="d">Day 4</div><div class="b"><h3>后端 API 与流式</h3>
+<p><strong>上午（1.5h）：</strong>用 Next.js Route Handler 或 NestJS 暴露 POST /api/chat，返回 SSE 流式响应。</p>
+<p><strong>下午（1h）：</strong>前端用 EventSource / fetch stream 逐字渲染，展示 Agent 的工具调用卡片。</p>
+<p><strong>交付：</strong>可对话的 Web 界面。</p></div></div>
+
+<div class="day"><div class="d">Day 5</div><div class="b"><h3>部署与运维</h3>
+<p><strong>上午（1.5h）：</strong>Docker 打包，配置环境变量与健康检查；日志落盘。</p>
+<p><strong>下午（1h）：</strong>写 README：如何运行、架构图、成本说明、已知限制。</p>
+<p><strong>交付：</strong>一键启动的项目 + 文档。</p></div></div>
+
+<div class="day"><div class="d">Day 6-7</div><div class="b"><h3>综合项目：天体物理 Agent 全栈应用</h3>
+<p>把 W5 的 RAG 知识库、W7 的多 Agent、W8 的流式前端整合成一个完整应用：用户输入天体物理问题，前端流式展示检索员→分析师→写作者的协作过程与最终回答（带引用）。</p></div></div>
+
+<h2 id="core">二、核心知识点精讲</h2>
+<div class="card">
+<h3>1. SSE 流式接口</h3>
+<pre><code>// Next.js Route Handler
+export async function POST(req: Request) {
+  const { question } = await req.json();
+  const stream = new ReadableStream({
+    async start(controller) {
+      for await (const evt of agentStream(question)) {
+        controller.enqueue(`data: ${JSON.stringify(evt)}\n\n`);
+      }
+      controller.close();
+    },
+  });
+  return new Response(stream, {
+    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" },
+  });
+}</code></pre>
+</div>
+<div class="card">
+<h3>2. 评测脚本骨架</h3>
+<pre><code>for case in test_cases:
+    result = agent.run(case["question"])
+    score = evaluate(result, case["expected_points"])
+    print(case["id"], score)
+# 关注：正确率、引用命中率、不该答时的拒答率</code></pre>
+</div>
+<div class="note warn"><strong>落地两大杀手：</strong>成本与延迟。设置最大步数、缓存、路由分流、每用户配额。别让 Agent 无限循环烧钱。</div>
+
+<h2 id="lab">三、实战任务：全栈天体物理 Agent</h2>
+<ol>
+<li>后端：FastAPI / NestJS 提供 <code>/api/ask</code>，内部调用 Agent。</li>
+<li>Agent：RAG 检索 + 多 Agent 协作 + 工具计算。</li>
+<li>前端：流式渲染事件（thinking / tool / answer）。</li>
+<li>可观测：每次运行写入 Trace。</li>
+<li>评测：跑 30 条测试集，记录分数。</li>
+<li>部署：Docker 一键启动，README 完整。</li>
+</ol>
+<div class="note ok"><strong>完成标志：</strong>把这个应用演示给别人看，并能解释每一层为什么这么设计。</div>
+
+<h2 id="accept">四、验收标准</h2>
+<ul class="check">
+<li>Agent 全流程有 Trace 可查</li>
+<li>有可重复运行的评测脚本与分数</li>
+<li>输入校验、工具白名单、人工确认到位</li>
+<li>前端流式展示并带引用来源</li>
+<li>Docker 一键启动 + 完整 README</li>
+</ul>
+
+<h2 id="next">五、结业与回顾</h2>
+<p>八周走完，你已经具备：从 API 到 Agent 循环、从工具到 RAG、从记忆到多 Agent、从 Demo 到产品。接下来最重要的是<strong>找一个真实场景持续做</strong>——Agent 能力靠实战打磨，不靠收藏教程。</p>
+<p>附带的 <code>astro-agent-demo/</code> 项目是本手册的贯穿实战，可直接运行、可扩展。</p>
+<footer>Agent 开发 8 周学习手册 · W8 · 全栈学习目录</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Python Agent 开发常用库手册</title>
+<style>
+:root{--paper:#f7f8fb;--card:#fff;--ink:#1f2430;--ink2:#4a5263;--muted:#8a92a3;--line:#e4e8f0;--accent:#4f46e5;--accent-soft:#eef2ff;--green:#15803d;--green-soft:#ecfdf5;--amber:#b45309;--amber-soft:#fffbeb;--red:#b91c1c;--red-soft:#fef2f2;--code-bg:#1e1e2e;--code-ink:#e0e0e6;--shadow:0 10px 30px rgba(31,36,48,.07)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:15px;line-height:1.8}a{color:#3730a3;text-decoration:none}a:hover{text-decoration:underline}code,pre{font-family:"SFMono-Regular",Menlo,Consolas,monospace}
+.wrap{max-width:1080px;margin:0 auto;padding:32px 24px 80px}
+header{padding:34px 38px;border:1px solid var(--line);border-radius:18px;background:radial-gradient(circle at 88% 12%,rgba(79,70,229,.14),transparent 32%),linear-gradient(135deg,#fff,#f5f6ff);box-shadow:var(--shadow)}
+.tag{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.14em;color:#3730a3;background:var(--accent-soft);border:1px solid #dcd8ff;border-radius:999px;padding:4px 12px;margin-bottom:12px}
+h1{font-size:30px;margin:0 0 10px;line-height:1.3}.lead{color:#6b7280;margin:0}
+.pills{margin-top:14px}.pill{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;margin:2px 4px 2px 0}.pi{background:var(--accent-soft);color:#3730a3}.pg{background:var(--green-soft);color:var(--green)}.pa{background:var(--amber-soft);color:var(--amber)}
+h2{font-size:22px;margin:44px 0 14px;padding-bottom:8px;border-bottom:2px solid var(--line)}h3{font-size:17px;margin:24px 0 8px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 22px;margin:14px 0;box-shadow:var(--shadow)}
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}th,td{border:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top}th{background:#f3f5fa}tr:nth-child(even) td{background:#fafbfe}
+pre{background:var(--code-bg);color:var(--code-ink);border-radius:12px;padding:14px 16px;overflow:auto;font-size:13px;line-height:1.6}:not(pre)>code{background:#eef0f6;color:#b91c1c;padding:1px 6px;border-radius:5px;font-size:13px}
+.note{border-left:4px solid var(--accent);background:#f8f9ff;padding:11px 16px;border-radius:0 10px 10px 0;margin:14px 0}.warn{border-left-color:#f59e0b;background:#fffbeb}.ok{border-left-color:#22c55e;background:#f0fdf4}
+ul,ol{padding-left:22px;color:var(--ink2)}li{margin:5px 0}.check li{list-style:none;padding-left:24px;position:relative}.check li::before{content:"☐";position:absolute;left:0;color:var(--accent);font-size:16px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 0}nav a{font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 10px}
+footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;padding-top:18px;border-top:1px solid var(--line)}
+@media(max-width:760px){.wrap{padding:18px 14px 60px}h1{font-size:25px}header{padding:24px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">PYTHON LIBRARIES · FOR AGENT DEV</span>
+  <h1>Python Agent 开发常用库手册</h1>
+  <p class="lead">按「用在哪一层」组织：模型调用 → 数据校验 → 检索 → 编排 → Web 服务 → 工程化。每个库讲清「解决什么问题 + 核心用法 + Agent 场景」。</p>
+  <div class="pills"><span class="pill pi">配套：Python 语法手册</span><span class="pill pg">产出：能选型、能上手</span><span class="pill pa">面向：Agent / RAG 开发</span></div>
+  <nav><a href="#map">库地图</a><a href="#openai">openai</a><a href="#dotenv">dotenv</a><a href="#pydantic">pydantic</a><a href="#httpx">httpx</a><a href="#tiktoken">tiktoken</a><a href="#numpy">numpy</a><a href="#chroma">向量库</a><a href="#langgraph">langgraph</a><a href="#fastapi">fastapi</a><a href="#tenacity">tenacity</a><a href="#test">测试与日志</a><a href="#selection">选型速查</a></nav>
+</header>
+
+<h2 id="map">一、Agent 开发的库地图</h2>
+<div class="card">
+<table>
+<tr><th>层</th><th>库</th><th>解决什么问题</th><th>Demo 是否用到</th></tr>
+<tr><td>配置</td><td>python-dotenv</td><td>从 .env 读 API Key，避免硬编码</td><td>是（可选）</td></tr>
+<tr><td>模型调用</td><td>openai</td><td>对话、Function Calling、Embedding、流式</td><td>是（可选）</td></tr>
+<tr><td>数据校验</td><td>pydantic</td><td>结构化输出、参数校验、类型约束</td><td>否（进阶）</td></tr>
+<tr><td>HTTP</td><td>httpx / requests</td><td>调用外部 API、自建工具</td><td>否</td></tr>
+<tr><td>Token</td><td>tiktoken</td><td>统计 token、算成本、控上下文</td><td>否</td></tr>
+<tr><td>向量计算</td><td>numpy</td><td>向量相似度、数学计算</td><td>否（demo用纯Python）</td></tr>
+<tr><td>向量库</td><td>chromadb / faiss</td><td>生产级 RAG 检索</td><td>否（demo用TF-IDF）</td></tr>
+<tr><td>编排框架</td><td>langgraph / langchain</td><td>状态管理、分支循环、多Agent</td><td>否（进阶）</td></tr>
+<tr><td>Web 服务</td><td>fastapi / uvicorn</td><td>把 Agent 暴露为 API、SSE 流式</td><td>否（进阶）</td></tr>
+<tr><td>稳定性</td><td>tenacity</td><td>失败重试、指数退避</td><td>否（可加）</td></tr>
+<tr><td>工程化</td><td>pytest / loguru</td><td>评测测试、结构化日志</td><td>否</td></tr>
+</table>
+<div class="note"><strong>学习顺序建议：</strong>先掌握 <code>openai</code> + <code>python-dotenv</code>（跑通模型）→ 再 <code>pydantic</code> + <code>tiktoken</code>（工程质量）→ 然后 <code>chromadb</code>（RAG）→ 最后 <code>langgraph</code> + <code>fastapi</code>（产品化）。不要一次性全学。</div>
+</div>
+
+<h2 id="openai">二、openai —— 模型调用的核心库</h2>
+<div class="card">
+<p><strong>安装：</strong><code>pip install openai</code>　<strong>用途：</strong>对话、工具调用、Embedding、流式输出，兼容 DeepSeek / 通义等 OpenAI 格式接口。</p>
+<h3>1. 基础对话</h3>
+<pre><code>from openai import OpenAI
+client = OpenAI(api_key="sk-xxx", base_url="https://api.deepseek.com")
+
+resp = client.chat.completions.create(
+    model="deepseek-chat",
+    messages=[
+        {"role": "system", "content": "你是天体物理助手"},
+        {"role": "user", "content": "解释黑洞"},
+    ],
+    temperature=0.2,          # 0=稳定，越高越随机
+)
+print(resp.choices[0].message.content)
+print(resp.usage)             # token 统计：prompt_tokens / completion_tokens</code></pre>
+<h3>2. Function Calling（让模型调用你的函数）</h3>
+<pre><code>tools = [{
+    "type": "function",
+    "function": {
+        "name": "get_weather",
+        "description": "查询城市天气",
+        "parameters": {
+            "type": "object",
+            "properties": {"city": {"type": "string"}},
+            "required": ["city"],
+        },
+    },
+}]
+resp = client.chat.completions.create(
+    model="gpt-4o-mini", messages=msgs, tools=tools
+)
+msg = resp.choices[0].message
+if msg.tool_calls:
+    call = msg.tool_calls[0]
+    print(call.function.name, call.function.arguments)  # 模型想调用的函数和参数
+    # 你执行函数后，用 {"role":"tool","tool_call_id":call.id,"content":结果} 回传
+</code></pre>
+<h3>3. 流式输出</h3>
+<pre><code>with client.chat.completions.create(model="gpt-4o-mini", messages=msgs, stream=True) as stream:
+    for chunk in stream:
+        delta = chunk.choices[0].delta
+        if delta.content:
+            print(delta.content, end="", flush=True)</code></pre>
+<h3>4. Embedding（RAG 的向量化）</h3>
+<pre><code>resp = client.embeddings.create(
+    model="text-embedding-3-small",
+    input=["黑洞是引力极强的天体", "恒星靠核聚变发光"],
+)
+vec = resp.data[0].embedding    # 1536 维浮点向量</code></pre>
+<div class="note warn"><strong>要点：</strong>API Key 别写死在代码里（用 dotenv）；<code>tools</code> 只是描述，模型<strong>不会</strong>执行函数，执行逻辑在你手里；兼容接口只需换 <code>base_url</code> 和 <code>model</code>。</div>
+</div>
+
+<h2 id="dotenv">三、python-dotenv —— 配置管理</h2>
+<div class="card">
+<pre><code># 安装：pip install python-dotenv
+# .env 文件（加入 .gitignore，绝不提交）
+OPENAI_API_KEY=sk-xxx
+OPENAI_BASE_URL=https://api.deepseek.com
+OPENAI_MODEL=deepseek-chat
+
+# 代码
+from dotenv import load_dotenv
+import os
+load_dotenv()                          # 加载 .env 到环境变量
+key = os.getenv("OPENAI_API_KEY")
+base = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
+model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+</code></pre>
+<p>Demo 的 <code>agent.py</code> 就是这么做的：<code>_init_llm()</code> 读取环境变量，没有 Key 就自动降级为离线模式。</p>
+</div>
+
+<h2 id="pydantic">四、pydantic —— 结构化数据与校验</h2>
+<div class="card">
+<p><strong>安装：</strong><code>pip install pydantic</code>　<strong>用途：</strong>定义数据模型、自动校验类型、生成 JSON Schema（工具定义）、解析模型输出。</p>
+<pre><code>from pydantic import BaseModel, Field
+from typing import Literal
+
+class AgentMessage(BaseModel):
+    task_id: str
+    sender: str
+    receiver: str
+    status: Literal["pending", "done", "failed"] = "pending"
+    confidence: float = Field(0.0, ge=0.0, le=1.0)   # 范围约束
+
+msg = AgentMessage(task_id="t1", sender="researcher", receiver="writer")
+print(msg.model_dump())        # 转 dict
+print(AgentMessage.model_json_schema())   # 生成 JSON Schema（可做工具定义）
+
+# 校验失败会抛异常
+# AgentMessage(task_id="t1", sender="a", receiver="b", confidence=1.5)  # ValidationError
+</code></pre>
+<div class="note ok"><strong>Agent 场景：</strong>多 Agent 间传递消息、约束工具参数、校验模型结构化输出（让模型按指定 JSON 格式回答），都靠它。</div>
+</div>
+
+<h2 id="httpx">五、httpx / requests —— 调用外部 API</h2>
+<div class="card">
+<pre><code># pip install httpx
+import httpx
+
+# 同步
+r = httpx.get("https://api.example.com/weather", params={"city": "北京"}, timeout=10)
+data = r.json()
+
+# 异步（并发调用多个工具时更有用）
+async def fetch(city):
+    async with httpx.AsyncClient() as client:
+        resp = await client.get("https://api.example.com/weather", params={"city": city})
+        return resp.json()
+</code></pre>
+<p>写自定义工具（查天气、查数据库、调企业内部接口）时，就是在这个库上包一层函数，再注册给 Agent。</p>
+</div>
+
+<h2 id="tiktoken">六、tiktoken —— Token 统计与成本控制</h2>
+<div class="card">
+<pre><code># pip install tiktoken
+import tiktoken
+
+enc = tiktoken.encoding_for_model("gpt-4o-mini")
+tokens = enc.encode("黑洞是引力极强的天体")
+print(len(tokens))               # token 数量
+
+# 控制上下文：超长则截断
+def trim_by_tokens(text, max_tokens=2000):
+    ids = enc.encode(text)
+    if len(ids) &gt; max_tokens:
+        ids = ids[:max_tokens]
+    return enc.decode(ids)
+</code></pre>
+<p>Agent 每步都要算 token：输入输出计费、上下文窗口管理、成本上限控制。这是「防烧钱」的基础工具。</p>
+</div>
+
+<h2 id="numpy">七、numpy —— 向量计算</h2>
+<div class="card">
+<pre><code># pip install numpy
+import numpy as np
+
+a = np.array([1.0, 2.0, 3.0])
+b = np.array([1.0, 2.0, 3.1])
+
+# 余弦相似度（向量检索的核心运算）
+def cosine(u, v):
+    return float(np.dot(u, v) / (np.linalg.norm(u) * np.linalg.norm(v)))
+
+print(cosine(a, b))   # ≈0.999
+</code></pre>
+<p>Demo 用纯 Python 实现了向量与点积。生产环境中换 numpy 会更快，也是理解 Embedding 检索的好方式。</p>
+</div>
+
+<h2 id="chroma">八、chromadb / faiss —— 生产级向量库</h2>
+<div class="card">
+<pre><code># pip install chromadb
+import chromadb
+client = chromadb.PersistentClient(path="./chroma_db")
+collection = client.get_or_create_collection("astro")
+
+# 入库
+collection.add(
+    ids=["doc1", "doc2"],
+    documents=["黑洞的史瓦西半径公式", "恒星主序寿命与质量关系"],
+    metadatas=[{"source": "02-黑洞.md"}, {"source": "01-恒星演化.md"}],
+)
+
+# 检索
+res = collection.query(query_texts=["黑洞半径怎么算"], n_results=2)
+print(res["documents"], res["metadatas"], res["distances"])
+</code></pre>
+<table>
+<tr><th>库</th><th>特点</th><th>适合</th></tr>
+<tr><td>chromadb</td><td>API 简洁，自带 Embedding，持久化</td><td>入门、中小规模</td></tr>
+<tr><td>faiss</td><td>Meta 出品，性能极强</td><td>大规模、性能敏感</td></tr>
+<tr><td>pgvector</td><td>PostgreSQL 插件，事务一致</td><td>已有 Postgres 的项目</td></tr>
+</table>
+<div class="note"><strong>对应手册：</strong>这是 W5《向量库与 RAG》的核心工具。Demo 用 TF-IDF 替代是为了零依赖，生产请换成向量库 + Embedding。</div>
+</div>
+
+<h2 id="langgraph">九、langgraph / langchain —— Agent 编排框架</h2>
+<div class="card">
+<pre><code># pip install langgraph langchain-openai
+from langgraph.prebuilt import create_react_agent
+from langchain_openai import ChatOpenAI
+
+llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+agent = create_react_agent(llm, tools=[search, calculate])
+result = agent.invoke({"messages": [{"role": "user", "content": "查黑洞并算半径"}]})
+print(result["messages"][-1].content)
+</code></pre>
+<p><strong>LangGraph 核心：</strong>把 Agent 建成「图」——节点（Node）是函数或模型调用，边（Edge）决定流向，State 承载共享数据，Checkpointer 持久化状态以支持中断恢复。</p>
+<pre><code>from langgraph.graph import StateGraph, END
+
+graph = StateGraph(AgentState)
+graph.add_node("agent", call_model)
+graph.add_node("tools", tool_node)
+graph.add_conditional_edges("agent", should_continue)  # 有工具调用→tools，否则→END
+graph.add_edge("tools", "agent")
+app = graph.compile()
+</code></pre>
+<div class="note warn"><strong>别过早用框架。</strong>先用原生 API 手写循环（见 Demo 的 <code>_offline_answer</code> 和 W3 手册），理解原理后再上框架，否则会被封装绕晕。</div>
+</div>
+
+<h2 id="fastapi">十、fastapi / uvicorn —— 把 Agent 做成 Web 服务</h2>
+<div class="card">
+<pre><code># pip install fastapi uvicorn
+from fastapi import FastAPI
+from pydantic import BaseModel
+
+app = FastAPI()
+
+class AskRequest(BaseModel):
+    question: str
+
+@app.post("/api/ask")
+async def ask(req: AskRequest):
+    result = agent.ask(req.question)
+    return result
+
+# 启动：uvicorn main:app --reload
+# 访问 http://localhost:8000/docs 自动获得 API 文档
+</code></pre>
+<p>需要流式输出时用 <code>StreamingResponse</code> 返回 SSE，前端逐字渲染答案——这是 W8《工程化落地》的内容。</p>
+</div>
+
+<h2 id="tenacity">十一、tenacity —— 重试与退避</h2>
+<div class="card">
+<pre><code># pip install tenacity
+from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
+
+@retry(
+    stop=stop_after_attempt(3),                       # 最多3次
+    wait=wait_exponential(multiplier=1, max=10),      # 指数退避 1s,2s,4s...
+    retry=retry_if_exception_type(TimeoutError),
+)
+def call_llm(prompt):
+    return client.chat.completions.create(...)
+</code></pre>
+<p>模型 API 限流（429）、网络抖动是常态。给关键调用加重试，是稳定性的最低要求。</p>
+</div>
+
+<h2 id="test">十二、pytest / loguru —— 测试与日志</h2>
+<div class="card">
+<h3>1. pytest：评测 Agent 的基础</h3>
+<pre><code># pip install pytest
+# test_agent.py
+def test_blackhole_radius():
+    result = agent.ask("10倍太阳质量黑洞的史瓦西半径")
+    assert "29.499" in result["answer"]
+
+def test_refuse_out_of_scope():
+    result = agent.ask("怎么做红烧肉")
+    assert "没有找到" in result["answer"]
+
+# 运行：pytest -v</code></pre>
+<h3>2. loguru：更简单的日志</h3>
+<pre><code># pip install loguru
+from loguru import logger
+logger.add("agent.log", rotation="10 MB")
+logger.info("检索命中 {} 个片段", len(hits))
+logger.error("工具调用失败：{}", error)</code></pre>
+<p>批量跑测试用例、比对不同 Prompt 的得分，就是 W8 讲的「评测体系」。</p>
+</div>
+
+<h2 id="selection">十三、选型速查表</h2>
+<div class="card">
+<table>
+<tr><th>你要做的事</th><th>用什么库</th></tr>
+<tr><td>调用大模型、工具调用、Embedding</td><td>openai</td></tr>
+<tr><td>安全管理密钥</td><td>python-dotenv</td></tr>
+<tr><td>约束模型输出格式 / 工具参数</td><td>pydantic</td></tr>
+<tr><td>统计 token、控制成本</td><td>tiktoken</td></tr>
+<tr><td>纯 Python 做轻量检索（零依赖）</td><td>标准库 math/re/Counter</td></tr>
+<tr><td>生产级语义检索</td><td>chromadb + Embedding</td></tr>
+<tr><td>复杂流程编排 / 多 Agent</td><td>langgraph</td></tr>
+<tr><td>暴露 HTTP API / 流式输出</td><td>fastapi + uvicorn</td></tr>
+<tr><td>失败重试</td><td>tenacity</td></tr>
+<tr><td>批量评测 / 日志</td><td>pytest / loguru</td></tr>
+</table>
+<div class="note ok"><strong>动手建议：</strong>拿着这份清单，回到 <code>astro-agent-demo</code>，每次挑一个库改进它：① 加 dotenv 和 openai 启用 LLM 模式；② 加 tiktoken 统计成本；③ 把 TF-IDF 换成 chromadb；④ 用 tenacity 加重试；⑤ 用 pytest 补齐评测。每改一处，就对应手册里的一周。</div>
+</div>
+<footer>Python Agent 开发常用库手册 · 全栈学习目录 · 配套语法手册使用</footer>
+</div>
+</body>
+</html>

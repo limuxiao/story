@@ -1,0 +1,6 @@
+# 天体物理 RAG Agent Demo 依赖
+# 核心检索完全基于 Python 标准库，无需安装即可运行。
+# 以下为可选增强：配置 API Key 后启用 LLM 生成式回答。
+
+openai>=1.0.0          # 可选：调用大模型生成自然语言回答
+python-dotenv>=1.0.0   # 可选：从 .env 读取 API Key

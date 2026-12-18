@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Agent 开发 · W6 周度学习手册｜记忆系统与上下文压缩</title>
+<style>
+:root{--paper:#f7f8fb;--card:#fff;--ink:#1f2430;--ink2:#4a5263;--muted:#8a92a3;--line:#e4e8f0;--accent:#4f46e5;--accent-soft:#eef2ff;--green:#15803d;--green-soft:#ecfdf5;--amber:#b45309;--amber-soft:#fffbeb;--red:#b91c1c;--red-soft:#fef2f2;--code-bg:#1e1e2e;--code-ink:#e0e0e6;--shadow:0 10px 30px rgba(31,36,48,.07)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:15px;line-height:1.8}a{color:#3730a3;text-decoration:none}a:hover{text-decoration:underline}code,pre{font-family:"SFMono-Regular",Menlo,Consolas,monospace}
+.wrap{max-width:1080px;margin:0 auto;padding:32px 24px 80px}
+header{padding:34px 38px;border:1px solid var(--line);border-radius:18px;background:radial-gradient(circle at 88% 12%,rgba(79,70,229,.14),transparent 32%),linear-gradient(135deg,#fff,#f5f6ff);box-shadow:var(--shadow)}
+.tag{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.14em;color:#3730a3;background:var(--accent-soft);border:1px solid #dcd8ff;border-radius:999px;padding:4px 12px;margin-bottom:12px}
+h1{font-size:30px;margin:0 0 10px;line-height:1.3}.lead{color:#6b7280;margin:0}
+.pills{margin-top:14px}.pill{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;margin:2px 4px 2px 0}.pi{background:var(--accent-soft);color:#3730a3}.pg{background:var(--green-soft);color:var(--green)}.pa{background:var(--amber-soft);color:var(--amber)}
+h2{font-size:22px;margin:44px 0 14px;padding-bottom:8px;border-bottom:2px solid var(--line)}h3{font-size:17px;margin:24px 0 8px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 22px;margin:14px 0;box-shadow:var(--shadow)}
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}th,td{border:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top}th{background:#f3f5fa}tr:nth-child(even) td{background:#fafbfe}
+.day{display:flex;gap:14px;align-items:flex-start;margin:12px 0}.day .d{flex:none;width:46px;height:34px;border-radius:9px;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:800;font-size:13px}.day .b{flex:1}.day h3{margin:1px 0 5px}.day p{margin:4px 0;color:var(--ink2)}
+pre{background:var(--code-bg);color:var(--code-ink);border-radius:12px;padding:14px 16px;overflow:auto;font-size:13px;line-height:1.6}:not(pre)>code{background:#eef0f6;color:#b91c1c;padding:1px 6px;border-radius:5px;font-size:13px}
+.note{border-left:4px solid var(--accent);background:#f8f9ff;padding:11px 16px;border-radius:0 10px 10px 0;margin:14px 0}.warn{border-left-color:#f59e0b;background:#fffbeb}.ok{border-left-color:#22c55e;background:#f0fdf4}
+ul,ol{padding-left:22px;color:var(--ink2)}li{margin:5px 0}.check li{list-style:none;padding-left:24px;position:relative}.check li::before{content:"☐";position:absolute;left:0;color:var(--accent);font-size:16px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 0}nav a{font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 10px}
+footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;padding-top:18px;border-top:1px solid var(--line)}
+@media(max-width:760px){.wrap{padding:18px 14px 60px}h1{font-size:25px}header{padding:24px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">WEEK 6 / 8 · MEMORY</span>
+  <h1>W6 · 记忆系统与上下文压缩</h1>
+  <p class="lead">本周目标：给 Agent 分层记忆——短期对话历史、长期事实库、摘要压缩。让它跨会话「记得你」，同时不撑爆上下文窗口。</p>
+  <div class="pills"><span class="pill pi">周期：5 天学习 + 2 天实战</span><span class="pill pg">产出：带记忆的助手</span><span class="pill pa">前置：W5 RAG</span></div>
+  <nav><a href="#plan">每日安排</a><a href="#core">核心知识</a><a href="#lab">实战任务</a><a href="#accept">验收标准</a><a href="#next">下周预告</a></nav>
+</header>
+
+<h2 id="plan">一、每日详细安排</h2>
+<div class="day"><div class="d">Day 1</div><div class="b"><h3>记忆分层模型</h3>
+<p><strong>上午（1.5h）：</strong>理解三层：工作记忆（当前 messages）、情景记忆（历史对话摘要）、语义记忆（抽取的事实/偏好）。</p>
+<p><strong>下午（1h）：</strong>设计一个用户画像 JSON 结构（name / preferences / facts）。</p>
+<p><strong>交付：</strong>记忆分层设计图 + JSON Schema。</p></div></div>
+
+<div class="day"><div class="d">Day 2</div><div class="b"><h3>对话摘要压缩</h3>
+<p><strong>上午（1h）：</strong>当对话超过 N 轮，用模型把旧消息压缩成一段摘要，替换原始历史。</p>
+<p><strong>下午（1.5h）：</strong>实现 <code>summarize_history()</code>，保留 system + 摘要 + 最近 K 轮。</p>
+<p><strong>交付：</strong>对话再长也不超限的压缩器。</p></div></div>
+
+<div class="day"><div class="d">Day 3</div><div class="b"><h3>事实抽取与写入</h3>
+<p><strong>上午（1.5h）：</strong>让模型从对话中抽取「用户偏好、关键事实」，结构化写入长期存储。</p>
+<p><strong>下午（1h）：</strong>用 JSON 文件（或 SQLite）持久化，按 user_id 隔离。</p>
+<p><strong>交付：</strong>能记住「用户喜欢简洁回答」的抽取器。</p></div></div>
+
+<div class="day"><div class="d">Day 4</div><div class="b"><h3>记忆检索与注入</h3>
+<p><strong>上午（1h）：</strong>新会话开始时，把用户事实 + 相关历史摘要注入 system prompt。</p>
+<p><strong>下午（1.5h）：</strong>结合 W5 的向量库，按语义检索最相关的历史片段。</p>
+<p><strong>交付：</strong>跨会话记住偏好的助手。</p></div></div>
+
+<div class="day"><div class="d">Day 5</div><div class="b"><h3>记忆冲突与遗忘</h3>
+<p><strong>上午（1h）：</strong>处理矛盾信息（用户改主意），用「时间戳 + 覆盖」策略更新事实。</p>
+<p><strong>下午（1.5h）：</strong>加过期与重要性评分，定期清理低价值记忆。</p>
+<p><strong>交付：</strong>支持更新与遗忘的记忆管理器。</p></div></div>
+
+<div class="day"><div class="d">Day 6-7</div><div class="b"><h3>周末实战：长期个人助手</h3>
+<p>实现一个 CLI 助手：第一天告诉它「我在学 Agent、偏好 Python、讨厌啰嗦」，第三天新会话问「我在学什么、用什么语言」，验证它能否准确回忆。打印它检索到的记忆条目。</p></div></div>
+
+<h2 id="core">二、核心知识点精讲</h2>
+<div class="card">
+<h3>1. 上下文组装策略</h3>
+<pre><code>def build_context(user_id, current_messages):
+    profile = load_profile(user_id)              # 长期事实
+    summary = load_summary(user_id)              # 历史摘要
+    system = f"""用户画像：{profile}
+历史摘要：{summary}
+请据此回答，保持简洁。"""
+    recent = trim(current_messages, keep_last=6) # 工作记忆
+    return [{"role": "system", "content": system}] + recent</code></pre>
+</div>
+<div class="card">
+<h3>2. 事实抽取 Prompt</h3>
+<pre><code>EXTRACT = """从对话中抽取关于用户的稳定事实，输出 JSON 数组：
+[{"key":"偏好","value":"喜欢简洁回答","confidence":0.9}]
+只抽取明确的、长期有效的；不确定的不抽。无事实输出 []。"""</code></pre>
+</div>
+<table>
+<tr><th>记忆类型</th><th>存储</th><th>生命周期</th></tr>
+<tr><td>工作记忆</td><td>messages 数组</td><td>当前会话</td></tr>
+<tr><td>情景记忆</td><td>对话摘要 + 向量库</td><td>跨会话，可检索</td></tr>
+<tr><td>语义记忆</td><td>用户画像 JSON</td><td>长期，可更新</td></tr>
+</table>
+<div class="note warn"><strong>常见坑：</strong>① 把全部历史都塞进上下文 → 又贵又慢；② 抽取事实不置信度 → 错误记忆污染；③ 没有冲突处理 → 用户改主意后仍用旧事实；④ 记忆不隔离 user_id → 隐私串台。</div>
+
+<h2 id="lab">三、实战任务：长期个人助手</h2>
+<ol>
+<li>建立 <code>agent-w6/</code>，设计 <code>MemoryStore</code> 类（profile / summary / facts）。</li>
+<li>实现 <code>extract_facts()</code> 从每轮对话抽取并写入。</li>
+<li>实现 <code>build_context()</code> 组装 system + 摘要 + 最近消息。</li>
+<li>实现 <code>summarize_history()</code> 压缩旧对话。</li>
+<li>跨 3 个会话测试记忆的准确性与冲突更新。</li>
+</ol>
+<div class="note ok"><strong>完成标志：</strong>能解释三类记忆的区别，以及为什么「置信度」和「user_id 隔离」很重要。</div>
+
+<h2 id="accept">四、验收标准</h2>
+<ul class="check">
+<li>实现三层记忆：短期 / 摘要 / 长期事实</li>
+<li>Agent 能跨会话记住用户偏好</li>
+<li>对话超长时自动压缩且不丢失关键信息</li>
+<li>事实冲突时能更新而非并存矛盾</li>
+<li>不同 user_id 的记忆互相隔离</li>
+</ul>
+
+<h2 id="next">五、下周预告</h2>
+<p><strong>W7 · 多 Agent 协作深化</strong>：系统学习 Supervisor / Handoff / 辩论等协作模式，让多个 Agent 像团队一样分工。下周还会讨论什么时候不该用多 Agent。</p>
+<footer>Agent 开发 8 周学习手册 · W6 · 全栈学习目录</footer>
+</div>
+</body>
+</html>

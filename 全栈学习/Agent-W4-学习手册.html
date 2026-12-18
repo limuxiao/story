@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Agent 开发 · W4 周度学习手册｜框架与多 Agent 编排</title>
+<style>
+:root{--paper:#f7f8fb;--card:#fff;--ink:#1f2430;--ink2:#4a5263;--muted:#8a92a3;--line:#e4e8f0;--accent:#4f46e5;--accent-soft:#eef2ff;--green:#15803d;--green-soft:#ecfdf5;--amber:#b45309;--amber-soft:#fffbeb;--red:#b91c1c;--red-soft:#fef2f2;--code-bg:#1e1e2e;--code-ink:#e0e0e6;--shadow:0 10px 30px rgba(31,36,48,.07)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:15px;line-height:1.8}a{color:#3730a3;text-decoration:none}a:hover{text-decoration:underline}code,pre{font-family:"SFMono-Regular",Menlo,Consolas,monospace}
+.wrap{max-width:1080px;margin:0 auto;padding:32px 24px 80px}
+header{padding:34px 38px;border:1px solid var(--line);border-radius:18px;background:radial-gradient(circle at 88% 12%,rgba(79,70,229,.14),transparent 32%),linear-gradient(135deg,#fff,#f5f6ff);box-shadow:var(--shadow)}
+.tag{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.14em;color:#3730a3;background:var(--accent-soft);border:1px solid #dcd8ff;border-radius:999px;padding:4px 12px;margin-bottom:12px}
+h1{font-size:30px;margin:0 0 10px;line-height:1.3}.lead{color:#6b7280;margin:0}
+.pills{margin-top:14px}.pill{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;margin:2px 4px 2px 0}.pi{background:var(--accent-soft);color:#3730a3}.pg{background:var(--green-soft);color:var(--green)}.pa{background:var(--amber-soft);color:var(--amber)}
+h2{font-size:22px;margin:44px 0 14px;padding-bottom:8px;border-bottom:2px solid var(--line)}h3{font-size:17px;margin:24px 0 8px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 22px;margin:14px 0;box-shadow:var(--shadow)}
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}th,td{border:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top}th{background:#f3f5fa}tr:nth-child(even) td{background:#fafbfe}
+.day{display:flex;gap:14px;align-items:flex-start;margin:12px 0}.day .d{flex:none;width:46px;height:34px;border-radius:9px;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:800;font-size:13px}.day .b{flex:1}.day h3{margin:1px 0 5px}.day p{margin:4px 0;color:var(--ink2)}
+pre{background:var(--code-bg);color:var(--code-ink);border-radius:12px;padding:14px 16px;overflow:auto;font-size:13px;line-height:1.6}:not(pre)>code{background:#eef0f6;color:#b91c1c;padding:1px 6px;border-radius:5px;font-size:13px}
+.note{border-left:4px solid var(--accent);background:#f8f9ff;padding:11px 16px;border-radius:0 10px 10px 0;margin:14px 0}.warn{border-left-color:#f59e0b;background:#fffbeb}.ok{border-left-color:#22c55e;background:#f0fdf4}
+ul,ol{padding-left:22px;color:var(--ink2)}li{margin:5px 0}.check li{list-style:none;padding-left:24px;position:relative}.check li::before{content:"☐";position:absolute;left:0;color:var(--accent);font-size:16px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 0}nav a{font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 10px}
+footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;padding-top:18px;border-top:1px solid var(--line)}
+@media(max-width:760px){.wrap{padding:18px 14px 60px}h1{font-size:25px}header{padding:24px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">WEEK 4 / 8 · FRAMEWORKS</span>
+  <h1>W4 · 框架与多 Agent 编排</h1>
+  <p class="lead">本周目标：理解框架解决的真正问题（状态管理、分支循环、人工介入、持久化），用 LangGraph 重构 W3 的手写 Agent，并初步实践多 Agent 角色分工。</p>
+  <div class="pills"><span class="pill pi">周期：5 天学习 + 2 天实战</span><span class="pill pg">产出：框架版 + 多 Agent Demo</span><span class="pill pa">前置：W3 手写循环</span></div>
+  <nav><a href="#plan">每日安排</a><a href="#core">核心知识</a><a href="#lab">实战任务</a><a href="#accept">验收标准</a><a href="#next">下周预告</a></nav>
+</header>
+
+<h2 id="plan">一、每日详细安排</h2>
+<div class="day"><div class="d">Day 1</div><div class="b"><h3>为什么需要框架</h3>
+<p><strong>上午（1h）：</strong>列出 W3 手写循环里重复且易错的样板代码：状态保存、消息裁剪、工具分发、中断恢复。</p>
+<p><strong>下午（1.5h）：</strong>安装 <code>langgraph langchain-openai</code>，跑通官方最小示例。</p>
+<p><strong>交付：</strong>一张表：手写代码 vs 框架对应的能力。</p></div></div>
+
+<div class="day"><div class="d">Day 2</div><div class="b"><h3>LangGraph 核心概念</h3>
+<p><strong>上午（1.5h）：</strong>理解 State（状态）、Node（节点函数）、Edge（边，含条件边）、Checkpointer（持久化）。</p>
+<p><strong>下午（1h）：</strong>画一个「模型节点 ↔ 工具节点」的条件循环图。</p>
+<p><strong>交付：</strong>手绘流程图 + 对应代码骨架。</p></div></div>
+
+<div class="day"><div class="d">Day 3</div><div class="b"><h3>用 create_react_agent 重构</h3>
+<p><strong>上午（1.5h）：</strong>用 <code>create_react_agent</code> 一行创建 Agent，把 W3 的工具注册进去。</p>
+<p><strong>下午（1h）：</strong>对比手写版与框架版的轨迹输出是否一致。</p>
+<p><strong>交付：</strong>框架版 Agent，功能与 W3 对齐。</p></div></div>
+
+<div class="day"><div class="d">Day 4</div><div class="b"><h3>OpenAI Agents SDK 速览</h3>
+<p><strong>上午（1h）：</strong>学习 Agent / Runner / Handoff / Guardrail / Tracing 五个概念。</p>
+<p><strong>下午（1.5h）：</strong>用 SDK 写一个带 Guardrail（输入校验）的客服 Agent。</p>
+<p><strong>交付：</strong>能对比 LangGraph 与 Agents SDK 的适用场景。</p></div></div>
+
+<div class="day"><div class="d">Day 5</div><div class="b"><h3>多 Agent 协作模式</h3>
+<p><strong>上午（1h）：</strong>两种模式：Handoff（把任务转交给另一个 Agent）、Supervisor（主管调度子 Agent）。</p>
+<p><strong>下午（1.5h）：</strong>实现「研究员 → 写手」两角色流水线，研究员产出资料，写手产出文章。</p>
+<p><strong>交付：</strong>两 Agent 分工 Demo。</p></div></div>
+
+<div class="day"><div class="d">Day 6-7</div><div class="b"><h3>周末实战：三角色内容流水线</h3>
+<p>实现「选题 Agent → 写作 Agent → 审核 Agent」流水线。用 LangGraph 的状态在三个节点间传递产物，审核不通过则回到写作节点重试（条件边）。</p></div></div>
+
+<h2 id="core">二、核心知识点精讲</h2>
+<div class="card">
+<h3>1. LangGraph 最小骨架</h3>
+<pre><code>from langgraph.prebuilt import create_react_agent
+from langchain_openai import ChatOpenAI
+
+llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+agent = create_react_agent(llm, tools=[search, read, calculate])
+result = agent.invoke({"messages": [{"role": "user", "content": "研究黑洞并总结"}]})
+print(result["messages"][-1].content)</code></pre>
+</div>
+<div class="card">
+<h3>2. 自定义图：条件边实现循环</h3>
+<pre><code>from langgraph.graph import StateGraph, END
+
+def should_continue(state):
+    last = state["messages"][-1]
+    return "tools" if last.tool_calls else END
+
+graph = StateGraph(AgentState)
+graph.add_node("agent", call_model)
+graph.add_node("tools", tool_node)
+graph.add_conditional_edges("agent", should_continue)
+graph.add_edge("tools", "agent")
+graph.set_entry_point("agent")
+app = graph.compile(checkpointer=MemorySaver())</code></pre>
+</div>
+<table>
+<tr><th>框架</th><th>强项</th><th>适合</th></tr>
+<tr><td>LangGraph</td><td>图式编排、状态持久化、中断恢复</td><td>复杂流程、生产级</td></tr>
+<tr><td>OpenAI Agents SDK</td><td>轻量、Handoff、Tracing</td><td>快速原型、官方生态</td></tr>
+<tr><td>AutoGen / CrewAI</td><td>角色对话、团队隐喻</td><td>多角色内容生产</td></tr>
+</table>
+<div class="note warn"><strong>原则：</strong>多 Agent 不是越多越好。先单 Agent + 好工具；只有遇到「角色冲突 / 上下文过大 / 职责明显不同」才拆分，否则调试成本剧增。</div>
+
+<h2 id="lab">三、实战任务：三角色内容流水线</h2>
+<ol>
+<li>建立 <code>agent-w4/</code>，安装 langgraph。</li>
+<li>定义共享 State：<code>{topic, research, draft, review, retries}</code>。</li>
+<li>三个节点：选题、写作、审核；审核失败走条件边回到写作。</li>
+<li>加 Checkpointer，能用 thread_id 恢复中断的会话。</li>
+<li>打印每个节点的输入输出，验证状态流转。</li>
+</ol>
+<div class="note ok"><strong>完成标志：</strong>能说清 Node / Edge / State / Checkpointer 各自解决什么问题。</div>
+
+<h2 id="accept">四、验收标准</h2>
+<ul class="check">
+<li>能用 create_react_agent 重构 W3 的 Agent</li>
+<li>能自定义带条件边的图并实现循环</li>
+<li>多 Agent 流水线能跑通并传递状态</li>
+<li>审核失败能自动重试（条件边生效）</li>
+<li>能用 checkpointer 恢复到中断前的会话</li>
+</ul>
+
+<h2 id="next">五、下周预告</h2>
+<p><strong>W5 · 向量库与 RAG</strong>：让 Agent 拥有私有知识。学习 Embedding、切分、向量库检索，把你的笔记变成可问答的知识库——这也是后续天体物理 Agent Demo 的核心技术。</p>
+<footer>Agent 开发 8 周学习手册 · W4 · 全栈学习目录</footer>
+</div>
+</body>
+</html>

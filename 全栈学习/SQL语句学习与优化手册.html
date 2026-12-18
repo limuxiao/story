@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>数据库常用 SQL 语句学习与优化手册</title>
+<style>
+:root{--paper:#f7f8fb;--card:#fff;--ink:#1f2430;--ink2:#4a5263;--muted:#8a92a3;--line:#e4e8f0;--accent:#4f46e5;--accent-soft:#eef2ff;--green:#15803d;--green-soft:#ecfdf5;--amber:#b45309;--amber-soft:#fffbeb;--red:#b91c1c;--red-soft:#fef2f2;--code-bg:#1e1e2e;--code-ink:#e0e0e6;--shadow:0 10px 30px rgba(31,36,48,.07)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:15px;line-height:1.8}a{color:#3730a3;text-decoration:none}a:hover{text-decoration:underline}code,pre{font-family:"SFMono-Regular",Menlo,Consolas,monospace}
+.wrap{max-width:1080px;margin:0 auto;padding:32px 24px 80px}
+header{padding:34px 38px;border:1px solid var(--line);border-radius:18px;background:radial-gradient(circle at 88% 12%,rgba(79,70,229,.14),transparent 32%),linear-gradient(135deg,#fff,#f5f6ff);box-shadow:var(--shadow)}
+.tag{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.14em;color:#3730a3;background:var(--accent-soft);border:1px solid #dcd8ff;border-radius:999px;padding:4px 12px;margin-bottom:12px}
+h1{font-size:30px;margin:0 0 10px;line-height:1.3}.lead{color:#6b7280;margin:0}
+.pills{margin-top:14px}.pill{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;margin:2px 4px 2px 0}.pi{background:var(--accent-soft);color:#3730a3}.pg{background:var(--green-soft);color:var(--green)}.pa{background:var(--amber-soft);color:var(--amber)}
+h2{font-size:22px;margin:44px 0 14px;padding-bottom:8px;border-bottom:2px solid var(--line)}h3{font-size:17px;margin:24px 0 8px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 22px;margin:14px 0;box-shadow:var(--shadow)}
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}th,td{border:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top}th{background:#f3f5fa}tr:nth-child(even) td{background:#fafbfe}
+pre{background:var(--code-bg);color:var(--code-ink);border-radius:12px;padding:14px 16px;overflow:auto;font-size:13px;line-height:1.6}:not(pre)>code{background:#eef0f6;color:#b91c1c;padding:1px 6px;border-radius:5px;font-size:13px}
+.note{border-left:4px solid var(--accent);background:#f8f9ff;padding:11px 16px;border-radius:0 10px 10px 0;margin:14px 0}.warn{border-left-color:#f59e0b;background:#fffbeb}.ok{border-left-color:#22c55e;background:#f0fdf4}
+ul,ol{padding-left:22px;color:var(--ink2)}li{margin:5px 0}.check li{list-style:none;padding-left:24px;position:relative}.check li::before{content:"☐";position:absolute;left:0;color:var(--accent);font-size:16px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 0}nav a{font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 10px}
+footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;padding-top:18px;border-top:1px solid var(--line)}
+@media(max-width:760px){.wrap{padding:18px 14px 60px}h1{font-size:25px}header{padding:24px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">SQL · QUERY &amp; OPTIMIZATION</span>
+  <h1>数据库常用 SQL 语句学习与优化手册</h1>
+  <p class="lead">先系统掌握 CRUD 与多表查询，再深入理解索引与执行计划，最后用一套可复用的优化清单解决慢 SQL。</p>
+  <div class="pills"><span class="pill pi">适合：全栈 / 后端开发者</span><span class="pill pg">产出：能写复杂查询、能调优慢 SQL</span><span class="pill pa">以 MySQL 为主，通用思路</span></div>
+  <nav><a href="#ddl">建库建表</a><a href="#dml">增删改</a><a href="#select">查询基础</a><a href="#join">多表 JOIN</a><a href="#adv">进阶查询</a><a href="#index">索引</a><a href="#explain">EXPLAIN</a><a href="#slow">慢SQL优化</a><a href="#page">分页优化</a><a href="#tx">事务与锁</a><a href="#design">表设计</a><a href="#checklist">优化清单</a></nav>
+</header>
+
+<h2 id="ddl">一、建库建表（DDL）</h2>
+<div class="card">
+<pre><code>CREATE DATABASE agent_demo DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE agent_demo;
+
+CREATE TABLE users (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,       -- 主键自增
+    username VARCHAR(64) NOT NULL UNIQUE,        -- 唯一
+    email VARCHAR(128) DEFAULT NULL,
+    status TINYINT NOT NULL DEFAULT 1,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_status (status)                    -- 普通索引
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 改表
+ALTER TABLE users ADD COLUMN age INT DEFAULT 0;
+ALTER TABLE users ADD INDEX idx_email (email);
+ALTER TABLE users DROP INDEX idx_email;
+ALTER TABLE users MODIFY COLUMN email VARCHAR(255);
+</code></pre>
+<div class="note"><strong>字段类型选择：</strong>能用 <code>TINYINT</code> 不用 <code>INT</code>，能用 <code>INT</code> 不用 <code>BIGINT</code>；字符串定长用 <code>CHAR</code>，变长用 <code>VARCHAR</code>；金额用 <code>DECIMAL</code> 不用 <code>FLOAT</code>。小类型 = 更少磁盘/内存 = 更快。</div>
+</div>
+
+<h2 id="dml">二、增删改（DML）</h2>
+<div class="card">
+<pre><code>-- 插入
+INSERT INTO users (username, email) VALUES ('alice', 'a@x.com');
+INSERT INTO users (username, email) VALUES ('bob','b@x.com'), ('carol','c@x.com');  -- 批量
+
+-- 更新（务必带 WHERE！）
+UPDATE users SET status = 0 WHERE id = 1001;
+
+-- 删除（务必带 WHERE！）
+DELETE FROM users WHERE id = 1001;
+
+-- 备份式删除：先 SELECT 确认影响范围，再执行
+SELECT COUNT(*) FROM users WHERE status = 0 AND created_at &lt; '2025-01-01';</code></pre>
+<div class="note warn"><strong>铁律：</strong>UPDATE / DELETE 不加 WHERE 会操作全表。执行前先用相同条件的 SELECT 确认影响行数。生产环境可开启 <code>sql_safe_updates</code> 强制保护。</div>
+</div>
+
+<h2 id="select">三、查询基础（DQL 核心）</h2>
+<div class="card">
+<pre><code>-- 最常用骨架
+SELECT id, username, email                    -- 只查需要的列
+FROM users
+WHERE status = 1 AND age &gt;= 18                -- 过滤
+ORDER BY created_at DESC                      -- 排序
+LIMIT 20 OFFSET 0;                            -- 分页
+
+-- 条件：IN / BETWEEN / LIKE / IS NULL
+SELECT * FROM users
+WHERE id IN (1, 2, 3)
+  AND age BETWEEN 18 AND 60
+  AND username LIKE 'ali%'                    -- 前缀匹配可用索引
+  AND email IS NOT NULL;
+
+-- 聚合 + 分组（先 WHERE 过滤行，再 GROUP BY，再 HAVING 过滤组）
+SELECT status, COUNT(*) AS cnt, AVG(age) AS avg_age
+FROM users
+WHERE created_at &gt;= '2026-01-01'
+GROUP BY status
+HAVING COUNT(*) &gt; 10
+ORDER BY cnt DESC;
+
+-- 去重
+SELECT DISTINCT status FROM users;</code></pre>
+<table>
+<tr><th>子句</th><th>执行顺序</th><th>作用</th></tr>
+<tr><td>WHERE</td><td>1</td><td>过滤行（不能用聚合函数）</td></tr>
+<tr><td>GROUP BY</td><td>2</td><td>分组</td></tr>
+<tr><td>HAVING</td><td>3</td><td>过滤组（可用聚合函数）</td></tr>
+<tr><td>SELECT</td><td>4</td><td>投影列</td></tr>
+<tr><td>ORDER BY</td><td>5</td><td>排序</td></tr>
+<tr><td>LIMIT</td><td>6</td><td>限制行数</td></tr>
+</table>
+</div>
+
+<h2 id="join">四、多表 JOIN</h2>
+<div class="card">
+<pre><code>-- 假设有 users / orders 两表
+-- INNER JOIN：只取两边都匹配的
+SELECT u.username, o.amount
+FROM users u
+INNER JOIN orders o ON u.id = o.user_id
+WHERE o.status = 1;
+
+-- LEFT JOIN：左表全保留，右表无匹配为 NULL
+SELECT u.username, COUNT(o.id) AS order_count
+FROM users u
+LEFT JOIN orders o ON u.id = o.user_id
+GROUP BY u.id;
+
+-- RIGHT JOIN / FULL OUTER（MySQL 无 FULL，用 UNION 模拟）
+
+-- 多表串联
+SELECT u.username, o.amount, p.name
+FROM users u
+JOIN orders o ON u.id = o.user_id
+JOIN products p ON o.product_id = p.id;
+</code></pre>
+<div class="note warn"><strong>性能要点：</strong>JOIN 的关联字段必须建索引（两边都要）；驱动表（小结果集）优先；避免 <code>SELECT *</code>；LEFT JOIN 的 WHERE 条件写在右表上会退化成 INNER JOIN。</div>
+</div>
+
+<h2 id="adv">五、进阶查询</h2>
+<div class="card">
+<h3>1. 子查询</h3>
+<pre><code>-- WHERE 子查询
+SELECT username FROM users
+WHERE id IN (SELECT user_id FROM orders WHERE amount &gt; 1000);
+
+-- FROM 子查询（派生表）
+SELECT t.status, COUNT(*) FROM (
+    SELECT id, status FROM users WHERE age &gt; 18
+) t GROUP BY t.status;</code></pre>
+<h3>2. CTE（WITH，MySQL 8+，可读性更好）</h3>
+<pre><code>WITH recent_orders AS (
+    SELECT user_id, SUM(amount) AS total
+    FROM orders WHERE created_at &gt;= '2026-01-01'
+    GROUP BY user_id
+)
+SELECT u.username, r.total
+FROM users u JOIN recent_orders r ON u.id = r.user_id
+WHERE r.total &gt; 500;</code></pre>
+<h3>3. 窗口函数（MySQL 8+）</h3>
+<pre><code>-- 每组内排名
+SELECT username, status, salary,
+       ROW_NUMBER() OVER (PARTITION BY status ORDER BY salary DESC) AS rank_in_group
+FROM users;
+
+-- 常用：ROW_NUMBER() / RANK() / DENSE_RANK() / LAG() / LEAD()</code></pre>
+<h3>4. CASE WHEN</h3>
+<pre><code>SELECT username,
+       CASE
+           WHEN age &lt; 18 THEN '未成年'
+           WHEN age &lt; 60 THEN '成年'
+           ELSE '老年'
+       END AS age_group
+FROM users;</code></pre>
+</div>
+
+<h2 id="index">六、索引原理与使用</h2>
+<div class="card">
+<p>索引是「空间换时间」的数据结构（InnoDB 用 B+ 树）。没有索引，查询要全表扫描；有索引，能快速定位。</p>
+<pre><code>-- 创建
+CREATE INDEX idx_users_status_age ON users(status, age);   -- 联合索引
+CREATE UNIQUE INDEX uk_users_username ON users(username);  -- 唯一索引
+
+-- 查看与删除
+SHOW INDEX FROM users;
+DROP INDEX idx_users_status_age ON users;</code></pre>
+<h3>最左前缀原则（联合索引的关键）</h3>
+<p>索引 <code>(status, age)</code> 能用于：</p>
+<ul>
+<li><code>WHERE status = 1</code> ✅</li>
+<li><code>WHERE status = 1 AND age = 20</code> ✅</li>
+<li><code>WHERE age = 20</code> ❌（跳过了最左列 status）</li>
+</ul>
+<table>
+<tr><th>该建索引的场景</th><th>不该建索引的场景</th></tr>
+<tr><td>WHERE / ORDER BY / JOIN 常用列</td><td>区分度低的列（如性别）</td></tr>
+<tr><td>高频查询条件的组合</td><td>频繁更新的列（维护成本高）</td></tr>
+<tr><td>外键列</td><td>小表（全表扫描反而更快）</td></tr>
+</table>
+</div>
+
+<h2 id="explain">七、EXPLAIN 读懂执行计划</h2>
+<div class="card">
+<p>优化 SQL 的第一步不是改 SQL，而是看 MySQL 打算怎么执行：</p>
+<pre><code>EXPLAIN SELECT u.username FROM users u
+WHERE u.status = 1 AND u.age &gt; 18
+ORDER BY u.created_at DESC;</code></pre>
+<table>
+<tr><th>字段</th><th>关注点</th><th>理想值</th></tr>
+<tr><td>type</td><td>访问类型</td><td>system &gt; const &gt; ref &gt; range &gt; <strong>index &gt; ALL</strong>（ALL 是全表扫描，最差）</td></tr>
+<tr><td>possible_keys</td><td>可能用到的索引</td><td>有候选索引</td></tr>
+<tr><td>key</td><td>实际用到的索引</td><td>非 NULL</td></tr>
+<tr><td>rows</td><td>预估扫描行数</td><td>越小越好</td></tr>
+<tr><td>Extra</td><td>附加信息</td><td>避免 Using filesort / Using temporary</td></tr>
+</table>
+<div class="note ok"><strong>快速判断：</strong>看到 <code>type=ALL</code> 或 <code>key=NULL</code> 或 <code>rows</code> 巨大，就说明索引没生效或设计有问题。</div>
+</div>
+
+<h2 id="slow">八、慢 SQL 常见写法与优化</h2>
+<div class="card">
+<table>
+<tr><th>反例（慢）</th><th>正例（快）</th><th>原因</th></tr>
+<tr><td><code>SELECT *</code></td><td>只查需要的列</td><td>减少数据传输、可能走覆盖索引</td></tr>
+<tr><td><code>WHERE YEAR(created_at)=2026</code></td><td><code>WHERE created_at &gt;= '2026-01-01' AND created_at &lt; '2027-01-01'</code></td><td>对列用函数会让索引失效</td></tr>
+<tr><td><code>WHERE age+1 &gt; 20</code></td><td><code>WHERE age &gt; 19</code></td><td>列上做运算索引失效</td></tr>
+<tr><td><code>WHERE phone = 13800138000</code>（phone是varchar）</td><td><code>WHERE phone = '13800138000'</code></td><td>隐式类型转换索引失效</td></tr>
+<tr><td><code>WHERE name LIKE '%张'</code></td><td><code>WHERE name LIKE '张%'</code></td><td>前置通配符无法用索引</td></tr>
+<tr><td><code>OR</code> 连接不同列</td><td>拆成 UNION ALL</td><td>OR 常导致索引失效</td></tr>
+<tr><td><code>SELECT DISTINCT</code> 滥用</td><td>用 GROUP BY 或建唯一约束</td><td>DISTINCT 排序开销大</td></tr>
+<tr><td>大表 <code>ORDER BY RAND()</code></td><td>先取 id 再随机</td><td>全表排序极慢</td></tr>
+</table>
+<pre><code>-- 优化前：对列用函数，索引失效
+SELECT * FROM orders WHERE DATE(created_at) = '2026-12-01';
+
+-- 优化后：范围查询，索引生效
+SELECT id, amount FROM orders
+WHERE created_at &gt;= '2026-12-01 00:00:00'
+  AND created_at &lt;  '2026-12-02 00:00:00';</code></pre>
+<div class="note warn"><strong>IN vs EXISTS：</strong>子查询结果集小用 IN，外表小用 EXISTS；现代优化器差距已不大，以 EXPLAIN 实测为准。别死记口诀。</div>
+</div>
+
+<h2 id="page">九、深度分页优化</h2>
+<div class="card">
+<pre><code>-- 慢：跳过 10 万行也要扫描 10 万行
+SELECT * FROM orders ORDER BY id LIMIT 100000, 20;
+
+-- 优化1：延迟关联（先用索引取 id，再回表）
+SELECT o.* FROM orders o
+JOIN (SELECT id FROM orders ORDER BY id LIMIT 100000, 20) t
+ON o.id = t.id;
+
+-- 优化2：游标分页（记住上一页最大 id，不用 OFFSET）
+SELECT * FROM orders WHERE id &gt; 100000 ORDER BY id LIMIT 20;</code></pre>
+<p>游标分页（cursor-based）是无限滚动、消息流、Agent 历史列表的首选——稳定且高效。</p>
+</div>
+
+<h2 id="tx">十、事务与锁基础</h2>
+<div class="card">
+<pre><code>START TRANSACTION;
+    UPDATE accounts SET balance = balance - 100 WHERE id = 1;
+    UPDATE accounts SET balance = balance + 100 WHERE id = 2;
+COMMIT;   -- 成功提交；出错用 ROLLBACK
+</code></pre>
+<table>
+<tr><th>特性</th><th>含义</th></tr>
+<tr><td>原子性 A</td><td>要么全成功，要么全回滚</td></tr>
+<tr><td>一致性 C</td><td>事务前后数据一致</td></tr>
+<tr><td>隔离性 I</td><td>并发事务互不干扰（隔离级别控制）</td></tr>
+<tr><td>持久性 D</td><td>提交后数据落盘</td></tr>
+</table>
+<p>隔离级别：读未提交 &lt; 读已提交 &lt; 可重复读（MySQL 默认）&lt; 串行化。级别越高越安全，并发越低。</p>
+<div class="note warn"><strong>死锁预防：</strong>多个事务按相同顺序访问表/行；缩短事务时长；避免事务中做耗时操作（如调大模型 API）。</div>
+</div>
+
+<h2 id="design">十一、表结构设计范式与取舍</h2>
+<div class="card">
+<ul>
+<li><strong>第一范式</strong>：列不可再分（原子性）。</li>
+<li><strong>第二范式</strong>：非主键列完全依赖主键（消除部分依赖）。</li>
+<li><strong>第三范式</strong>：非主键列不传递依赖主键（消除冗余）。</li>
+</ul>
+<p>实际项目常在第三范式基础上<strong>适度冗余</strong>换性能（如订单表冗余 username），但要保证一致性。</p>
+<h3>Agent 项目的典型表设计</h3>
+<pre><code>-- 会话表
+CREATE TABLE sessions (
+    id VARCHAR(64) PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    summary TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_user (user_id)
+);
+
+-- 消息表（一对多）
+CREATE TABLE messages (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    session_id VARCHAR(64) NOT NULL,
+    role VARCHAR(16) NOT NULL,
+    content TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_session (session_id, id)
+);
+
+-- 知识库文档表（配合 RAG）
+CREATE TABLE documents (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    title VARCHAR(255),
+    content TEXT,
+    source VARCHAR(255),
+    embedding JSON,          -- 或用专门向量库
+    INDEX idx_source (source)
+);</code></pre>
+</div>
+
+<h2 id="checklist">十二、慢 SQL 优化清单（可复用）</h2>
+<div class="card">
+<ol>
+<li>用 <code>EXPLAIN</code> 看 type / key / rows / Extra，先定位问题。</li>
+<li>检查 WHERE / JOIN / ORDER BY 的列是否建了合适的索引。</li>
+<li>避免对列使用函数、运算、隐式类型转换（索引失效三件套）。</li>
+<li>去掉 <code>SELECT *</code>，只查需要的列。</li>
+<li>LIKE 避免前置 <code>%</code>；OR 考虑拆 UNION。</li>
+<li>深度分页改延迟关联或游标分页。</li>
+<li>JOIN 关联字段两边都建索引，小表驱动大表。</li>
+<li>大事务拆小，避免锁竞争和死锁。</li>
+<li>开启慢查询日志，持续监控 <code>long_query_time</code>。</li>
+<li>定期 <code>ANALYZE TABLE</code> 更新统计信息，让优化器选对索引。</li>
+</ol>
+<pre><code>-- 开启慢查询日志
+SET GLOBAL slow_query_log = 'ON';
+SET GLOBAL long_query_time = 1;   -- 超过1秒记录
+SHOW VARIABLES LIKE 'slow_query%';</code></pre>
+<div class="note ok"><strong>配合 Agent 手册：</strong>这张清单落地了 W8 的「可观测 + 成本」思想——数据库慢查询和 Agent 慢调用一样，都要先测量、再优化，别凭感觉。</div>
+</div>
+
+<h2 id="summary">十三、自检清单</h2>
+<div class="card">
+<ul class="check">
+<li>能写出带 GROUP BY / HAVING 的聚合查询</li>
+<li>能区分 INNER / LEFT JOIN 并说出适用场景</li>
+<li>能解释联合索引的最左前缀原则</li>
+<li>能用 EXPLAIN 判断 SQL 是否走索引</li>
+<li>能说出至少 4 种导致索引失效的写法</li>
+<li>能优化一条深度分页查询</li>
+<li>能说清 ACID 和四种隔离级别</li>
+<li>能设计一个 Agent 会话/消息的表结构</li>
+</ul>
+</div>
+<footer>数据库常用 SQL 语句学习与优化手册 · 全栈学习目录 · 以 MySQL 为主</footer>
+</div>
+</body>
+</html>

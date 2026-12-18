@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Python 编程语法学习手册｜面向 Agent 开发</title>
+<style>
+:root{--paper:#f7f8fb;--card:#fff;--ink:#1f2430;--ink2:#4a5263;--muted:#8a92a3;--line:#e4e8f0;--accent:#4f46e5;--accent-soft:#eef2ff;--green:#15803d;--green-soft:#ecfdf5;--amber:#b45309;--amber-soft:#fffbeb;--red:#b91c1c;--red-soft:#fef2f2;--code-bg:#1e1e2e;--code-ink:#e0e0e6;--shadow:0 10px 30px rgba(31,36,48,.07)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:15px;line-height:1.8}a{color:#3730a3;text-decoration:none}a:hover{text-decoration:underline}code,pre{font-family:"SFMono-Regular",Menlo,Consolas,monospace}
+.wrap{max-width:1080px;margin:0 auto;padding:32px 24px 80px}
+header{padding:34px 38px;border:1px solid var(--line);border-radius:18px;background:radial-gradient(circle at 88% 12%,rgba(79,70,229,.14),transparent 32%),linear-gradient(135deg,#fff,#f5f6ff);box-shadow:var(--shadow)}
+.tag{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.14em;color:#3730a3;background:var(--accent-soft);border:1px solid #dcd8ff;border-radius:999px;padding:4px 12px;margin-bottom:12px}
+h1{font-size:30px;margin:0 0 10px;line-height:1.3}.lead{color:#6b7280;margin:0}
+.pills{margin-top:14px}.pill{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;margin:2px 4px 2px 0}.pi{background:var(--accent-soft);color:#3730a3}.pg{background:var(--green-soft);color:var(--green)}.pa{background:var(--amber-soft);color:var(--amber)}
+h2{font-size:22px;margin:44px 0 14px;padding-bottom:8px;border-bottom:2px solid var(--line)}h3{font-size:17px;margin:24px 0 8px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 22px;margin:14px 0;box-shadow:var(--shadow)}
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}th,td{border:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top}th{background:#f3f5fa}tr:nth-child(even) td{background:#fafbfe}
+pre{background:var(--code-bg);color:var(--code-ink);border-radius:12px;padding:14px 16px;overflow:auto;font-size:13px;line-height:1.6}:not(pre)>code{background:#eef0f6;color:#b91c1c;padding:1px 6px;border-radius:5px;font-size:13px}
+.note{border-left:4px solid var(--accent);background:#f8f9ff;padding:11px 16px;border-radius:0 10px 10px 0;margin:14px 0}.warn{border-left-color:#f59e0b;background:#fffbeb}.ok{border-left-color:#22c55e;background:#f0fdf4}
+ul,ol{padding-left:22px;color:var(--ink2)}li{margin:5px 0}.check li{list-style:none;padding-left:24px;position:relative}.check li::before{content:"☐";position:absolute;left:0;color:var(--accent);font-size:16px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 0}nav a{font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 10px}
+footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;padding-top:18px;border-top:1px solid var(--line)}
+@media(max-width:760px){.wrap{padding:18px 14px 60px}h1{font-size:25px}header{padding:24px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">PYTHON · SYNTAX FOUNDATION</span>
+  <h1>Python 编程语法学习手册</h1>
+  <p class="lead">面向 Agent 开发：只学真正用得上的语法，所有例子都贴近「调用模型、写工具、处理数据」的真实场景。</p>
+  <div class="pills"><span class="pill pi">适合：零基础到入门</span><span class="pill pg">产出：读懂并改写 astro-agent-demo</span><span class="pill pa">配套：Agent 常用库手册</span></div>
+  <nav><a href="#why">为什么学 Python</a><a href="#setup">环境搭建</a><a href="#base">变量与类型</a><a href="#container">容器</a><a href="#flow">流程控制</a><a href="#func">函数</a><a href="#oop">面向对象</a><a href="#module">模块与异常</a><a href="#adv">进阶语法</a><a href="#agent">Agent 综合示例</a><a href="#road">学习路线</a></nav>
+</header>
+
+<h2 id="why">一、为什么 Agent 开发首选 Python</h2>
+<div class="card">
+<p>你看到的 <code>astro-agent-demo</code> 用 Python 写，不是偶然：</p>
+<ul>
+<li><strong>生态最全</strong>：OpenAI / LangChain / LangGraph / Chroma 等 AI 库都首发 Python。</li>
+<li><strong>语法接近伪代码</strong>：把精力放在 Agent 逻辑，而不是括号和类型声明上。</li>
+<li><strong>数据友好</strong>：字典、列表处理 JSON（模型输入输出的主流格式）极其顺手。</li>
+</ul>
+<p>本手册的取舍：<strong>跳过</strong>爬虫、GUI、多线程等与 Agent 关系不大的内容；<strong>重点讲透</strong>字典、函数、类、类型注解、异步——这些正是读demo代码的基础。</p>
+</div>
+
+<h2 id="setup">二、环境搭建（5 分钟）</h2>
+<pre><code># 1. 创建虚拟环境（隔离项目依赖，重要！）
+python3 -m venv .venv
+source .venv/bin/activate        # macOS / Linux
+# .venv\Scripts\activate         # Windows
+
+# 2. 安装依赖
+pip install openai python-dotenv
+
+# 3. 运行脚本
+python main.py "你的问题"
+
+# 4. 导出依赖清单（方便别人复现）
+pip freeze &gt; requirements.txt</code></pre>
+<div class="note warn"><strong>一定要用虚拟环境。</strong>不同项目依赖版本会冲突，<code>.venv</code> 让每个项目互不干扰。</div>
+
+<h2 id="base">三、变量、数据类型与运算</h2>
+<h3>1. 变量无需声明类型</h3>
+<pre><code>name = "Agent"          # str 字符串
+count = 10              # int 整数
+ratio = 0.85            # float 浮点
+enabled = True          # bool 布尔
+nothing = None          # NoneType 空值
+
+print(name, count, type(ratio))   # type() 查看类型</code></pre>
+<h3>2. f-string 格式化（最常用）</h3>
+<pre><code>model = "gpt-4o-mini"
+tokens = 1234
+print(f"模型 {model} 消耗了 {tokens} tokens")
+# 输出：模型 gpt-4o-mini 消耗了 1234 tokens
+
+cost = 0.0015 * tokens
+print(f"费用：{cost:.4f} 元")      # :.4f 保留4位小数</code></pre>
+<h3>3. 常用运算</h3>
+<pre><code>a, b = 7, 3
+print(a + b, a - b, a * b, a / b)   # 10 4 21 2.333...
+print(a // b, a % b, a ** b)        # 2 1 343  整除/取余/幂
+print("a" in "cat", 3 in [1,2,3])   # True True  成员判断</code></pre>
+<div class="note"><strong>易错点：</strong><code>=</code> 是赋值，<code>==</code> 才是比较；<code>is</code> 比较身份（是否同一对象），比较值用 <code>==</code>。</div>
+
+<h2 id="container">四、四种容器（Agent 开发的绝对主力）</h2>
+<h3>1. list 列表：有序、可改</h3>
+<pre><code>messages = [
+    {"role": "system", "content": "你是助手"},
+    {"role": "user", "content": "你好"},
+]
+messages.append({"role": "assistant", "content": "Hi"})  # 追加
+first = messages[0]              # 索引（从0开始）
+last = messages[-1]              # -1 表示最后一个
+subset = messages[1:3]           # 切片 [1,3)
+print(len(messages))             # 长度</code></pre>
+<h3>2. dict 字典：键值对（模型的 JSON 就是它）</h3>
+<pre><code>result = {"tool": "search", "score": 0.85, "ok": True}
+print(result["tool"])            # search
+print(result.get("missing", 0))  # 0 —— get 不会因键不存在而报错
+result["score"] = 0.92           # 修改/新增
+for key, value in result.items():
+    print(key, value)
+print("tool" in result)          # True</code></pre>
+<div class="note ok"><strong>Agent 核心：</strong>模型返回的 JSON 在 Python 里就是 dict，你构造的工具参数也是 dict。<code>json.loads()</code> 把 JSON 字符串变 dict，<code>json.dumps()</code> 反过来。</div>
+<h3>3. tuple 元组 / set 集合</h3>
+<pre><code>point = (1080, 1920)             # 元组：不可改，适合固定数据
+tags = {"rag", "agent", "rag"}   # 集合：自动去重 → {"rag","agent"}
+print("agent" in tags)           # 快速判断成员</code></pre>
+<table>
+<tr><th>容器</th><th>有序</th><th>可变</th><th>典型用途</th></tr>
+<tr><td>list</td><td>是</td><td>是</td><td>消息历史、检索结果列表</td></tr>
+<tr><td>dict</td><td>是(3.7+)</td><td>是</td><td>JSON 数据、工具参数、配置</td></tr>
+<tr><td>tuple</td><td>是</td><td>否</td><td>固定坐标、返回值组</td></tr>
+<tr><td>set</td><td>否</td><td>是</td><td>去重、停用词集合</td></tr>
+</table>
+
+<h2 id="flow">五、流程控制</h2>
+<pre><code>score = 0.85
+if score &gt;= 0.9:
+    level = "高"
+elif score &gt;= 0.6:
+    level = "中"
+else:
+    level = "低"
+
+# for 遍历
+for chunk in ["A.md", "B.md", "C.md"]:
+    print("处理", chunk)
+
+# while（带上限，防死循环，类似 Agent 的 max_steps）
+step = 0
+while step &lt; 6:
+    step += 1
+    if step == 3:
+        break        # 跳出循环
+    continue         # 跳过本次
+
+# 三元表达式
+status = "done" if score &gt; 0.5 else "retry"</code></pre>
+
+<h2 id="func">六、函数：Agent 工具的载体</h2>
+<pre><code>def search(query: str, top_k: int = 3) -&gt; dict:
+    """检索知识库，返回结构化结果。"""
+    hits = index.search(query, top_k=top_k)
+    return {"query": query, "results": hits}
+
+# 调用：位置参数 + 关键字参数
+r = search("黑洞", top_k=5)
+r2 = search(query="引力波")   # top_k 用默认值 3
+
+# 多返回值（实际是 tuple）
+def calc(x):
+    return x * 2, x * 3
+a, b = calc(10)      # a=20, b=30
+
+# lambda：匿名小函数，常作排序键
+items.sort(key=lambda x: x["score"], reverse=True)
+</code></pre>
+<div class="note"><strong>函数即工具：</strong>Agent 框架里的「工具」本质就是普通函数 + 一段描述（Schema）。写好函数签名和文档字符串，就是在为 Agent 准备工具。</div>
+
+<h2 id="oop">七、面向对象：把 Agent 写成类</h2>
+<pre><code>class AstroAgent:
+    def __init__(self, knowledge_dir, max_steps=6):  # 构造方法
+        self.knowledge_dir = knowledge_dir            # 实例属性
+        self.max_steps = max_steps
+        self.trace = []
+
+    def _log(self, action, detail):                  # 下划线约定：内部方法
+        self.trace.append({"action": action, "detail": detail})
+
+    def ask(self, question):                         # 公开方法
+        self._log("user", question)
+        return self._offline_answer(question)
+
+    def _offline_answer(self, question):             # 内部实现
+        return {"answer": "...", "trace": self.trace}
+
+agent = AstroAgent("/path/to/knowledge")
+print(agent.ask("什么是黑洞？"))</code></pre>
+<table>
+<tr><th>约定</th><th>含义</th></tr>
+<tr><td><code>__init__</code></td><td>构造函数，创建对象时自动调用</td></tr>
+<tr><td><code>self</code></td><td>指向当前对象，访问自身属性/方法</td></tr>
+<tr><td><code>_name</code></td><td>单下划线：约定为内部使用（非强制）</td></tr>
+<tr><td><code>__name__</code></td><td>双下划线：魔术方法，如 <code>__call__</code> 让对象可被调用</td></tr>
+</table>
+
+<h2 id="module">八、模块、包与异常处理</h2>
+<h3>1. 导入模块</h3>
+<pre><code>import os                          # 整个模块
+import os.path                     # 子模块
+from pathlib import Path           # 从模块导入具体对象
+from rag import RAGIndex           # 导入自己的文件（rag.py）
+from tools import dispatch, knowledge_search
+import json, re, math              # 一次导入多个
+
+print(os.getenv("OPENAI_API_KEY")) # 读环境变量
+p = Path("knowledge")              # 路径对象，跨平台友好</code></pre>
+<h3>2. 异常处理（Agent 必备：不能因一个工具失败而崩溃）</h3>
+<pre><code>import json
+
+try:
+    data = json.loads('{"score": 0.8}')   # 可能抛异常
+    value = data["score"]
+except json.JSONDecodeError as e:
+    print("JSON 解析失败：", e)
+    value = 0.0
+except KeyError:
+    value = 0.0
+finally:
+    print("无论成功失败都执行（清理资源）")</code></pre>
+<div class="note ok"><strong>对应 demo：</strong><code>tools.py</code> 的 <code>dispatch()</code> 用 <code>try/except</code> 包裹工具调用，把错误变成 <code>{"ok": False, "error": "..."}</code> 回传给模型，让它自我纠正。</div>
+
+<h2 id="adv">九、进阶语法（读懂 demo 的关键）</h2>
+<h3>1. 类型注解（不强制，但强烈建议）</h3>
+<pre><code>def dispatch(name: str, arguments: dict) -&gt; dict:
+    ...
+
+messages: list[dict] = []          # 3.9+ 写法
+result: dict[str, float] = {}</code></pre>
+<h3>2. 列表/字典推导式（一行生成容器）</h3>
+<pre><code>scores = [0.9, 0.5, 0.7]
+high = [s for s in scores if s &gt; 0.6]        # [0.9, 0.7]
+picked = [s.strip() for s in lines if len(s) &gt; 8]
+
+sources = list(dict.fromkeys(c["source"] for c, _ in hits))  # 去重保序
+
+# 字典推导
+idf = {t: math.log((n+1)/(d+1)) + 1 for t, d in df.items()}</code></pre>
+<h3>3. 正则 re（从文本抽取数值/单位）</h3>
+<pre><code>import re
+question = "10 倍太阳质量的黑洞半径是多少"
+m = re.search(r"(\d+(?:\.\d+)?)\s*倍\s*太阳质量", question)
+if m:
+    mass = float(m.group(1))   # 10.0
+    print("提取到质量：", mass)</code></pre>
+<h3>4. 上下文管理器 with（自动释放资源）</h3>
+<pre><code>with open("knowledge/01-恒星演化.md", encoding="utf-8") as f:
+    text = f.read()
+
+with client.chat.completions.create(..., stream=True) as stream:
+    for chunk in stream:
+        print(chunk.choices[0].delta.content or "", end="")</code></pre>
+<h3>5. 异步基础 async/await（并发调用模型提效）</h3>
+<pre><code>import asyncio
+
+async def ask_one(q):
+    await asyncio.sleep(0.1)      # 模拟网络请求
+    return q.upper()
+
+async def main():
+    results = await asyncio.gather(   # 并发执行
+        ask_one("q1"), ask_one("q2")
+    )
+    print(results)
+
+asyncio.run(main())</code></pre>
+<div class="note warn"><strong>先别急着学异步。</strong>顺序流程跑通后，再考虑并发。Agent 里异步主要用于：同时调用多个工具、流式响应、批量评测。</div>
+
+<h2 id="agent">十、综合示例：逐行读懂 demo 的核心函数</h2>
+<div class="card">
+<p>把前面语法串起来，看 <code>rag.py</code> 的 <code>search</code> 是怎么用这些语法点的：</p>
+<pre><code>def search(self, query: str, top_k: int = 3):        # 函数 + 类型注解 + 默认参数
+    qvec = self._vector(query)                       # 调用方法
+    if not qvec:                                     # 真值判断
+        return []
+
+    results = []                                     # 列表
+    for chunk, dvec in zip(self.chunks, self.docs):  # for + zip 并行遍历
+        score = sum(v * dvec.get(t, 0.0)             # 生成器表达式 + sum
+                    for t, v in qvec.items())        # dict.items() 遍历键值对
+        if score &gt; 0:
+            results.append((chunk, round(score, 4))) # append + 元组 + round
+
+    results.sort(key=lambda x: x[1], reverse=True)   # lambda 排序键
+    return results[:top_k]                           # 切片取前K</code></pre>
+<p><strong>看懂这段需要掌握：</strong>函数定义、类型注解、for 循环、zip、字典 items、生成器表达式、lambda、切片、列表方法——正是本手册覆盖的内容。</p>
+</div>
+
+<h2 id="road">十一、学习路线与自检清单</h2>
+<ol>
+<li><strong>第 1 天</strong>：变量、类型、字符串、四种容器 —— 写个通讯录小程序。</li>
+<li><strong>第 2 天</strong>：流程控制、函数 —— 写个带菜单的命令行工具。</li>
+<li><strong>第 3 天</strong>：类、模块、异常 —— 把通讯录重构成类。</li>
+<li><strong>第 4 天</strong>：类型注解、推导式、正则、with —— 改写一段 demo 代码。</li>
+<li><strong>第 5 天</strong>：异步（可选）—— 并发请求练习。</li>
+</ol>
+<div class="card">
+<h3>达到以下状态即算"够用"</h3>
+<ul class="check">
+<li>能看懂 <code>astro-agent-demo</code> 四个 .py 文件的每一行</li>
+<li>能把 JSON 字符串与 dict 互相转换并取值</li>
+<li>能写一个带 try/except 的工具函数</li>
+<li>能用类封装一个有状态的对象（如带 trace 的 Agent）</li>
+<li>能用推导式和 lambda 做数据筛选排序</li>
+<li>能解释 <code>self</code>、<code>with</code>、<code>_private</code> 的含义</li>
+</ul>
+</div>
+<div class="note ok"><strong>下一步：</strong>配合《Python Agent 开发常用库手册》学习 openai、pydantic、langgraph 等库，然后动手改写 demo。</div>
+<footer>Python 编程语法学习手册 · 全栈学习目录 · 面向 Agent 开发</footer>
+</div>
+</body>
+</html>

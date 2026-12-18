@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Agent 开发 · W7 周度学习手册｜多 Agent 协作深化</title>
+<style>
+:root{--paper:#f7f8fb;--card:#fff;--ink:#1f2430;--ink2:#4a5263;--muted:#8a92a3;--line:#e4e8f0;--accent:#4f46e5;--accent-soft:#eef2ff;--green:#15803d;--green-soft:#ecfdf5;--amber:#b45309;--amber-soft:#fffbeb;--red:#b91c1c;--red-soft:#fef2f2;--code-bg:#1e1e2e;--code-ink:#e0e0e6;--shadow:0 10px 30px rgba(31,36,48,.07)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:15px;line-height:1.8}a{color:#3730a3;text-decoration:none}a:hover{text-decoration:underline}code,pre{font-family:"SFMono-Regular",Menlo,Consolas,monospace}
+.wrap{max-width:1080px;margin:0 auto;padding:32px 24px 80px}
+header{padding:34px 38px;border:1px solid var(--line);border-radius:18px;background:radial-gradient(circle at 88% 12%,rgba(79,70,229,.14),transparent 32%),linear-gradient(135deg,#fff,#f5f6ff);box-shadow:var(--shadow)}
+.tag{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.14em;color:#3730a3;background:var(--accent-soft);border:1px solid #dcd8ff;border-radius:999px;padding:4px 12px;margin-bottom:12px}
+h1{font-size:30px;margin:0 0 10px;line-height:1.3}.lead{color:#6b7280;margin:0}
+.pills{margin-top:14px}.pill{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;margin:2px 4px 2px 0}.pi{background:var(--accent-soft);color:#3730a3}.pg{background:var(--green-soft);color:var(--green)}.pa{background:var(--amber-soft);color:var(--amber)}
+h2{font-size:22px;margin:44px 0 14px;padding-bottom:8px;border-bottom:2px solid var(--line)}h3{font-size:17px;margin:24px 0 8px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 22px;margin:14px 0;box-shadow:var(--shadow)}
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}th,td{border:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top}th{background:#f3f5fa}tr:nth-child(even) td{background:#fafbfe}
+.day{display:flex;gap:14px;align-items:flex-start;margin:12px 0}.day .d{flex:none;width:46px;height:34px;border-radius:9px;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:800;font-size:13px}.day .b{flex:1}.day h3{margin:1px 0 5px}.day p{margin:4px 0;color:var(--ink2)}
+pre{background:var(--code-bg);color:var(--code-ink);border-radius:12px;padding:14px 16px;overflow:auto;font-size:13px;line-height:1.6}:not(pre)>code{background:#eef0f6;color:#b91c1c;padding:1px 6px;border-radius:5px;font-size:13px}
+.note{border-left:4px solid var(--accent);background:#f8f9ff;padding:11px 16px;border-radius:0 10px 10px 0;margin:14px 0}.warn{border-left-color:#f59e0b;background:#fffbeb}.ok{border-left-color:#22c55e;background:#f0fdf4}
+ul,ol{padding-left:22px;color:var(--ink2)}li{margin:5px 0}.check li{list-style:none;padding-left:24px;position:relative}.check li::before{content:"☐";position:absolute;left:0;color:var(--accent);font-size:16px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 0}nav a{font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 10px}
+footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;padding-top:18px;border-top:1px solid var(--line)}
+@media(max-width:760px){.wrap{padding:18px 14px 60px}h1{font-size:25px}header{padding:24px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">WEEK 7 / 8 · MULTI-AGENT</span>
+  <h1>W7 · 多 Agent 协作深化</h1>
+  <p class="lead">本周目标：系统掌握多 Agent 的协作模式（流水线、Supervisor、Handoff、辩论），学会判断「什么时候该拆、什么时候不该拆」，并写出一个真正协作的团队 Demo。</p>
+  <div class="pills"><span class="pill pi">周期：5 天学习 + 2 天实战</span><span class="pill pg">产出：协作团队 Demo</span><span class="pill pa">前置：W4 框架 + W6 记忆</span></div>
+  <nav><a href="#plan">每日安排</a><a href="#core">核心知识</a><a href="#lab">实战任务</a><a href="#accept">验收标准</a><a href="#next">下周预告</a></nav>
+</header>
+
+<h2 id="plan">一、每日详细安排</h2>
+<div class="day"><div class="d">Day 1</div><div class="b"><h3>何时该用多 Agent</h3>
+<p><strong>上午（1.5h）：</strong>列出拆分的三个正当理由：职责冲突（审查者 vs 执行者）、上下文过载、并行加速。列出反面案例。</p>
+<p><strong>下午（1h）：</strong>拿 W3~W6 的项目逐一评估「该不该拆」。</p>
+<p><strong>交付：</strong>一张决策清单。</p></div></div>
+
+<div class="day"><div class="d">Day 2</div><div class="b"><h3>流水线与 Supervisor</h3>
+<p><strong>上午（1.5h）：</strong>流水线：A 产出交给 B；Supervisor：主管 Agent 读任务后分派给子 Agent 并汇总。</p>
+<p><strong>下午（1h）：</strong>用 LangGraph 实现 Supervisor 模式，含任务分派与结果汇总节点。</p>
+<p><strong>交付：</strong>可运行的 Supervisor Demo。</p></div></div>
+
+<div class="day"><div class="d">Day 3</div><div class="b"><h3>Handoff 任务转交</h3>
+<p><strong>上午（1h）：</strong>学习 Agents SDK 的 Handoff：Agent 判断该转给谁，把上下文带过去。</p>
+<p><strong>下午（1.5h）：</strong>实现「前台接待 → 技术支持 / 账单专员」的转交逻辑。</p>
+<p><strong>交付：</strong>带转交的客服 Demo。</p></div></div>
+
+<div class="day"><div class="d">Day 4</div><div class="b"><h3>共享状态与通信</h3>
+<p><strong>上午（1h）：</strong>多 Agent 如何共享中间产物？共享黑板上写、消息队列、结构化输出契约。</p>
+<p><strong>下午（1.5h）：</strong>定义 Agent 间传递的 JSON 契约（task / result / status / confidence）。</p>
+<p><strong>交付：</strong>结构化通信协议文档 + 代码。</p></div></div>
+
+<div class="day"><div class="d">Day 5</div><div class="b"><h3>辩论与自我反思</h3>
+<p><strong>上午（1.5h）：</strong>实现「生成者 vs 批评者」两角色迭代：批评者指出问题，生成者修改，循环 2~3 轮。</p>
+<p><strong>下午（1h）：</strong>对比单 Agent 一次生成 vs 辩论迭代的质量差异。</p>
+<p><strong>交付：</strong>辩论式写作 Demo + 质量对比。</p></div></div>
+
+<div class="day"><div class="d">Day 6-7</div><div class="b"><h3>周末实战：天体物理研究小组</h3>
+<p>组建 3 个 Agent：<strong>检索员</strong>（从知识库找资料）、<strong>分析师</strong>（解释物理概念、做计算）、<strong>写作者</strong>（整理成科普回答）。用 Supervisor 调度，回答一个天体物理问题（如「恒星为什么会发生超新星爆发？」）。</p></div></div>
+
+<h2 id="core">二、核心知识点精讲</h2>
+<div class="card">
+<h3>1. 四种协作模式对比</h3>
+<table>
+<tr><th>模式</th><th>结构</th><th>适合</th></tr>
+<tr><td>流水线</td><td>A → B → C 顺序传递</td><td>步骤固定的任务</td></tr>
+<tr><td>Supervisor</td><td>主管分派 + 汇总</td><td>任务类型多样</td></tr>
+<tr><td>Handoff</td><td>Agent 间直接转交</td><td>客服/路由场景</td></tr>
+<tr><td>辩论</td><td>生成 ↔ 批评迭代</td><td>高质量创作</td></tr>
+</table>
+</div>
+<div class="card">
+<h3>2. 结构化通信契约</h3>
+<pre><code>class AgentMessage(BaseModel):
+    task_id: str
+    sender: str
+    receiver: str
+    payload: dict
+    status: Literal["pending", "done", "failed"]
+    confidence: float = 0.0</code></pre>
+<p>用结构化输出（Pydantic / JSON Schema）代替自由文本传递，能显著减少 Agent 间误解。</p>
+</div>
+<div class="note warn"><strong>真相：</strong>很多「多 Agent」需求其实是「单 Agent + 好工具 + 好 Prompt」。拆分前先问：单 Agent 真的做不好吗？调试成本翻倍是否值得？</div>
+
+<h2 id="lab">三、实战任务：天体物理研究小组</h2>
+<ol>
+<li>建立 <code>agent-w7/</code>，定义三个 Agent 的角色与工具。</li>
+<li>检索员：用 W5 的 RAG 检索天体物理知识文档。</li>
+<li>分析师：调用计算工具（如史瓦西半径、恒星寿命估算）。</li>
+<li>写作者：把资料与分析整理成通俗回答，带引用。</li>
+<li>Supervisor 调度三者，打印完整协作轨迹。</li>
+</ol>
+<div class="note ok"><strong>完成标志：</strong>能说出至少 3 个「不该拆多 Agent」的场景，并解释原因。</div>
+
+<h2 id="accept">四、验收标准</h2>
+<ul class="check">
+<li>实现一种协作模式并跑通</li>
+<li>Agent 间用结构化契约传递，而非自由文本</li>
+<li>有明确的调度与汇总逻辑</li>
+<li>能打印每个 Agent 的输入输出轨迹</li>
+<li>能判断给定场景是否值得拆分</li>
+</ul>
+
+<h2 id="next">五、下周预告</h2>
+<p><strong>W8 · 工程化落地</strong>：最后一周，把 Demo 变成产品——可观测、评测、安全护栏、前后端整合上线。你将完成一个可演示的全栈 Agent 应用，并串联前 7 周所有技能。</p>
+<footer>Agent 开发 8 周学习手册 · W7 · 全栈学习目录</footer>
+</div>
+</body>
+</html>

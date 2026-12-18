@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Agent 开发 · W1 周度学习手册｜大模型 API 与对话协议</title>
+<style>
+:root{--paper:#f7f8fb;--card:#fff;--ink:#1f2430;--ink2:#4a5263;--muted:#8a92a3;--line:#e4e8f0;--accent:#4f46e5;--accent-soft:#eef2ff;--green:#15803d;--green-soft:#ecfdf5;--amber:#b45309;--amber-soft:#fffbeb;--red:#b91c1c;--red-soft:#fef2f2;--code-bg:#1e1e2e;--code-ink:#e0e0e6;--shadow:0 10px 30px rgba(31,36,48,.07)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:15px;line-height:1.8}a{color:#3730a3;text-decoration:none}a:hover{text-decoration:underline}code,pre{font-family:"SFMono-Regular",Menlo,Consolas,monospace}
+.wrap{max-width:1080px;margin:0 auto;padding:32px 24px 80px}
+header{padding:34px 38px;border:1px solid var(--line);border-radius:18px;background:radial-gradient(circle at 88% 12%,rgba(79,70,229,.14),transparent 32%),linear-gradient(135deg,#fff,#f5f6ff);box-shadow:var(--shadow)}
+.tag{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.14em;color:#3730a3;background:var(--accent-soft);border:1px solid #dcd8ff;border-radius:999px;padding:4px 12px;margin-bottom:12px}
+h1{font-size:30px;margin:0 0 10px;line-height:1.3}.lead{color:#6b7280;margin:0}
+.pills{margin-top:14px}.pill{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;margin:2px 4px 2px 0}.pi{background:var(--accent-soft);color:#3730a3}.pg{background:var(--green-soft);color:var(--green)}.pa{background:var(--amber-soft);color:var(--amber)}.pr{background:var(--red-soft);color:var(--red)}
+h2{font-size:22px;margin:44px 0 14px;padding-bottom:8px;border-bottom:2px solid var(--line)}h3{font-size:17px;margin:24px 0 8px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 22px;margin:14px 0;box-shadow:var(--shadow)}
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}th,td{border:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top}th{background:#f3f5fa}tr:nth-child(even) td{background:#fafbfe}
+.day{display:flex;gap:14px;align-items:flex-start;margin:12px 0}.day .d{flex:none;width:46px;height:34px;border-radius:9px;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:800;font-size:13px}.day .b{flex:1}.day h3{margin:1px 0 5px}.day p{margin:4px 0;color:var(--ink2)}
+pre{background:var(--code-bg);color:var(--code-ink);border-radius:12px;padding:14px 16px;overflow:auto;font-size:13px;line-height:1.6}:not(pre)>code{background:#eef0f6;color:#b91c1c;padding:1px 6px;border-radius:5px;font-size:13px}
+.note{border-left:4px solid var(--accent);background:#f8f9ff;padding:11px 16px;border-radius:0 10px 10px 0;margin:14px 0}.warn{border-left-color:#f59e0b;background:#fffbeb}.ok{border-left-color:#22c55e;background:#f0fdf4}
+ul,ol{padding-left:22px;color:var(--ink2)}li{margin:5px 0}.check li{list-style:none;padding-left:24px;position:relative}.check li::before{content:"☐";position:absolute;left:0;color:var(--accent);font-size:16px}
+ nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 0}nav a{font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 10px}
+footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;padding-top:18px;border-top:1px solid var(--line)}
+@media(max-width:760px){.wrap{padding:18px 14px 60px}h1{font-size:25px}header{padding:24px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">WEEK 1 / 8 · AGENT FOUNDATION</span>
+  <h1>W1 · 大模型 API 与对话协议</h1>
+  <p class="lead">本周目标：能把大模型当成一个「可编程的函数」来调用，理解消息数组、Token、上下文窗口与流式输出，并写出一个可多轮对话的 CLI 程序。</p>
+  <div class="pills"><span class="pill pi">周期：5 天学习 + 2 天实战</span><span class="pill pg">产出：CLI 多轮聊天器</span><span class="pill pa">前置：Python 或 TypeScript 基础</span></div>
+  <nav><a href="#plan">每日安排</a><a href="#core">核心知识</a><a href="#lab">实战任务</a><a href="#accept">验收标准</a><a href="#next">下周预告</a></nav>
+</header>
+
+<h2 id="plan">一、每日详细安排</h2>
+<div class="day"><div class="d">Day 1</div><div class="b"><h3>跑通第一个请求</h3>
+<p><strong>上午（1.5h）：</strong>注册一个模型服务账号（OpenAI / DeepSeek / 通义均可），拿到 API Key。安装 SDK：<code>pip install openai</code>。</p>
+<p><strong>下午（1.5h）：</strong>照文档发一个最简单的请求，打印回复。把 Key 放进环境变量 <code>OPENAI_API_KEY</code>，不要硬编码。</p>
+<p><strong>交付：</strong>一个 <code>hello_llm.py</code>，运行后输出模型的一句话回答。</p></div></div>
+
+<div class="day"><div class="d">Day 2</div><div class="b"><h3>消息角色与多轮对话</h3>
+<p><strong>上午（1h）：</strong>理解 4 种角色：<code>system</code>（人设规则）、<code>user</code>、<code>assistant</code>、<code>tool</code>（W2 用）。模型无状态，历史要自己传。</p>
+<p><strong>下午（2h）：</strong>实现循环读取用户输入，把历史消息 append 进列表再整体发送。观察「我不记得上一句」的现象，体会无状态。</p>
+<p><strong>交付：</strong>能记住 3 轮以上上下文的命令行对话。</p></div></div>
+
+<div class="day"><div class="d">Day 3</div><div class="b"><h3>Token、计费与上下文窗口</h3>
+<p><strong>上午（1h）：</strong>用 <code>tiktoken</code> 数一数一段中文有多少 token，对比英文。理解「上下文窗口」= 输入+输出的总容量上限。</p>
+<p><strong>下午（1.5h）：</strong>查看 API 返回的 <code>usage</code> 字段（prompt_tokens / completion_tokens），算一次对话花多少钱。</p>
+<p><strong>交付：</strong>一张对比表：同一段中文/英文的 token 数与费用。</p></div></div>
+
+<div class="day"><div class="d">Day 4</div><div class="b"><h3>流式输出 Stream</h3>
+<p><strong>上午（1h）：</strong>设置 <code>stream=True</code>，遍历增量 chunk 实时打印，体验「打字机」效果。</p>
+<p><strong>下午（1.5h）：</strong>理解 stream 的 chunk 结构，处理 <code>delta.content</code> 为 None 的情况。</p>
+<p><strong>交付：</strong>CLI 里逐字输出模型回答。</p></div></div>
+
+<div class="day"><div class="d">Day 5</div><div class="b"><h3>参数调优与错误处理</h3>
+<p><strong>上午（1h）：</strong>对比 <code>temperature=0</code> 与 <code>0.9</code> 的输出差异；理解 <code>max_tokens</code> 截断。</p>
+<p><strong>下午（1.5h）：</strong>覆盖异常：网络超时、429 限流、401 Key 错误。实现指数退避重试。</p>
+<p><strong>交付：</strong>带 try/except 和重试的稳定请求封装。</p></div></div>
+
+<div class="day"><div class="d">Day 6-7</div><div class="b"><h3>周末实战：整合 CLI 聊天器</h3>
+<p>把前 5 天代码整合成一个文件：<code>chat_cli.py</code>。要求：多轮记忆、流式输出、显示每轮 token 消耗、Ctrl+C 优雅退出。</p>
+<p>加分项：支持 <code>/clear</code> 清空历史、<code>/cost</code> 查看累计费用。</p></div></div>
+
+<h2 id="core">二、核心知识点精讲</h2>
+<div class="card">
+<h3>1. 消息数组是 Agent 的「记忆载体」</h3>
+<pre><code>messages = [
+    {"role": "system", "content": "你是简洁的编程助手"},
+    {"role": "user", "content": "Python 里怎么反转列表？"},
+    {"role": "assistant", "content": "用 list[::-1] 即可"},
+    {"role": "user", "content": "那字符串呢？"},
+]
+resp = client.chat.completions.create(model="gpt-4o-mini", messages=messages)</code></pre>
+<p>每一次请求都把完整 messages 发过去。所谓「多轮对话」= 人的循环里不断 append 历史。</p>
+</div>
+<div class="card">
+<h3>2. 流式输出</h3>
+<pre><code>with client.chat.completions.create(model="gpt-4o-mini", messages=messages, stream=True) as stream:
+    for chunk in stream:
+        delta = chunk.choices[0].delta
+        if delta.content:
+            print(delta.content, end="", flush=True)</code></pre>
+</div>
+<div class="card">
+<h3>3. 调用成本估算</h3>
+<p>费用 ≈ (prompt_tokens × 输入单价 + completion_tokens × 输出单价) / 1e6。中文通常 1 字 ≈ 1~2 token，英文 1 词 ≈ 1.3 token。养成为每次调用打印 usage 的习惯。</p>
+</div>
+<div class="note warn"><strong>常见坑：</strong>① Key 泄露到代码仓库 → 用环境变量；② 忘记传历史导致「失忆」；③ 上下文超长报错 → 后面学会裁剪与压缩；④ 不设置超时导致程序卡死。</div>
+
+<h2 id="lab">三、实战任务：CLI 多轮聊天器</h2>
+<ol>
+<li>创建项目目录 <code>agent-w1/</code>，含 <code>chat_cli.py</code>、<code>requirements.txt</code>、<code>.env.example</code>。</li>
+<li>实现 <code>call_llm(messages, stream=False)</code> 统一封装，内置重试。</li>
+<li>主循环：读输入 → append user → 调用 → 打印 → append assistant。</li>
+<li>打印每轮 token 与累计费用。</li>
+<li>写 3 条测试用例：普通问答、连续追问、超长输入。</li>
+</ol>
+<div class="note ok"><strong>完成标志：</strong>不看代码，能向别人讲清「为什么模型不记得上一句」以及「token 和字数的关系」。</div>
+
+<h2 id="accept">四、验收标准</h2>
+<ul class="check">
+<li>能独立用 SDK 发出请求并拿到回复</li>
+<li>能解释 system/user/assistant 三种角色的用途</li>
+<li>写出可多轮对话且流式输出的 CLI</li>
+<li>能查看并解释 usage 字段</li>
+<li>实现至少一种错误处理（超时 / 限流 / Key 错误）</li>
+</ul>
+
+<h2 id="next">五、下周预告</h2>
+<p><strong>W2 · 工具调用 Function Calling：</strong>让模型不再只是「说话」，而是能调用你写的函数——这是 Agent 与普通聊天机器人的分水岭。下周你会设计 3 个工具并让模型自动选对工具。</p>
+<footer>Agent 开发 8 周学习手册 · W1 · 全栈学习目录</footer>
+</div>
+</body>
+</html>

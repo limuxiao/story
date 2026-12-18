@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Agent 开发 · W2 周度学习手册｜工具调用与 Function Calling</title>
+<style>
+:root{--paper:#f7f8fb;--card:#fff;--ink:#1f2430;--ink2:#4a5263;--muted:#8a92a3;--line:#e4e8f0;--accent:#4f46e5;--accent-soft:#eef2ff;--green:#15803d;--green-soft:#ecfdf5;--amber:#b45309;--amber-soft:#fffbeb;--red:#b91c1c;--red-soft:#fef2f2;--code-bg:#1e1e2e;--code-ink:#e0e0e6;--shadow:0 10px 30px rgba(31,36,48,.07)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:15px;line-height:1.8}a{color:#3730a3;text-decoration:none}a:hover{text-decoration:underline}code,pre{font-family:"SFMono-Regular",Menlo,Consolas,monospace}
+.wrap{max-width:1080px;margin:0 auto;padding:32px 24px 80px}
+header{padding:34px 38px;border:1px solid var(--line);border-radius:18px;background:radial-gradient(circle at 88% 12%,rgba(79,70,229,.14),transparent 32%),linear-gradient(135deg,#fff,#f5f6ff);box-shadow:var(--shadow)}
+.tag{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.14em;color:#3730a3;background:var(--accent-soft);border:1px solid #dcd8ff;border-radius:999px;padding:4px 12px;margin-bottom:12px}
+h1{font-size:30px;margin:0 0 10px;line-height:1.3}.lead{color:#6b7280;margin:0}
+.pills{margin-top:14px}.pill{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;margin:2px 4px 2px 0}.pi{background:var(--accent-soft);color:#3730a3}.pg{background:var(--green-soft);color:var(--green)}.pa{background:var(--amber-soft);color:var(--amber)}
+h2{font-size:22px;margin:44px 0 14px;padding-bottom:8px;border-bottom:2px solid var(--line)}h3{font-size:17px;margin:24px 0 8px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 22px;margin:14px 0;box-shadow:var(--shadow)}
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}th,td{border:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top}th{background:#f3f5fa}tr:nth-child(even) td{background:#fafbfe}
+.day{display:flex;gap:14px;align-items:flex-start;margin:12px 0}.day .d{flex:none;width:46px;height:34px;border-radius:9px;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:800;font-size:13px}.day .b{flex:1}.day h3{margin:1px 0 5px}.day p{margin:4px 0;color:var(--ink2)}
+pre{background:var(--code-bg);color:var(--code-ink);border-radius:12px;padding:14px 16px;overflow:auto;font-size:13px;line-height:1.6}:not(pre)>code{background:#eef0f6;color:#b91c1c;padding:1px 6px;border-radius:5px;font-size:13px}
+.note{border-left:4px solid var(--accent);background:#f8f9ff;padding:11px 16px;border-radius:0 10px 10px 0;margin:14px 0}.warn{border-left-color:#f59e0b;background:#fffbeb}.ok{border-left-color:#22c55e;background:#f0fdf4}
+ul,ol{padding-left:22px;color:var(--ink2)}li{margin:5px 0}.check li{list-style:none;padding-left:24px;position:relative}.check li::before{content:"☐";position:absolute;left:0;color:var(--accent);font-size:16px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 0}nav a{font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 10px}
+footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;padding-top:18px;border-top:1px solid var(--line)}
+@media(max-width:760px){.wrap{padding:18px 14px 60px}h1{font-size:25px}header{padding:24px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">WEEK 2 / 8 · TOOL USE</span>
+  <h1>W2 · 工具调用与 Function Calling</h1>
+  <p class="lead">本周目标：把外部世界的能力包装成工具交给模型，理解「模型输出工具调用意图 → 你执行 → 结果回传」的完整闭环，并写出 3 个可被调用的工具。</p>
+  <div class="pills"><span class="pill pi">周期：5 天学习 + 2 天实战</span><span class="pill pg">产出：工具调用 Demo</span><span class="pill pa">前置：W1 的 API 调用能力</span></div>
+  <nav><a href="#plan">每日安排</a><a href="#core">核心知识</a><a href="#lab">实战任务</a><a href="#accept">验收标准</a><a href="#next">下周预告</a></nav>
+</header>
+
+<h2 id="plan">一、每日详细安排</h2>
+<div class="day"><div class="d">Day 1</div><div class="b"><h3>理解工具调用协议</h3>
+<p><strong>上午（1h）：</strong>阅读模型官方文档的 Function Calling / Tool Use 章节，理解本质：<em>模型不执行函数，只输出「想调用哪个函数 + 参数」</em>。</p>
+<p><strong>下午（1.5h）：</strong>照文档跑通官方示例，打印 <code>message.tool_calls</code> 看结构。</p>
+<p><strong>交付：</strong>能打印出工具名与解析后参数的脚本。</p></div></div>
+
+<div class="day"><div class="d">Day 2</div><div class="b"><h3>JSON Schema 设计</h3>
+<p><strong>上午（1.5h）：</strong>学习 JSON Schema：type、description、properties、required、enum。重点体会 description 对模型选择的影响。</p>
+<p><strong>下午（1h）：</strong>给一个工具写 3 版不同描述，测试模型选对的概率。</p>
+<p><strong>交付：</strong>对比记录：好描述 vs 坏描述的工具选择准确率。</p></div></div>
+
+<div class="day"><div class="d">Day 3</div><div class="b"><h3>执行工具并回传结果</h3>
+<p><strong>上午（1.5h）：</strong>实现 dispatcher：根据工具名把参数交给对应 Python 函数，得到结果。</p>
+<p><strong>下午（1.5h）：</strong>把结果包装成 <code>{"role":"tool","tool_call_id":...,"content":...}</code> 再发给模型，让它生成最终回答。</p>
+<p><strong>交付：</strong>一轮完整的「提问 → 工具调用 → 最终回答」。</p></div></div>
+
+<div class="day"><div class="d">Day 4</div><div class="b"><h3>多工具与并行调用</h3>
+<p><strong>上午（1h）：</strong>注册 3 个工具，测试模型面对「查天气并算汇率」时是否会连续调用两次。</p>
+<p><strong>下午（1.5h）：</strong>处理 <code>parallel_tool_calls</code>：一次返回多个 tool_calls 时逐个执行、逐个回传。</p>
+<p><strong>交付：</strong>支持任意数量工具调用的 dispatcher。</p></div></div>
+
+<div class="day"><div class="d">Day 5</div><div class="b"><h3>错误与边界处理</h3>
+<p><strong>上午（1h）：</strong>工具抛异常时，把错误信息（而非崩溃）回传模型，观察它能否自我纠正。</p>
+<p><strong>下午（1.5h）：</strong>防呆：参数缺失、类型错误、越权调用（如删文件）时的处理策略。</p>
+<p><strong>交付：</strong>带结构化错误返回的健壮工具集。</p></div></div>
+
+<div class="day"><div class="d">Day 6-7</div><div class="b"><h3>周末实战：个人小助手</h3>
+<p>实现 3 个工具：① 查天气（或模拟）② 查本地 JSON 数据 ③ 简单计算。用户问一句话，模型自动选工具并给出自然语言回答。要求打印每次工具调用日志。</p></div></div>
+
+<h2 id="core">二、核心知识点精讲</h2>
+<div class="card">
+<h3>1. 工具定义的四要素</h3>
+<pre><code>tools = [{
+    "type": "function",
+    "function": {
+        "name": "get_weather",                 # 唯一标识
+        "description": "查询城市当前天气",      # 决定模型是否选用
+        "parameters": {                         # JSON Schema
+            "type": "object",
+            "properties": {
+                "city": {"type": "string", "description": "城市名，如北京"}
+            },
+            "required": ["city"],
+        },
+    },
+}]</code></pre>
+</div>
+<div class="card">
+<h3>2. 完整回传流程</h3>
+<pre><code>resp = client.chat.completions.create(model="gpt-4o-mini", messages=msgs, tools=tools)
+msg = resp.choices[0].message
+msgs.append(msg)                                  # ① 记录助手的工具调用意图
+for call in msg.tool_calls:
+    args = json.loads(call.function.arguments)
+    result = dispatch(call.function.name, args)   # ② 真正执行函数
+    msgs.append({                                 # ③ 回传结果
+        "role": "tool", "tool_call_id": call.id,
+        "content": json.dumps(result, ensure_ascii=False),
+    })
+final = client.chat.completions.create(model="gpt-4o-mini", messages=msgs)  # ④ 生成回答</code></pre>
+</div>
+<table>
+<tr><th>工具设计原则</th><th>说明</th></tr>
+<tr><td>描述具体</td><td>写清「何时使用、参数含义、返回格式」，比函数名更重要</td></tr>
+<tr><td>职责单一</td><td>一个工具一件事，便于模型判断与错误定位</td></tr>
+<tr><td>参数约束完整</td><td>type / enum / required 写全，减少乱填</td></tr>
+<tr><td>错误结构化</td><td>返回 <code>{"ok":false,"error":"..."}</code> 让模型能纠错</td></tr>
+</table>
+<div class="note warn"><strong>常见坑：</strong>① 忘记把 assistant 的 tool_calls 消息 append 回去 → 上下文断裂；② tool_call_id 不匹配 → 报错；③ description 太模糊 → 模型乱选工具；④ 工具返回过长文本 → 撑爆上下文，要截断。</div>
+
+<h2 id="lab">三、实战任务：三工具小助手</h2>
+<ol>
+<li>建立 <code>agent-w2/</code>，定义 3 个工具的 JSON Schema。</li>
+<li>实现 <code>dispatch(name, args)</code>，用字典映射工具名到函数。</li>
+<li>实现「一轮工具调用」流程，并打印 <code>tool_calls</code> 日志。</li>
+<li>加错误处理：工具不存在、参数校验失败、执行异常。</li>
+<li>测试 5 个问题，其中 2 个不需要工具、3 个需要不同工具。</li>
+</ol>
+<div class="note ok"><strong>完成标志：</strong>能不看文档写出一个工具定义，并说清 tool_call_id 的作用。</div>
+
+<h2 id="accept">四、验收标准</h2>
+<ul class="check">
+<li>能解释「模型不执行函数，只输出调用意图」</li>
+<li>工具 JSON Schema 包含完整的 type / description / required</li>
+<li>能正确处理一轮中的多个 tool_calls</li>
+<li>工具报错时模型能收到错误信息而非程序崩溃</li>
+<li>5 个测试问题中工具选择准确率 ≥ 4/5</li>
+</ul>
+
+<h2 id="next">五、下周预告</h2>
+<p><strong>W3 · 手写 Agent 循环与 ReAct</strong>：把本周的「一次工具调用」升级为「多步自主循环」，学会设定终止条件、管理上下文、让推理过程可见。下周你会写出自己的第一个真正的 Agent。</p>
+<footer>Agent 开发 8 周学习手册 · W2 · 全栈学习目录</footer>
+</div>
+</body>
+</html>
