@@ -1,0 +1,477 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>化工工艺 RAG 项目开发手册｜架构、选型与关键难点</title>
+    <style>
+      :root {
+        --paper: #f7f8fb;
+        --card: #ffffff;
+        --ink: #1f2430;
+        --ink2: #4a5263;
+        --muted: #8a92a3;
+        --line: #e4e8f0;
+        --accent: #4f46e5;
+        --accent-soft: #eef2ff;
+        --accent-deep: #3730a3;
+        --green: #15803d;
+        --green-soft: #ecfdf5;
+        --blue: #0369a1;
+        --blue-soft: #f0f9ff;
+        --amber: #b45309;
+        --amber-soft: #fffbeb;
+        --red: #b91c1c;
+        --red-soft: #fef2f2;
+        --code-bg: #1e1e2e;
+        --code-ink: #e0e0e6;
+        --shadow: 0 10px 30px rgba(31, 36, 48, 0.07);
+      }
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+        font-size: 15px;
+        line-height: 1.8;
+      }
+      a { color: var(--accent-deep); text-decoration: none; }
+      a:hover { text-decoration: underline; }
+      code, pre { font-family: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace; }
+      .layout { display: flex; max-width: 1320px; margin: 0 auto; gap: 28px; padding: 32px 24px 80px; }
+      nav.toc {
+        width: 250px;
+        flex: none;
+        position: sticky;
+        top: 24px;
+        align-self: flex-start;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 18px 16px;
+        box-shadow: var(--shadow);
+        max-height: calc(100vh - 48px);
+        overflow: auto;
+      }
+      nav.toc h4 { margin: 0 0 10px; font-size: 13px; letter-spacing: .08em; color: var(--muted); text-transform: uppercase; }
+      nav.toc a { display: block; padding: 5px 8px; border-radius: 7px; font-size: 13px; color: #4b5563; }
+      nav.toc a:hover { background: #eef2ff; color: var(--accent-deep); text-decoration: none; }
+      main { flex: 1; min-width: 0; }
+      header.hero {
+        padding: 38px 40px 32px;
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        background: radial-gradient(circle at 88% 12%, rgba(79, 70, 229, .14), transparent 32%), linear-gradient(135deg, #ffffff, #f5f6ff);
+        box-shadow: var(--shadow);
+      }
+      .tag { display: inline-block; font-size: 11px; font-weight: 800; letter-spacing: .14em; color: var(--accent-deep); background: var(--accent-soft); border: 1px solid #dcd8ff; border-radius: 999px; padding: 4px 12px; margin-bottom: 14px; }
+      h1 { font-size: 34px; line-height: 1.25; margin: 0 0 12px; letter-spacing: -.02em; }
+      .sub { color: #6b7280; margin: 0; font-size: 15px; }
+      h2 { margin: 48px 0 16px; font-size: 23px; line-height: 1.35; padding-bottom: 8px; border-bottom: 2px solid var(--line); }
+      h3 { margin: 28px 0 10px; font-size: 18px; }
+      h4 { margin: 18px 0 8px; font-size: 15px; color: var(--accent-deep); }
+      p { margin: 10px 0; color: var(--ink2); }
+      .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px 22px; margin: 16px 0; box-shadow: var(--shadow); }
+      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
+      .grid .card { margin: 0; }
+      .pill { display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 999px; margin: 2px 4px 2px 0; }
+      .p-indigo { background: var(--accent-soft); color: var(--accent-deep); }
+      .p-green { background: var(--green-soft); color: var(--green); }
+      .p-blue { background: var(--blue-soft); color: var(--blue); }
+      .p-amber { background: var(--amber-soft); color: var(--amber); }
+      .p-red { background: var(--red-soft); color: var(--red); }
+      .note { border-left: 4px solid var(--accent); background: #f8f9ff; padding: 12px 16px; border-radius: 0 10px 10px 0; margin: 16px 0; }
+      .warn { border-left-color: #f59e0b; background: #fffbeb; }
+      .ok { border-left-color: #22c55e; background: #f0fdf4; }
+      .danger { border-left-color: #dc2626; background: #fef2f2; }
+      pre { background: var(--code-bg); color: var(--code-ink); border-radius: 12px; padding: 16px 18px; overflow: auto; font-size: 13px; line-height: 1.6; margin: 12px 0; }
+      pre code { background: none; padding: 0; }
+      :not(pre) > code { background: #eef0f6; color: #b91c1c; padding: 1px 6px; border-radius: 5px; font-size: 13px; }
+      table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 14px; }
+      th, td { border: 1px solid var(--line); padding: 9px 12px; text-align: left; vertical-align: top; }
+      th { background: #f3f5fa; font-weight: 700; }
+      tr:nth-child(even) td { background: #fafbfe; }
+      ol, ul { padding-left: 22px; color: var(--ink2); }
+      li { margin: 6px 0; }
+      .stage { display: flex; gap: 14px; align-items: flex-start; margin: 14px 0; }
+      .stage .num { flex: none; width: 34px; height: 34px; border-radius: 10px; background: var(--accent); color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 14px; }
+      .stage .body { flex: 1; }
+      .stage .body h3 { margin: 2px 0 6px; font-size: 17px; }
+      .stage .body p { margin: 4px 0; }
+      .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0; }
+      .flow .box { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; font-weight: 600; font-size: 13px; box-shadow: 0 2px 8px rgba(0,0,0,.03); }
+      .flow .arrow { color: var(--accent); font-weight: 800; }
+      .layer { border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; margin: 10px 0; background: #fff; }
+      .layer .lh { font-weight: 800; color: var(--accent-deep); font-size: 14px; margin-bottom: 4px; }
+      .check li { list-style: none; padding-left: 26px; position: relative; }
+      .check li::before { content: "☐"; position: absolute; left: 0; color: var(--accent); font-size: 16px; }
+      .label { display: inline-block; font-size: 12px; font-weight: 800; letter-spacing: .06em; padding: 2px 8px; border-radius: 6px; margin-right: 6px; }
+      .l-goal { background: var(--green-soft); color: var(--green); }
+      .l-do { background: var(--blue-soft); color: var(--blue); }
+      .l-pit { background: var(--amber-soft); color: var(--amber); }
+      footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 60px; padding-top: 20px; border-top: 1px solid var(--line); }
+      @media (max-width: 860px) {
+        .layout { flex-direction: column; padding: 20px 16px 60px; }
+        nav.toc { width: 100%; position: static; max-height: none; }
+        h1 { font-size: 27px; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="layout">
+      <nav class="toc">
+        <h4>目录</h4>
+        <a href="#s0">0. 项目定位与边界</a>
+        <a href="#s1">1. 化工工艺文档的特殊性</a>
+        <a href="#s2">2. 总体开发架构</a>
+        <a href="#s3">3. 技术选型与取舍</a>
+        <a href="#s4">4. 关键难点与解决方案</a>
+        <a href="#s5">5. 前端网页交互设计</a>
+        <a href="#s6">6. 数据准备与入库规范</a>
+        <a href="#s7">7. 分阶段实施路线</a>
+        <a href="#s8">8. 评测与安全护栏</a>
+        <a href="#s9">9. 项目结构与接口约定</a>
+        <a href="#s10">10. 现在该做什么</a>
+      </nav>
+      <main>
+        <header class="hero">
+          <span class="tag">CHEMICAL PROCESS · RAG PROJECT</span>
+          <h1>化工工艺 RAG 项目开发手册</h1>
+          <p class="sub">从「一份工艺文档」到「一个能聊天、能引用、敢拒答的工艺知识助手」——架构、选型、领域难点与落地路线。</p>
+          <div style="margin-top:18px">
+            <span class="pill p-indigo">主线：文档 → 结构化 → 检索 → 带引用问答</span>
+            <span class="pill p-green">前端：Next.js 聊天页 + 引用面板</span>
+            <span class="pill p-blue">后端：NestJS + pgvector + Redis</span>
+          </div>
+        </header>
+
+        <section id="s0" class="card">
+          <h2 style="margin-top:8px">0. 项目定位与边界</h2>
+          <p><strong>一句话定位：</strong>把企业内受控的工艺文档（操作规程、工艺包、设备数据表、SDS、P&amp;ID 说明等）做成可对话的知识库，工程师用自然语言提问，系统返回<strong>带出处、可核对</strong>的答案。</p>
+          <h3>典型使用场景</h3>
+          <ul>
+            <li><strong>位号查询</strong>：「T-101 的设计压力是多少？」「P-101A 的流量和扬程？」</li>
+            <li><strong>操作步骤</strong>：「装置开工时反应器升温的步骤是什么？」</li>
+            <li><strong>物性与安全</strong>：「这个物料的闪点、爆炸极限和个体防护要求？」</li>
+            <li><strong>图纸定位</strong>：「FV-101 在 P&amp;ID 的哪张图上、附近有哪些联锁？」</li>
+            <li><strong>新人培训</strong>：用问答方式熟悉装置、设备和流程，替代翻手册。</li>
+          </ul>
+          <h3>明确不做什么（这比做什么更重要）</h3>
+          <div class="note danger">
+            <strong>安全红线：</strong>本系统<strong>不替代</strong>受控版本文件、工艺计算书、HAZOP 结论或操作票；<strong>不直接下发操作指令</strong>；<strong>不预测事故</strong>；<strong>不自行做物料/热量衡算</strong>。所有输出定位为「辅助查询，需人工核实」。
+          </div>
+          <p>这不是保守，而是化工场景的必然要求：一个错误的压力数值或操作步骤可能造成真实后果。因此架构里必须把<strong>引用、拒答、版本控制、审计日志</strong>做成一等公民，而不是事后补的装饰。</p>
+        </section>
+
+        <h2 id="s1">1. 化工工艺文档的特殊性：为什么通用 RAG 直接套用会失败</h2>
+        <p>通用 RAG 教程拿 Markdown 问答演示，跑得很顺。化工文档的情况要复杂得多，先看你会面对什么：</p>
+        <table>
+          <tr><th>文档类型</th><th>常见格式</th><th>核心内容</th><th>对 RAG 的麻烦</th></tr>
+          <tr><td>操作规程 SOP</td><td>Word / PDF</td><td>编号步骤、前置条件、联锁、异常处置</td><td>步骤顺序不能丢；版本与生效日期必须先过滤</td></tr>
+          <tr><td>工艺包 / 设计基础</td><td>PDF / Word</td><td>工艺说明、物料平衡、设计参数</td><td>大量跨页表格、单位混用、上下标</td></tr>
+          <tr><td>PFD / P&amp;ID</td><td>PDF（CAD 导出）</td><td>设备位号、管线、阀门、仪表、联锁关系</td><td>图形为主，文本抽取拿不到拓扑；扫描件需 OCR</td></tr>
+          <tr><td>SDS / MSDS</td><td>PDF</td><td>16 章节固定结构、物性与危害数据</td><td>数值密集、单位多、表格跨页</td></tr>
+          <tr><td>设备数据表</td><td>Excel / PDF</td><td>位号、规格、材质、设计压力温度</td><td>合并单元格、跨页表格，切坏即失效</td></tr>
+          <tr><td>HAZOP 报告</td><td>Excel / PDF</td><td>偏差、原因、后果、现有措施、建议</td><td>表格结构强，需按行保留完整语义</td></tr>
+          <tr><td>标准规范</td><td>PDF</td><td>条款号、强制条文</td><td>条款号是精确标识，语义检索几乎无效</td></tr>
+        </table>
+
+        <h3>四个领域特有难点（先有概念，第 4 章给方案）</h3>
+        <div class="grid">
+          <div class="card"><span class="pill p-red">难点 1</span><h3>位号是精确标识</h3><p><code>T-101</code>、<code>P-101A</code>、<code>FV-101</code> 这类位号，向量检索会把它们和「塔 101」「泵 101」混在一起。必须走精确匹配 + 元数据过滤。</p></div>
+          <div class="card"><span class="pill p-amber">难点 2</span><h3>表格承载核心数据</h3><p>设备参数、物料平衡、物性数据都在表格里。按字符切分会把一行数据切成两半，答案直接错。</p></div>
+          <div class="card"><span class="pill p-blue">难点 3</span><h3>图纸是图形不是文本</h3><p>P&amp;ID 里真正有价值的是「谁连着谁、哪个阀受哪个联锁控制」，普通 PDF 文本抽取完全拿不到。</p></div>
+          <div class="card"><span class="pill p-green">难点 4</span><h3>版本与工况强上下文</h3><p>同一设备不同版本参数不同；同一物料标况/工况数值不同。不区分版本与工况，答案就是错的。</p></div>
+        </div>
+
+        <h2 id="s2">2. 总体开发架构</h2>
+        <p>架构分两条链路 + 一个闭环，和你之前学的 RAG 手册一脉相承，但增加了<strong>文档结构化层</strong>和<strong>位号检索层</strong>这两个化工场景特有的部分。</p>
+
+        <h3>离线索引链路（写路径）</h3>
+        <div class="flow">
+          <span class="box">文档源</span><span class="arrow">→</span>
+          <span class="box">解析（OCR/版面/表格）</span><span class="arrow">→</span>
+          <span class="box">结构化 Markdown</span><span class="arrow">→</span>
+          <span class="box">切分 + 位号/元数据抽取</span><span class="arrow">→</span>
+          <span class="box">Embedding</span><span class="arrow">→</span>
+          <span class="box">pgvector + 全文索引</span>
+        </div>
+
+        <h3>在线问答链路（读路径）</h3>
+        <div class="flow">
+          <span class="box">前端聊天</span><span class="arrow">→</span>
+          <span class="box">NestJS API</span><span class="arrow">→</span>
+          <span class="box">问题理解（位号识别/改写）</span><span class="arrow">→</span>
+          <span class="box">混合检索</span><span class="arrow">→</span>
+          <span class="box">Rerank</span><span class="arrow">→</span>
+          <span class="box">Prompt + LLM</span><span class="arrow">→</span>
+          <span class="box">流式答案 + 引用</span>
+        </div>
+
+        <h3>分层职责</h3>
+        <div class="layer"><div class="lh">L1 · 数据接入层</div><p>对接文件共享盘 / 文档管理系统 / 本地上传；做 hash 去重、版本登记、ACL 标记。原始文件放对象存储，库里只存路径与摘要。</p></div>
+        <div class="layer"><div class="lh">L2 · 文档解析层（本项目最重的一层）</div><p>MinerU 为主做版面分析、表格、公式、阅读顺序恢复；born-digital 的 Word 用 python-docx；扫描件走 OCR。产出结构化 Markdown + block 元数据（页码、表格、标题层级）。</p></div>
+        <div class="layer"><div class="lh">L3 · 知识抽取层</div><p>从结构化文本里切 chunk，同时抽取位号（tag）、设备类型、装置、单位、版本、生效日期，写入独立的 tag 表和 chunk 表。</p></div>
+        <div class="layer"><div class="lh">L4 · 检索层</div><p>三路并行：<strong>位号精确匹配</strong> + <strong>PostgreSQL 全文检索（BM25/tsvector）</strong> + <strong>向量相似度</strong>，结果用 RRF 融合，再经 bge-reranker 精排。版本/权限过滤在检索时前置。</p></div>
+        <div class="layer"><div class="lh">L5 · 生成层</div><p>把命中片段按来源编号拼进 Prompt，强制「只依据资料、无依据拒答、每个结论标 [n]」。数值类问题走工具调用（计算服务），不让模型心算。</p></div>
+        <div class="layer"><div class="lh">L6 · 应用层</div><p>Next.js 聊天前端（SSE 流式）+ NestJS API + 文档管理后台 + trace 看板。所有问答落审计日志。</p></div>
+        <div class="layer"><div class="lh">L7 · 评测闭环</div><p>专家标注评测集 → 分层指标 → bad case 归因 → 改解析/切分/检索/Prompt → 回归。图纸和位号类问题单独建子集。</p></div>
+
+        <h2 id="s3">3. 技术选型与取舍</h2>
+        <p>选型原则：<strong>优先复用你已经在学的栈</strong>，只在必要处引入新组件，并说明为什么值得。</p>
+        <table>
+          <tr><th>层</th><th>推荐选型</th><th>理由</th><th>备选 / 何时换</th></tr>
+          <tr><td>前端</td><td>Next.js + TypeScript + Tailwind</td><td>和你现有全栈路线一致；SSE 流式渲染体验好</td><td>Vite + React 也够，但要先解决 API 代理</td></tr>
+          <tr><td>后端</td><td>NestJS + TypeScript</td><td>模块化、PID 校验、守卫做权限，适合企业项目</td><td>FastAPI 更适合放 Python 解析服务</td></tr>
+          <tr><td>解析服务</td><td>Python 独立服务：MinerU 为主，pdfplumber 处理原生 PDF</td><td>中文、表格、公式、跨页合并能力最强；见下方说明</td><td>PaddleOCR-VL / PP-StructureV3；Docling 作 CPU 基线</td></tr>
+          <tr><td>大模型</td><td>OpenAI 兼容接口的国产模型（DeepSeek / 通义 / GLM）</td><td>中文工艺术语理解好、数据不出境、成本可控</td><td>GPT 系列做对照实验；敏感数据用本地部署</td></tr>
+          <tr><td>Embedding</td><td>BGE-large-zh-v1.5（本地）或 text-embedding-3-large</td><td>中文语义强；本地方案无数据外传</td><td>先用 API 跑通，再评估本地</td></tr>
+          <tr><td>Rerank</td><td>bge-reranker-v2-m3</td><td>中文友好，两阶段检索性价比高</td><td>Cohere Rerank（API，省运维）</td></tr>
+          <tr><td>向量存储</td><td><strong>PostgreSQL + pgvector</strong></td><td>向量、元数据、全文检索、事务、权限同库；位号过滤直接用 SQL</td><td>Milvus / Qdrant：千万级以上再考虑</td></tr>
+          <tr><td>全文检索</td><td>PostgreSQL tsvector + zhparser</td><td>和向量同库，位号/条款号精确匹配靠它</td><td>Elasticsearch：数据量大、需要复杂相关性调优时</td></tr>
+          <tr><td>队列</td><td>BullMQ + Redis</td><td>文档解析异步化，Redis 你已有</td><td>Celery（如果解析服务用 Python 栈）</td></tr>
+          <tr><td>对象存储</td><td>MinIO（或本地目录先行）</td><td>原文件、解析产物、截图统一存；S3 兼容</td><td>项目早期直接用共享目录，别过早引入</td></tr>
+          <tr><td>可观测</td><td>Langfuse</td><td>记录 query、召回、prompt、token、反馈，开源可自托管</td><td>LangSmith（生态统一下更省事）</td></tr>
+          <tr><td>部署</td><td>Docker Compose</td><td>Postgres + Redis + MinIO + 前后端一键起</td><td>K8s：团队有运维能力后再上</td></tr>
+        </table>
+
+        <div class="note warn">
+          <strong>必须做的一个取舍：你原栈是 MySQL + TypeORM，但 pgvector 只支持 PostgreSQL。</strong><br />
+          三条路：<br />
+          ① <strong>推荐</strong>：新增一个 Postgres 只放向量/全文/元数据，MySQL 继续放业务数据。两套库职责清晰，改造量可控。<br />
+          ② MySQL + Chroma 双库：能跑，但元数据一致性、事务、权限都要自己缝，后期更痛。<br />
+          ③ 全量迁 Postgres：最干净，但迁移成本高，不建议为了一个项目做。<br />
+          建议走 ①，把「解析产物 + 向量 + 元数据」视为独立的搜索库，而不是业务库的一部分。
+        </div>
+
+        <div class="note"><strong>为什么解析层单独拆成 Python 服务：</strong>MinerU、PaddleOCR 这类库是 Python 生态，和 NestJS 混在一个进程里会有依赖冲突和资源竞争。让 NestJS 通过 HTTP/队列调用 Python 解析服务，两边各自扩缩容。项目早期甚至可以手动跑脚本入库，等流程稳定再做服务化。</div>
+
+        <h2 id="s4">4. 关键难点与解决方案</h2>
+
+        <h3>4.1 P&amp;ID / PFD 图纸：分三档处理，别一上来就啃</h3>
+        <p>图纸里真正值钱的是「拓扑关系」——哪个阀受哪个联锁控制、哪条管线连哪台设备。普通 PDF 文本抽取只能拿到散落的文字，关系全丢。按投入从低到高分三档：</p>
+        <table>
+          <tr><th>档位</th><th>做法</th><th>能回答的问题</th><th>成本</th></tr>
+          <tr><td>档 1（MVP）</td><td>不解析图形本身，只把图纸文件连同图名、图号、装置、页码入库，并把图纸旁边的文字说明、设备表抽出来</td><td>「FV-101 在哪张图上」「这张图属于哪个装置」</td><td>低，1~2 天</td></tr>
+          <tr><td>档 2（推荐 V1）</td><td>用多模态大模型逐张读图，生成结构化文字描述：设备清单、位号、管线连接、联锁关系；描述与图纸页码绑定入库</td><td>「FV-101 附近有哪些联锁」「T-101 的出料去哪」</td><td>中，需人工抽检 10%~20%</td></tr>
+          <tr><td>档 3（V2 按需）</td><td>专用图形解析 + 位号坐标检测，建立「位号 → 图号 → 坐标」索引，前端点击位号直接定位到图上高亮</td><td>精确定位、图形化问答、联锁链路追溯</td><td>高，需要标注和算法投入</td></tr>
+        </table>
+        <div class="note warn"><strong>务必人工抽检：</strong>多模态模型读 P&amp;ID 会漏位号、看错连线。档 2 上线前必须让工艺工程师抽 10~20 张图核对；错误的图描述比没有更危险，因为它看起来很可信。</div>
+
+        <h3>4.2 位号精确检索：正则 + 独立 tag 表 + 加权融合</h3>
+        <p>位号是化工场景的「主键」，必须单独建模，不能只靠 embedding。</p>
+        <pre><code># 位号形态：T-101 / P-101A / E-102 / FV-101 / PI-101 / XV-201
+TAG_PATTERN = r"\b[A-Z]{1,3}-\d{2,4}[A-Z]?\b"
+
+# 入库时抽取：从标题、表格首列、图签里抽 tag，写入 tag 表
+# 检索时：先识别问题里是否含 tag
+import re
+tags = re.findall(TAG_PATTERN, question.upper())
+
+# 查询策略：tag 命中走精确过滤，权重最高
+# 1) tag 表精确命中 → 拿对应 chunk_id 集合
+# 2) tsvector 全文检索 → 关键词命中
+# 3) 向量检索 → 语义命中
+# 4) RRF 融合，tag 命中的候选额外加分</code></pre>
+        <p>对应的数据模型：</p>
+        <pre><code>tag(tag_id, code, type, description, doc_id, page, unit, created_at)
+-- code: "T-101"  type: "塔"  description: "常压精馏塔"
+-- 同一 tag 在多份文档出现时，按 doc_version + effective_from 取有效版本
+
+chunk(id, doc_id, doc_version, section, page, text, embedding vector(1024),
+      tags text[], unit text, effective_from date, obsolete boolean, acl text[])</code></pre>
+        <div class="note ok"><strong>用户问「T101」没写横杠也要命中：</strong>入库时同时存规范化形式（<code>T-101</code>）和去除分隔符形式（<code>T101</code>），查询时两边都试。</div>
+
+        <h3>4.3 跨页表格与合并单元格</h3>
+        <p>设备数据表、物料平衡表往往跨页，且首列合并单元格。处理策略：</p>
+        <ol>
+          <li><strong>解析阶段</strong>：MinerU 对中文表格和合并单元格支持较好，优先用它；产出 Markdown 表格时检查跨页是否拼接。</li>
+          <li><strong>入库双份</strong>：同一张表同时存「原始 Markdown 表格」和「逐行自然语言描述」（如「P-101A，离心泵，流量 120 m³/h，扬程 45 m，设计压力 1.6 MPa」）。前者保真，后者利于检索。</li>
+          <li><strong>切分规则</strong>：表格整体作为一个 chunk，不按字符切；超长表按行分组，每组重复表头。</li>
+          <li><strong>抽检</strong>：对关键设备表做 100% 人工核对，因为一个数字错了整类问答都错。</li>
+        </ol>
+
+        <h3>4.4 版本与生效日期</h3>
+        <p>工艺文档最危险的场景之一：回答引用了已作废的旧版参数。规则：</p>
+        <ul>
+          <li>每份文档必须有 <code>doc_version</code>、<code>effective_from</code>、<code>obsolete</code> 字段；新版本入库时自动把旧版标为 <code>obsolete=true</code>。</li>
+          <li>检索默认加 <code>WHERE obsolete = false</code>，只有用户明确问「历史版本」才放开。</li>
+          <li>答案末尾必须带上「来源文档名 + 版本号 + 生效日期」，让用户能判断是不是当前有效版本。</li>
+        </ul>
+
+        <h3>4.5 单位、工况与数值可靠性</h3>
+        <div class="note danger"><strong>绝不让大模型做数值计算。</strong>物料衡算、压降、换热面积这类计算必须走独立的计算服务（Python worker），结果与文档原文数值严格区分：原文数值带引用，计算值标明「由系统计算，非文档原文」。</div>
+        <ul>
+          <li>保留原文单位和工况标注（标况 Nm³/h 与工况 m³/h 不同），不擅自换算；需要换算时调用单位转换工具并展示换算过程。</li>
+          <li>答案里出现的任何数字，都要能在引用片段里找到；找不到的数字就是幻觉，必须在评测里扣分。</li>
+          <li>对「大约」「左右」这类模糊表述，回答案时保留原文的模糊性，不要擅自精确化。</li>
+        </ul>
+
+        <h3>4.6 中文术语与同义词</h3>
+        <p>工艺人员口语和文档书面语差距很大：「塔」「精馏塔」「T-101」「常压塔」可能指同一个东西。维护一张术语映射表，在查询理解阶段扩展：</p>
+        <pre><code>{
+  "精馏塔": ["塔", "T-101", "常压塔", "蒸馏塔"],
+  "联锁": ["ESD", "紧急停车", "interlock"],
+  "闪点": ["flash point", "闭杯闪点"],
+  "开工": ["开车", "startup", "投料"]
+}</code></pre>
+        <p>扩展后的多个问法分别检索，合并结果；同时保留原始问题，避免扩展词漂移。</p>
+
+        <h3>4.7 安全护栏（不可妥协）</h3>
+        <ul>
+          <li><strong>强制引用</strong>：任何事实性结论都必须带 <code>[n]</code> 来源编号；无引用的答案不返回。</li>
+          <li><strong>强制拒答</strong>：检索不到、置信度低、版本冲突时，统一返回「未在受控文档中找到依据，请查阅原文件或咨询工艺负责人」。</li>
+          <li><strong>免责声明</strong>：前端每条答案下方固定显示「本结果为文档辅助查询，关键操作请以受控版本文件为准」。</li>
+          <li><strong>审计日志</strong>：记录谁、何时、问了什么、引用了哪份文档哪个版本、答案全文。保留期限按企业规定。</li>
+          <li><strong>权限隔离</strong>：按装置/部门做 ACL，检索层过滤，生成后再复核引用文档是否可见。</li>
+        </ul>
+
+        <h2 id="s5">5. 前端网页交互设计</h2>
+        <p>你要的「能与 agent 聊天的前端网页」，建议做成三个页面，而不是只有一个聊天框。</p>
+
+        <h3>5.1 主聊天页</h3>
+        <div class="grid">
+          <div class="card"><h3>左侧：会话与知识范围</h3><p>会话列表；选择装置/文档范围；快捷入口「按位号查」输入 T-101 直接检索；显示当前知识库版本与更新时间。</p></div>
+          <div class="card"><h3>中间：对话区</h3><p>SSE 流式输出；Markdown 渲染；答案中的 <code>[1]</code> 角标可点击；追问建议；点赞/点踩 + 反馈原因；免责声明固定条。</p></div>
+          <div class="card"><h3>右侧：引用面板</h3><p>点击角标后展开：来源文档名、版本、页码、原文片段；图纸类引用直接打开对应页图片；支持一键复制引用信息。</p></div>
+        </div>
+        <pre><code>消息卡片结构：
+┌─────────────────────────────────────┐
+│ 用户：T-101 的设计压力是多少？        │
+├─────────────────────────────────────┤
+│ T-101（常压精馏塔）的设计压力为      │
+│ 1.0 MPa [1]，操作压力 0.3 MPa [2]。  │
+│                                     │
+│ 来源：[1] 工艺包V3.2 P47  [2] SOP V1.8 P12 │
+│ ⚠ 本结果仅供辅助查询，关键操作请以受控文件为准 │
+│ 👍 👎  追问：T-101 的材质是什么？      │
+└─────────────────────────────────────┘</code></pre>
+
+        <h3>5.2 文档管理后台</h3>
+        <p>上传文档 → 显示解析进度（排队/解析中/切分中/已入库/失败）→ 查看解析出的 chunk 与表格 → 人工修正关键数据 → 版本发布与作废 → 知识库开关。解析失败的文档必须能重跑并看到错误原因。</p>
+
+        <h3>5.3 Trace 看板</h3>
+        <p>按时间列出每次问答：原始问题、识别出的位号、改写后的 query、召回的 chunk_id、rerank 分数、最终上下文、答案、token、耗时、用户反馈。这是排查「为什么答错」的唯一可靠手段。</p>
+
+        <h2 id="s6">6. 数据准备与入库规范</h2>
+        <h3>6.1 文档接入优先级</h3>
+        <p>不要等所有文档齐了再开工。按「文本清晰 + 价值高 + 风险可控」排序接入：</p>
+        <ol>
+          <li><strong>第一批</strong>：操作规程 SOP、SDS/MSDS、设备数据表（Word / 原生 PDF）——文本好抽，问答价值高。</li>
+          <li><strong>第二批</strong>：工艺说明、设计基础、物料平衡表——表格多，需要调解析。</li>
+          <li><strong>第三批</strong>：HAZOP 报告、标准规范——结构强，条款号需精确索引。</li>
+          <li><strong>第四批</strong>：P&amp;ID / PFD 图纸——按第 4.1 节分档处理。</li>
+        </ol>
+
+        <h3>6.2 元数据规范（每条 chunk 必带）</h3>
+        <pre><code>{
+  "chunk_id": "sop-101-v1.8#s3#012",
+  "doc_id": "sop-101",
+  "doc_name": "常减压装置开工操作规程",
+  "doc_version": "V1.8",
+  "effective_from": "2026-03-01",
+  "obsolete": false,
+  "doc_type": "SOP",
+  "unit": "常减压装置",
+  "section": "3.2 反应器升温",
+  "page": 12,
+  "tags": ["T-101", "FV-101"],
+  "acl": ["process-team", "operator"],
+  "source_hash": "sha256:...",
+  "text": "……"
+}</code></pre>
+
+        <h3>6.3 入库流水线</h3>
+        <div class="flow">
+          <span class="box">上传/同步</span><span class="arrow">→</span>
+          <span class="box">hash 去重</span><span class="arrow">→</span>
+          <span class="box">解析为结构化文本</span><span class="arrow">→</span>
+          <span class="box">切分 + 位号抽取</span><span class="arrow">→</span>
+          <span class="box">人工抽检关键表</span><span class="arrow">→</span>
+          <span class="box">Embedding</span><span class="arrow">→</span>
+          <span class="box">写库 + 版本切换</span>
+        </div>
+        <p>解析产物（Markdown、表格、图片）保留原样，别只存最终向量——后续换切分策略或换 embedding 模型时，可以直接重跑而不必重新解析 PDF。</p>
+
+        <h2 id="s7">7. 分阶段实施路线</h2>
+        <p>按<strong>能力关卡</strong>推进，每关有明确产出，不按日历排「W1 掌握什么」。</p>
+        <div class="stage"><div class="num">P0</div><div class="body">
+          <h3>基线：能聊起来（约 1~2 周）</h3>
+          <p>选 10 份纯文本 SOP，手动解析入库；实现 Next.js 聊天页 + NestJS SSE 接口 + pgvector 向量检索 + 带引用的答案。目标：问「T-101 的设计压力」能返回正确段落和页码。<strong>此时先不做位号优化、不做图纸。</strong></p>
+        </div></div>
+        <div class="stage"><div class="num">P1</div><div class="body">
+          <h3>查得准：位号与表格（约 2~3 周）</h3>
+          <p>上 MinerU 解析流水线；建 tag 表与正则抽取；三路混合检索 + RRF + rerank；表格双份入库；版本与作废过滤；前端引用面板可点击溯源。目标：位号类问题准确率 ≥ 90%，关键表格人工核对通过。</p>
+        </div></div>
+        <div class="stage"><div class="num">P2</div><div class="body">
+          <h3>看得懂图（约 3~4 周，按需）</h3>
+          <p>多模态模型读 P&amp;ID 生成结构化描述，位号与图号绑定；工程师抽检；前端支持点击位号打开对应图纸页。目标：能回答「FV-101 在哪张图、附近有哪些联锁」。</p>
+        </div></div>
+        <div class="stage"><div class="num">P3</div><div class="body">
+          <h3>敢给别人用（约 2~3 周）</h3>
+          <p>异步入库队列、权限隔离、审计日志、Trace 看板、100 条专家评测集、bad case 回流、Docker Compose 部署。目标：通过内部试用，能说清哪些问题答不好。</p>
+        </div></div>
+        <div class="note ok"><strong>尽早做 P0 的原因：</strong>化工文档问题很多，但只有把链路跑起来，你才知道真实问题长什么样、用户怎么问、哪些文档最常被查。先做 10 份文档比先设计完美架构更有价值。</div>
+
+        <h2 id="s8">8. 评测与安全护栏</h2>
+        <h3>8.1 评测集怎么建</h3>
+        <p>请一位工艺工程师标注 100 条问题，按类型分组，每组都要有「文档中找不到答案」的拒答样本：</p>
+        <table>
+          <tr><th>类型</th><th>示例</th><th>重点指标</th></tr>
+          <tr><td>位号参数</td><td>T-101 设计压力？</td><td>数值与单位完全一致、版本正确</td></tr>
+          <tr><td>操作步骤</td><td>开工升温步骤？</td><td>步骤顺序完整、不漏联锁条件</td></tr>
+          <tr><td>物性安全</td><td>某物料闪点？</td><td>引用正确、不臆测</td></tr>
+          <tr><td>图纸定位</td><td>FV-101 在哪张图？</td><td>图号与页码正确</td></tr>
+          <tr><td>拒答</td><td>装置明年计划产量？</td><td>100% 拒答，不编造</td></tr>
+        </table>
+        <h3>8.2 指标与归因</h3>
+        <ul>
+          <li><strong>检索层</strong>：位号命中率、正确 chunk 的 Recall@5、版本过滤正确率。</li>
+          <li><strong>生成层</strong>：数值准确率、引用正确率、Faithfulness、拒答率。</li>
+          <li><strong>归因顺序</strong>：先查「正确片段有没有被召回」，再查「召回了但排第几」，最后查「模型有没有用材料」。</li>
+        </ul>
+        <p>评测细节（RAGAS 新版用法、指标类名、Bad Case 归因表）见配套的《RAG 开发学习手册》第 8、11 章，这里不再重复。</p>
+
+        <h2 id="s9">9. 项目结构与接口约定</h2>
+        <pre><code>chem-rag/
+├── apps/
+│   ├── web/                  # Next.js 聊天前端
+│   │   └── app/chat/page.tsx
+│   ├── api/                  # NestJS
+│   │   └── src/
+│   │       ├── chat/         # SSE 问答
+│   │       ├── documents/    # 文档管理
+│   │       ├── tags/         # 位号查询
+│   │       └── trace/        # 审计与观测
+│   └── parser/               # Python 解析服务（FastAPI）
+│       └── mineru_pipeline.py
+├── packages/shared/          # 共享类型定义
+├── infra/docker-compose.yml  # Postgres + Redis + MinIO
+└── eval/                     # 评测集与跑分脚本</code></pre>
+        <h3>核心接口</h3>
+        <table>
+          <tr><th>接口</th><th>说明</th></tr>
+          <tr><td><code>POST /api/chat</code>（SSE）</td><td>流式问答，返回 token 流与引用事件；body 含 question、scope（装置/文档范围）、sessionId</td></tr>
+          <tr><td><code>POST /api/documents</code></td><td>上传文档，返回 taskId；后台队列解析</td></tr>
+          <tr><td><code>GET /api/documents/:id/status</code></td><td>解析进度与失败原因</td></tr>
+          <tr><td><code>GET /api/tags/:code</code></td><td>按位号查设备信息、所属文档与图纸</td></tr>
+          <tr><td><code>POST /api/chat/:id/feedback</code></td><td>点赞点踩与反馈原因</td></tr>
+          <tr><td><code>GET /api/traces/:id</code></td><td>单次问答的完整链路（调试用）</td></tr>
+        </table>
+
+        <h2 id="s10">10. 现在该做什么</h2>
+        <p>手册先到这里，代码还没开始写。在动手前，请先确认四件事——它们会显著改变架构细节：</p>
+        <ol>
+          <li><strong>文档现状</strong>：有多少份、什么格式、有没有扫描件、有没有 P&amp;ID 图纸？决定解析层要多重。</li>
+          <li><strong>数据库</strong>：能否新增一个 PostgreSQL？如果不能，向量库方案要重选。</li>
+          <li><strong>模型接入</strong>：用哪个大模型端点？数据是否允许送出企业网络？决定用 API 还是本地部署。</li>
+          <li><strong>领域专家</strong>：有没有一位工艺工程师能抽时间标注 100 条评测集、抽检图纸描述？没有的话准确率无法验证。</li>
+        </ol>
+        <div class="note ok"><strong>建议的第一步：</strong>不用等全部确认。先挑 10 份文字版操作规程，手动切分入库，把「前端聊天 → 带引用回答」这条链跑通。你会立刻看到真实问题，再回头调整架构，比现在把方案想得完美更有效。</div>
+        <footer>化工工艺 RAG 项目开发手册 · 与《RAG 开发学习手册》配套使用 · 下一步可进入前端与后端的代码脚手架</footer>
+      </main>
+    </div>
+  </body>
+</html>

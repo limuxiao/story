@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>常用数据库介绍与选型比较手册</title>
+<style>
+:root{--paper:#f7f8fb;--card:#fff;--ink:#1f2430;--ink2:#4a5263;--muted:#8a92a3;--line:#e4e8f0;--accent:#4f46e5;--accent-soft:#eef2ff;--green:#15803d;--green-soft:#ecfdf5;--amber:#b45309;--amber-soft:#fffbeb;--red:#b91c1c;--red-soft:#fef2f2;--blue:#0369a1;--blue-soft:#f0f9ff;--code-bg:#1e1e2e;--code-ink:#e0e0e6;--shadow:0 10px 30px rgba(31,36,48,.07)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:15px;line-height:1.8}a{color:#3730a3;text-decoration:none}a:hover{text-decoration:underline}code,pre{font-family:"SFMono-Regular",Menlo,Consolas,monospace}
+.wrap{max-width:1120px;margin:0 auto;padding:32px 24px 80px}
+header{padding:34px 38px;border:1px solid var(--line);border-radius:18px;background:radial-gradient(circle at 88% 12%,rgba(79,70,229,.14),transparent 32%),linear-gradient(135deg,#fff,#f5f6ff);box-shadow:var(--shadow)}
+.tag{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.14em;color:#3730a3;background:var(--accent-soft);border:1px solid #dcd8ff;border-radius:999px;padding:4px 12px;margin-bottom:12px}
+h1{font-size:30px;margin:0 0 10px;line-height:1.3}.lead{color:#6b7280;margin:0}
+.pills{margin-top:14px}.pill{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;margin:2px 4px 2px 0}.pi{background:var(--accent-soft);color:#3730a3}.pg{background:var(--green-soft);color:var(--green)}.pa{background:var(--amber-soft);color:var(--amber)}.pb{background:var(--blue-soft);color:var(--blue)}
+h2{font-size:22px;margin:44px 0 14px;padding-bottom:8px;border-bottom:2px solid var(--line)}h3{font-size:17px;margin:24px 0 8px}h4{font-size:15px;margin:16px 0 6px;color:#3730a3}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 22px;margin:14px 0;box-shadow:var(--shadow)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.grid .card{margin:0}
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}th,td{border:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top}th{background:#f3f5fa}tr:nth-child(even) td{background:#fafbfe}
+pre{background:var(--code-bg);color:var(--code-ink);border-radius:12px;padding:14px 16px;overflow:auto;font-size:13px;line-height:1.6}:not(pre)>code{background:#eef0f6;color:#b91c1c;padding:1px 6px;border-radius:5px;font-size:13px}
+.note{border-left:4px solid var(--accent);background:#f8f9ff;padding:11px 16px;border-radius:0 10px 10px 0;margin:14px 0}.warn{border-left-color:#f59e0b;background:#fffbeb}.ok{border-left-color:#22c55e;background:#f0fdf4}.danger{border-left-color:#dc2626;background:#fef2f2}
+ul,ol{padding-left:22px;color:var(--ink2)}li{margin:5px 0}.check li{list-style:none;padding-left:24px;position:relative}.check li::before{content:"☐";position:absolute;left:0;color:var(--accent);font-size:16px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 0}nav a{font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 10px}
+.k{display:inline-block;font-size:12px;font-weight:800;padding:2px 8px;border-radius:6px;margin-right:6px}.k-rel{background:var(--accent-soft);color:#3730a3}.k-doc{background:var(--green-soft);color:var(--green)}.k-kv{background:var(--amber-soft);color:var(--amber)}.k-search{background:var(--blue-soft);color:var(--blue)}.k-other{background:#f1f5f9;color:#475569}
+footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;padding-top:18px;border-top:1px solid var(--line)}
+@media(max-width:760px){.wrap{padding:18px 14px 60px}h1{font-size:25px}header{padding:24px}table{font-size:12px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">DATABASES · OVERVIEW &amp; SELECTION</span>
+  <h1>常用数据库介绍与选型比较手册</h1>
+  <p class="lead">先建立数据库分类地图，再逐个看清 MySQL / PostgreSQL / Oracle / MongoDB / Redis 等的特点，最后用对比表和决策流程做出适合自己项目的选择。</p>
+  <div class="pills"><span class="pill pi">适合：全栈 / 后端开发者</span><span class="pill pg">产出：能说清「为什么选它」</span><span class="pill pa">与《SQL 语句学习与优化手册》配套</span></div>
+  <nav>
+    <a href="#map">分类地图</a><a href="#dim">比较维度</a><a href="#mysql">MySQL</a><a href="#pg">PostgreSQL</a><a href="#oracle">Oracle</a>
+    <a href="#other-sql">SQL Server / SQLite</a><a href="#mongo">MongoDB</a><a href="#redis">Redis / Valkey</a><a href="#es">Elasticsearch</a>
+    <a href="#others">其他数据库</a><a href="#compare">总对比表</a><a href="#deep">三大关系型深入比</a><a href="#rel-doc">关系型 vs 文档型</a>
+    <a href="#choose">如何选型</a><a href="#roadmap">与学习路线的关系</a><a href="#myth">常见误区</a><a href="#check">自检清单</a>
+  </nav>
+</header>
+
+<h2 id="map">一、先建立分类地图：数据库不是一类东西</h2>
+<div class="card">
+<p>「数据库」是个统称，不同类别解决的是<strong>完全不同的问题</strong>。选型第一步不是比谁快，而是判断你的问题属于哪一类。</p>
+<table>
+<tr><th>类别</th><th>代表产品</th><th>数据怎么组织</th><th>最擅长</th></tr>
+<tr><td><span class="k k-rel">关系型</span></td><td>MySQL、PostgreSQL、Oracle、SQL Server、SQLite</td><td>表 + 行 + 列，用 SQL 查询，schema 固定</td><td>强一致性事务、复杂关联查询、业务系统主库</td></tr>
+<tr><td><span class="k k-doc">文档型</span></td><td>MongoDB、CouchDB</td><td>JSON/BSON 文档，schema 灵活</td><td>结构多变、嵌套对象、快速迭代</td></tr>
+<tr><td><span class="k k-kv">键值 / 内存</span></td><td>Redis、Valkey、DynamoDB</td><td>key → value，值可是字符串/列表/哈希</td><td>缓存、会话、队列、排行榜、实时计数</td></tr>
+<tr><td><span class="k k-search">搜索引擎</span></td><td>Elasticsearch、OpenSearch、Solr</td><td>倒排索引</td><td>全文搜索、日志检索、聚合分析</td></tr>
+<tr><td><span class="k k-other">列族 / 宽列</span></td><td>Cassandra、HBase</td><td>按列族存储，适合超大规模写入</td><td>海量写入、高可用、最终一致</td></tr>
+<tr><td><span class="k k-other">图数据库</span></td><td>Neo4j、JanusGraph</td><td>节点 + 边 + 属性</td><td>关系链遍历：社交、风控、知识图谱</td></tr>
+<tr><td><span class="k k-other">时序数据库</span></td><td>InfluxDB、TimescaleDB、Prometheus</td><td>时间戳 + 指标 + 标签</td><td>监控、IoT、设备数据</td></tr>
+<tr><td><span class="k k-other">向量数据库</span></td><td>Milvus、Qdrant、Chroma、pgvector</td><td>高维向量 + 相似度检索</td><td>RAG、语义搜索、推荐</td></tr>
+</table>
+<div class="note"><strong>一个项目通常不止一种数据库。</strong>典型组合：关系型做主数据 + Redis 做缓存/队列 + 搜索引擎做全文检索 + 向量库做 RAG。关键是各司其职，而不是找一个「全能选手」。</div>
+</div>
+
+<h2 id="dim">二、比较数据库时到底看哪些维度</h2>
+<div class="card">
+<table>
+<tr><th>维度</th><th>要看什么</th><th>为什么重要</th></tr>
+<tr><td>数据模型</td><td>表 / 文档 / KV / 图；schema 是否灵活</td><td>决定建模方式，改模型的成本极高</td></tr>
+<tr><td>事务与一致性</td><td>ACID 程度、隔离级别、分布式事务</td><td>钱、库存、工单这类数据不能出错</td></tr>
+<tr><td>查询能力</td><td>SQL 完整度、JOIN、聚合、窗口函数、全文</td><td>复杂报表/分析能不能直接查</td></tr>
+<tr><td>扩展方式</td><td>垂直扩展（加机器配置）还是水平扩展（加节点）</td><td>数据量上来后能不能扛住</td></tr>
+<tr><td>索引类型</td><td>B-Tree、Hash、GIN、GiST、倒排、向量索引</td><td>决定不同查询模式的性能</td></tr>
+<tr><td>生态与 ORM</td><td>驱动、ORM 支持、监控工具、社区资料</td><td>直接影响开发效率与招人难度</td></tr>
+<tr><td>运维成本</td><td>部署复杂度、备份恢复、升级、故障排查</td><td>小团队最容易被低估的成本</td></tr>
+<tr><td>许可与总成本</td><td>开源协议、商业授权、云服务价格</td><td>企业采购和合规必须算清</td></tr>
+</table>
+</div>
+
+<h2 id="mysql">三、MySQL：Web 应用的事实标准</h2>
+<div class="card">
+<p><strong>定位：</strong>最流行的开源关系型数据库，Oracle 旗下产品，InnoDB 为默认存储引擎。MySQL 8 补齐了窗口函数、CTE、JSON 函数等能力，主流 Web 栈的默认值。</p>
+<h3>优点</h3>
+<ul>
+<li>生态最成熟：几乎每种语言、每个 ORM、每个云平台都一等支持；遇到问题搜到的资料最多。</li>
+<li>运维门槛低：安装简单、工具链完善、DBA 供给充足。</li>
+<li>OLTP 表现稳定：高并发短事务、点查询、索引查询是它的舒适区。</li>
+<li>成本低：社区版 GPL 可免费使用，云托管价格通常低于同规格商业库。</li>
+</ul>
+<h3>局限</h3>
+<ul>
+<li>复杂查询能力弱于 PostgreSQL：复杂 CTE、窗口函数、高级聚合的实现和调优空间较小。</li>
+<li>JSON 是「JSON 类型」而非 PG 的 JSONB 二进制存储，索引和查询能力有限。</li>
+<li>原生水平分片能力弱，大规模分库分表通常依赖中间件（ShardingSphere、Vitess 等）。</li>
+<li>默认隔离级别是可重复读，配合间隙锁，锁行为比 PG 的读已提交更难排查。</li>
+</ul>
+<h3>适合</h3>
+<p>中小型 Web 应用、管理后台、电商/内容类 OLTP、团队已有 MySQL 运维经验的场景。</p>
+<div class="note"><strong>典型选择：</strong>「没有特殊理由就用 MySQL」是合理默认值，尤其是用 NestJS/TypeORM、Django ORM、Rails 这类主流框架时。</div>
+</div>
+
+<h2 id="pg">四、PostgreSQL：能力最全面的开源关系型</h2>
+<div class="card">
+<p><strong>定位：</strong>以标准 SQL 遵循度高、扩展能力强著称的开源关系型数据库，许可为类 BSD 的 PostgreSQL License，商业使用非常友好。近年因 JSONB、PostGIS、pgvector 成为 AI 项目常客。</p>
+<h3>优点</h3>
+<ul>
+<li><strong>查询能力强</strong>：复杂 JOIN、CTE、窗口函数、数组类型、自定义类型与函数，写复杂分析查询更轻松。</li>
+<li><strong>JSONB</strong>：二进制 JSON 存储，支持 GIN 索引，兼具文档灵活性和关系型事务。</li>
+<li><strong>扩展生态</strong>：PostGIS（地理信息）、pgvector（向量检索）、TimescaleDB（时序）、zhparser（中文全文检索）都以扩展形式提供。</li>
+<li>标准 SQL 遵循好，迁移到 Oracle 等标准数据库时改动较小。</li>
+</ul>
+<h3>局限</h3>
+<ul>
+<li>连接模型是「每连接一进程」，高并发下内存开销大于 MySQL 的线程模型，通常需要连接池（PgBouncer）。</li>
+<li>水平分片不是内建能力，需要 Citus 等扩展或中间件。</li>
+<li>运维复杂度略高，VACUUM、索引膨胀等概念需要理解。</li>
+</ul>
+<h3>适合</h3>
+<p>复杂业务系统、需要 JSONB 或数组类型的场景、GIS 应用、AI/RAG 项目（pgvector）、对标准 SQL 有要求的团队。</p>
+<div class="note ok"><strong>化工 RAG 项目为什么选它：</strong>向量（pgvector）、全文检索（tsvector + zhparser）、业务元数据、事务和权限都能放在同一个库里，位号过滤直接用 SQL 写，不必维护多套存储。</div>
+</div>
+
+<h2 id="oracle">五、Oracle：企业级核心系统的重武器</h2>
+<div class="card">
+<p><strong>定位：</strong>商业关系型数据库标杆，主打高可用、超大规模和强支持能力，金融、电信、能源、政府核心系统常见。</p>
+<h3>优点</h3>
+<ul>
+<li>高可用方案成熟：RAC（集群）、Data Guard（容灾）、闪回、在线重定义。</li>
+<li>优化器和分区能力强大，超大规模 OLTP 与仓库场景久经考验。</li>
+<li>PL/SQL 生态完整，大量存量系统围绕它构建。</li>
+</ul>
+<h3>局限</h3>
+<ul>
+<li>许可与审计成本高，按处理器/用户计费，合规审计严格。</li>
+<li>学习曲线陡，运维通常需要专职 DBA。</li>
+<li>生态相对封闭，创业团队和中小项目很难承受。</li>
+</ul>
+<h3>适合</h3>
+<p>已有 Oracle 存量系统、对可用性有硬指标且预算充足的大型组织。新项目除非企业环境强制，一般不作为首选。</p>
+<div class="note warn"><strong>学习建议：</strong>了解它的架构和理念（RAC、物化视图、分区表）有价值，但不必为了「显得高级」去学它。先把 MySQL 和 PostgreSQL 吃透，收益更大。</div>
+</div>
+
+<h2 id="other-sql">六、另外两个值得知道的关系型</h2>
+<div class="grid">
+<div class="card"><h3><span class="k k-rel">SQL Server</span></h3>
+<p>微软的商业数据库，T-SQL 方言，与 .NET、Power BI、Azure 生态集成紧密。图形化管理工具 SSMS 体验很好。适合微软技术栈的企业。商业许可，Express 版免费但有容量限制。</p></div>
+<div class="card"><h3><span class="k k-rel">SQLite</span></h3>
+<p>嵌入式、单文件、零配置、公共领域许可。不需要独立服务进程，直接读写本地文件。适合移动端、桌面软件、浏览器本地存储、小型工具。不适合高并发写入和多机共享。</p></div>
+</div>
+
+<h2 id="mongo">七、MongoDB：文档型的代表</h2>
+<div class="card">
+<p><strong>定位：</strong>以 BSON 文档为存储单元的分布式数据库，schema 灵活，天然支持嵌套结构，通过副本集做高可用、分片做水平扩展。</p>
+<h3>优点</h3>
+<ul>
+<li><strong>开发快</strong>：字段增删不用改表结构，对象直接存，和 JS/TypeScript 对象模型天然契合。</li>
+<li><strong>嵌套建模</strong>：一对多、多对多可以内嵌成数组，避免大量 JOIN。</li>
+<li><strong>水平扩展</strong>：分片是内建能力，比关系型分片简单。</li>
+</ul>
+<h3>局限</h3>
+<ul>
+<li><strong>事务能力</strong>：4.0 起支持多文档事务，但开销明显大于单文档，不能当关系型事务随便用。</li>
+<li><strong>关联查询弱</strong>：<code>$lookup</code> 能力有限，复杂多表关联不如 SQL 直观高效。</li>
+<li><strong>内存占用</strong>：工作集尽量放内存，数据量大时成本不低。</li>
+<li>许可为 SSPL（社区版），不是 OSI 认可的开源协议；若要做托管服务需评估合规。</li>
+</ul>
+<h3>适合</h3>
+<p>内容管理、用户画像、配置中心、日志类数据、需求频繁变动的原型阶段。</p>
+<div class="note warn"><strong>最大误区：</strong>「MongoDB 不需要建模」是错的。它只是把建模从「范式化表结构」变成「按查询模式设计内嵌与引用」。设计不好一样会 slow query 和数据冗余失控。</div>
+</div>
+
+<h2 id="redis">八、Redis 与 Valkey：内存键值库</h2>
+<div class="card">
+<p><strong>定位：</strong>数据主要在内存中的键值存储，支持多种数据结构（String、Hash、List、Set、Sorted Set、Stream），读写极快。</p>
+<h3>典型用途</h3>
+<ul><li>缓存（数据库查询结果、页面片段）；</li><li>会话与令牌；</li><li>消息队列 / 延迟队列（Stream、List）；</li><li>计数器、排行榜、布隆过滤器；</li><li>分布式锁（需谨慎处理过期与误删）。</li></ul>
+<h3>局限</h3>
+<ul><li>内存成本高，数据集受内存容量限制；</li><li>持久性是「可选增强」而非设计重心，不适合当唯一主库；</li><li>数据模型简单，复杂查询能力弱。</li></ul>
+<h3>许可变化（容易踩坑）</h3>
+<table>
+<tr><th>版本</th><th>许可</th><th>说明</th></tr>
+<tr><td>Redis 7.2 及更早</td><td>BSD-3-Clause</td><td>经典开源许可</td></tr>
+<tr><td>Redis 7.4 ~ 7.8</td><td>RSALv2 / SSPLv1 双许可</td><td>均非 OSI 开源许可</td></tr>
+<tr><td>Redis 8+</td><td>RSALv2 / SSPLv1 / AGPLv3 三选一</td><td>AGPLv3 是 OSI 认可的开源选项；JSON、时序、向量检索等模块并入核心</td></tr>
+<tr><td>Valkey</td><td>BSD-3-Clause</td><td>Linux 基金会托管的 Redis 7.2.4 分支，许可宽松，社区治理</td></tr>
+</table>
+<div class="note"><strong>实务建议：</strong>内部使用一般不受影响；如果你要把基于 Redis 的服务对外提供、或做二次分发，才需要认真看许可。想保持宽松许可可选 Valkey，想用新特性（JSON、向量检索、混合搜索）可选 Redis 8+。</div>
+</div>
+
+<h2 id="es">九、Elasticsearch / OpenSearch：搜索与日志</h2>
+<div class="card">
+<p><strong>定位：</strong>基于 Lucene 的分布式搜索与分析引擎，用倒排索引做全文检索，近实时，天然分布式。</p>
+<h3>擅长</h3>
+<ul><li>全文搜索：中文分词、模糊匹配、高亮、相关性打分；</li><li>日志与可观测：ELK / EFK 栈的事实标准；</li><li>聚合分析：大批量数据的分组统计。</li></ul>
+<h3>不适合</h3>
+<ul><li>强事务业务主库（没有传统 ACID 事务）；</li><li>高频更新单条记录、复杂关联查询；</li><li>数据量小、只需要简单 LIKE 查询的场景（杀鸡用牛刀）。</li></ul>
+<h3>许可背景</h3>
+<p>Elasticsearch 7.11 之后从 Apache 2.0 改为 Elastic License / SSPL；OpenSearch 是 AWS 主导的 Apache 2.0 分支。选型时需按自身使用方式评估合规。</p>
+<div class="note warn"><strong>和数据库的分工：</strong>典型架构是「关系型做主数据 → 同步到 ES 做搜索」，而不是用 ES 替代主库。数据同步一致性（双写、CDC、消息队列）是这套架构的主要复杂度。</div>
+</div>
+
+<h2 id="others">十、其他值得知道的几类</h2>
+<div class="grid">
+<div class="card"><h3><span class="k k-other">列族</span> Cassandra / HBase</h3><p>为海量写入和高可用设计，最终一致，写入性能极强。适合日志、消息、IoT 采集。代价是查询模式受限、运维复杂。一般业务用不到。</p></div>
+<div class="card"><h3><span class="k k-other">图</span> Neo4j</h3><p>节点和边是一等公民，多跳关系遍历极快。适合风控、推荐、知识图谱。在 RAG 里对应 GraphRAG 的图存储层。</p></div>
+<div class="card"><h3><span class="k k-other">时序</span> TimescaleDB / InfluxDB</h3><p>针对时间戳数据优化，压缩和聚合查询高效。TimescaleDB 是 PostgreSQL 扩展，已有 PG 时接入成本低；监控场景还可看 Prometheus。</p></div>
+<div class="card"><h3><span class="k k-other">向量</span> pgvector / Milvus / Qdrant</h3><p>存高维向量做相似度检索，是 RAG 的核心组件。已有 PG 用 pgvector 最省事；千万级以上、高并发再考虑 Milvus/Qdrant。</p></div>
+</div>
+
+<h2 id="compare">十一、核心对比总表</h2>
+<div class="card">
+<table>
+<tr><th>数据库</th><th>模型</th><th>事务</th><th>水平扩展</th><th>特色能力</th><th>许可</th><th>典型场景</th></tr>
+<tr><td>MySQL</td><td>关系型</td><td>ACID，InnoDB</td><td>需中间件</td><td>生态最全、运维简单</td><td>GPL / 商业</td><td>Web 应用主库</td></tr>
+<tr><td>PostgreSQL</td><td>关系型 + JSONB</td><td>ACID，标准隔离</td><td>需扩展/中间件</td><td>JSONB、扩展、pgvector、PostGIS</td><td>PostgreSQL License</td><td>复杂业务、GIS、AI</td></tr>
+<tr><td>Oracle</td><td>关系型</td><td>ACID，强一致</td><td>RAC</td><td>高可用、分区、PL/SQL</td><td>商业授权</td><td>金融/电信核心系统</td></tr>
+<tr><td>SQL Server</td><td>关系型</td><td>ACID</td><td>Always On</td><td>微软生态、工具好</td><td>商业 / Express</td><td>.NET 企业系统</td></tr>
+<tr><td>SQLite</td><td>关系型（嵌入式）</td><td>ACID（单进程）</td><td>不支持</td><td>零配置、单文件</td><td>公共领域</td><td>移动端、本地工具</td></tr>
+<tr><td>MongoDB</td><td>文档</td><td>单文档强，多文档事务开销大</td><td>内建分片</td><td>灵活 schema、嵌套</td><td>SSPL</td><td>内容、画像、快速迭代</td></tr>
+<tr><td>Redis / Valkey</td><td>键值 + 多结构</td><td>单条原子，非典型 ACID</td><td> Cluster</td><td>极快、数据结构丰富</td><td>AGPL/SSPL/RSAL；Valkey BSD</td><td>缓存、队列、实时</td></tr>
+<tr><td>Elasticsearch</td><td>搜索（倒排）</td><td>非 ACID</td><td>内建分布式</td><td>全文检索、聚合</td><td>Elastic / SSPL</td><td>搜索、日志分析</td></tr>
+<tr><td>Cassandra</td><td>列族</td><td>最终一致可调</td><td>内建，极强</td><td>海量写入</td><td>Apache 2.0</td><td>日志、IoT</td></tr>
+<tr><td>Neo4j</td><td>图</td><td>ACID</td><td>企业版</td><td>多跳关系遍历</td><td>GPLv3 / 商业</td><td>图谱、风控</td></tr>
+</table>
+<div class="note">许可与版本变化较快，表中信息用于建立整体认知；做采购或合规决策前请以各家官网最新条款为准。</div>
+</div>
+
+<h2 id="deep">十二、三大关系型深入比较：MySQL vs PostgreSQL vs Oracle</h2>
+<div class="card">
+<h3>1. 架构与连接模型</h3>
+<ul>
+<li><strong>MySQL</strong>：线程模型，连接开销小，适合大量短连接；存储引擎可插拔（InnoDB、MyISAM 等）。</li>
+<li><strong>PostgreSQL</strong>：每连接一个后端进程，连接数高时内存压力明显，生产建议配 PgBouncer。</li>
+<li><strong>Oracle</strong>：共享服务器/专用服务器模式可选，RAC 支持多实例同时对外服务。</li>
+</ul>
+<h3>2. 事务隔离级别</h3>
+<table>
+<tr><th>数据库</th><th>默认隔离级别</th><th>注意点</th></tr>
+<tr><td>MySQL (InnoDB)</td><td>可重复读 REPEATABLE READ</td><td>通过间隙锁解决幻读，锁竞争需关注</td></tr>
+<tr><td>PostgreSQL</td><td>读已提交 READ COMMITTED</td><td>语句级快照；可重复读用 MVCC 实现，不靠锁</td></tr>
+<tr><td>Oracle</td><td>读已提交 READ COMMITTED</td><td>读一致性由 undo 段实现，读不阻塞写</td></tr>
+</table>
+<h3>3. 同一件事的写法差异</h3>
+<pre><code>-- 自增主键
+MySQL:      id INT AUTO_INCREMENT PRIMARY KEY
+PostgreSQL: id SERIAL PRIMARY KEY  /  GENERATED ALWAYS AS IDENTITY
+Oracle:     id NUMBER GENERATED BY DEFAULT AS IDENTITY  /  SEQUENCE
+
+-- 分页取第 21~30 条
+MySQL / PG: SELECT * FROM orders ORDER BY id LIMIT 10 OFFSET 20
+Oracle 12c+: SELECT * FROM orders ORDER BY id OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY
+SQL Server: SELECT * FROM orders ORDER BY id OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY
+
+-- 字符串拼接
+MySQL:      CONCAT(a, b)   -- || 默认是 OR，需注意
+PostgreSQL: a || b         -- 也支持 concat()
+Oracle:     a || b
+
+-- 当前时间
+MySQL:      NOW()
+PostgreSQL: NOW() / CURRENT_TIMESTAMP
+Oracle:     SYSDATE / SYSTIMESTAMP</code></pre>
+<h3>4. 索引与查询能力</h3>
+<ul>
+<li><strong>MySQL</strong>：B-Tree 为主，InnoDB 聚簇索引把数据和主键放一起；全文索引能力一般。</li>
+<li><strong>PostgreSQL</strong>：B-Tree、Hash、GIN（JSONB/数组/全文）、GiST、BRIN，索引类型丰富，复杂查询优化器更强。</li>
+<li><strong>Oracle</strong>：B-Tree、位图索引、分区索引、函数索引，配合分区表和物化视图做大规模分析。</li>
+</ul>
+<h3>5. 怎么选</h3>
+<p>没有特殊约束时：<strong>简单 Web 业务用 MySQL，复杂业务/需要 JSONB 或 GIS/向量能力用 PostgreSQL，企业核心系统且预算充足用 Oracle</strong>。三者性能高低取决于具体查询和调优，脱离场景谈「谁更快」没有意义。</p>
+</div>
+
+<h2 id="rel-doc">十三、关系型 vs 文档型：建模思路的根本差异</h2>
+<div class="card">
+<p>这不是「谁更好」，而是<strong>建模思路不同</strong>。同一个需求，两种数据库的做法完全不同。</p>
+<table>
+<tr><th>场景</th><th>关系型做法</th><th>文档型做法</th></tr>
+<tr><td>用户 + 订单</td><td>users 表和 orders 表，用 user_id 关联，查询时 JOIN</td><td>订单里内嵌用户快照；或保留 userId 引用</td></tr>
+<tr><td>商品属性不固定</td><td>用 EAV 表或 JSON 列，查询麻烦</td><td>每个文档直接写自己的字段，天然灵活</td></tr>
+<tr><td>需要跨记录统计</td><td>SQL 聚合直接搞定</td><td>要写聚合管道，复杂统计不如 SQL 直观</td></tr>
+<tr><td>强事务一致性</td><td>天然支持</td><td>单文档原子；多文档事务有额外开销</td></tr>
+</table>
+<h3>什么时候选 MongoDB</h3>
+<ul>
+<li>数据结构经常变、字段不固定（如 cms 内容、采集数据）；</li>
+<li>对象天然是嵌套结构，且查询时基本按整体读取；</li>
+<li>读写模式简单，很少跨集合 JOIN；</li>
+<li>需要内建分片做水平扩展。</li>
+</ul>
+<h3>什么时候留在关系型</h3>
+<ul>
+<li>数据之间有明确关联，经常多表查询；</li>
+<li>强一致性事务是硬要求（订单、库存、账务）；</li>
+<li>团队更熟悉 SQL，报表和分析需求多。</li>
+</ul>
+<div class="note ok"><strong>折中方案：</strong>PostgreSQL 的 JSONB 兼顾两者——核心字段用固定列保证约束和索引，可变部分放 JSONB。很多原本要上 MongoDB 的场景，用 JSONB 就能解决，还省一套运维。</div>
+</div>
+
+<h2 id="choose">十四、选型决策流程与场景速查</h2>
+<div class="card">
+<h3>决策流程</h3>
+<ol>
+<li><strong>判断数据模型</strong>：是高度结构化的业务实体，还是结构多变的对象？前者关系型，后者考虑文档型或 JSONB。</li>
+<li><strong>判断一致性要求</strong>：涉及钱、库存、审批流？优先关系型 ACID；只是缓存或日志？可以放宽。</li>
+<li><strong>判断查询模式</strong>：多表关联 + 报表 → 关系型；全文搜索 → 搜索引擎；相似度检索 → 向量库；按 key 取 → KV。</li>
+<li><strong>判断规模</strong>：单机够用就别分布式；千万级以上再考虑分片、Cassandra、ES 集群。</li>
+<li><strong>判断团队与预算</strong>：团队熟悉什么、有没有 DBA、许可和云账单能否接受。</li>
+<li><strong>默认选择</strong>：没有强理由时，MySQL 或 PostgreSQL 二选一，不要一上来引入多种数据库。</li>
+</ol>
+<h3>场景速查表</h3>
+<table>
+<tr><th>你的场景</th><th>首选</th><th>搭配</th></tr>
+<tr><td>管理后台 / 中小型 Web 应用</td><td>MySQL</td><td>Redis 缓存</td></tr>
+<tr><td>复杂业务 / 大量 JSON / 报表</td><td>PostgreSQL</td><td>Redis + 只读副本</td></tr>
+<tr><td>RAG / AI 应用</td><td>PostgreSQL + pgvector</td><td>Redis 队列 + 对象存储</td></tr>
+<tr><td>全文搜索 / 日志分析</td><td>Elasticsearch / OpenSearch</td><td>关系型作主库并同步</td></tr>
+<tr><td>高频缓存 / 会话 / 队列</td><td>Redis 或 Valkey</td><td>关系型持久化</td></tr>
+<tr><td>结构频繁变化的内容系统</td><td>MongoDB</td><td>ES 做搜索</td></tr>
+<tr><td>移动端 / 本地小工具</td><td>SQLite</td><td>不需要服务端</td></tr>
+<tr><td>金融核心 / 极高可用要求</td><td>Oracle</td><td>Data Guard / RAC</td></tr>
+<tr><td>设备监控 / IoT 指标</td><td>TimescaleDB 或 InfluxDB</td><td>关系型存元数据</td></tr>
+</table>
+</div>
+
+<h2 id="roadmap">十五、与你的全栈学习路线的关系</h2>
+<div class="card">
+<p>结合前面《全栈转型》规划里定的技术栈（NestJS + MySQL + TypeORM + Redis + Docker），建议这样演进：</p>
+<table>
+<tr><th>阶段</th><th>数据库使用</th><th>学习重点</th></tr>
+<tr><td>主线基础</td><td>MySQL 作为主库</td><td>把《SQL 语句学习与优化手册》吃透：索引、EXPLAIN、事务、分页优化</td></tr>
+<tr><td>性能进阶</td><td>加 Redis</td><td>缓存策略、缓存穿透/击穿/雪崩、BullMQ 队列</td></tr>
+<tr><td>能力扩展</td><td>按需引入 PostgreSQL</td><td>JSONB、数组、全文检索、pgvector；理解与 MySQL 的写法差异</td></tr>
+<tr><td>化工 RAG 项目</td><td>MySQL（业务）+ PostgreSQL（向量/检索）</td><td>按《化工工艺 RAG 项目开发手册》第 3 章的双库方案</td></tr>
+<tr><td>需要时再学</td><td>MongoDB / ES / 图数据库</td><td>遇到真实需求再学，不要提前收藏教程</td></tr>
+</table>
+<div class="note"><strong>学习优先级建议：</strong>MySQL 深入 → PostgreSQL 基础 → Redis 实战 → 按需接触其他。Oracle 和 Cassandra 了解理念即可，除非工作明确要求。</div>
+</div>
+
+<h2 id="myth">十六、常见误区</h2>
+<div class="card">
+<ul>
+<li><strong>「PostgreSQL 比 MySQL 快」</strong>——无意义。脱离具体查询、数据量和调优，性能比较没有结论。</li>
+<li><strong>「MongoDB 不用建模」</strong>——错。它只是建模方式不同，糟糕的文档设计同样导致冗余和慢查询。</li>
+<li><strong>「Redis 可以当主数据库」</strong>——谨慎。持久性不是它的设计重心，除非你清楚接受什么风险。</li>
+<li><strong>「ES 可以替代数据库」</strong>——不行。它不是事务系统，典型架构是主库 + 搜索库。</li>
+<li><strong>「商业数据库一定比开源稳定」</strong>——稳定性更多取决于架构设计、运维和容量规划，不是许可证。</li>
+<li><strong>「一个项目用一种数据库最干净」</strong>——也不是。合理多存储是常态，关键是边界清晰、数据同步可观测。</li>
+</ul>
+</div>
+
+<h2 id="check">十七、自检清单</h2>
+<div class="card">
+<ul class="check">
+<li>能说出关系型、文档型、键值、搜索、向量五类数据库各自解决什么问题。</li>
+<li>能讲清 MySQL 与 PostgreSQL 的三个关键差异（连接模型、JSON、扩展能力）。</li>
+<li>知道 MySQL 默认隔离级别与 PG 默认隔离级别不同，并能说出各自的实现方式。</li>
+<li>能解释 MongoDB 的建模思路与关系型范式化设计的区别。</li>
+<li>知道 Redis 8 的三种许可选项，以及 Valkey 是什么。</li>
+<li>面对一个业务需求，能按「模型 → 一致性 → 查询模式 → 规模 → 团队」五步给出选型理由。</li>
+<li>能说明为什么 RAG 项目倾向 PostgreSQL + pgvector，而不是再引入一个独立向量库。</li>
+<li>知道 Elasticsearch 不能替代事务主库，并说清主库与搜索库的分工。</li>
+</ul>
+</div>
+
+<footer>常用数据库介绍与选型比较手册 · 与《SQL 语句学习与优化手册》《RAG 开发学习手册》《化工工艺 RAG 项目开发手册》配套使用</footer>
+</div>
+</body>
+</html>
