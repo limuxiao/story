@@ -21,6 +21,13 @@ ul,ol{padding-left:22px;color:var(--ink2)}li{margin:5px 0}.check li{list-style:n
 nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 0}nav a{font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 10px}
 footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;padding-top:18px;border-top:1px solid var(--line)}
 @media(max-width:760px){.wrap{padding:18px 14px 60px}h1{font-size:25px}header{padding:24px}}
+.scene{border-left:4px solid var(--accent);background:#f8f9ff;padding:14px 18px;border-radius:0 12px 12px 0;margin:14px 0}
+.model{border:1px dashed #c7d2fe;background:#fafaff;border-radius:14px;padding:16px 20px;margin:14px 0}
+.walk{border-top:4px solid var(--green)}
+.debug h3{color:var(--red);margin-top:26px}.debug .stage{font-weight:800;color:var(--ink);margin:10px 0 2px}
+.exercise{border-left:4px solid var(--amber);background:#fffbeb;padding:14px 18px;border-radius:0 12px 12px 0;margin:16px 0}
+.answer{background:var(--green-soft);border:1px solid #bbf7d0;border-radius:10px;padding:12px 16px;margin:8px 0 20px;color:#14532d;font-size:14px}
+.term code{white-space:nowrap}.concept li{margin:12px 0;color:var(--ink2)}
 </style>
 </head>
 <body>
@@ -28,91 +35,377 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;paddi
 <header>
   <span class="tag">WEEK 5 / 8 · RAG</span>
   <h1>W5 · 向量库与 RAG 检索增强</h1>
-  <p class="lead">本周目标：让 Agent 拥有「私有知识」。掌握文档切分、Embedding、向量库检索与重排序，搭建一个带引用来源的知识库问答助手。</p>
-  <div class="pills"><span class="pill pi">周期：5 天学习 + 2 天实战</span><span class="pill pg">产出：知识库问答助手</span><span class="pill pa">前置：W4 框架基础</span></div>
-  <nav><a href="#plan">每日安排</a><a href="#core">核心知识</a><a href="#lab">实战任务</a><a href="#accept">验收标准</a><a href="#next">下周预告</a></nav>
+  <p class="lead">本章要解决的真实问题：答案明明就躺在团队的几百页私有文档里，为什么一问模型就编造或说不知道，我们怎样让它只依据这些资料回答、并说清答案来自哪一页？</p>
+  <div class="pills"><span class="pill pi">产出：带引用的知识库问答助手</span><span class="pill pg">前置：Python + OpenAI 兼容 SDK</span><span class="pill pa">关键词：切分 · Embedding · 检索 · 溯源</span></div>
+  <nav><a href="#problem">一、真实问题</a><a href="#model">二、心智模型</a><a href="#walk">三、从零跑通</a><a href="#debug">四、失败现场</a><a href="#terms">五、名词对照</a><a href="#exercise">六、练习</a><a href="#check">七、自检</a><a href="#next">八、下一章衔接</a></nav>
 </header>
 
-<h2 id="plan">一、每日详细安排</h2>
-<div class="day"><div class="d">Day 1</div><div class="b"><h3>RAG 全貌与文档切分</h3>
-<p><strong>上午（1.5h）：</strong>理解 RAG 流水线：切分 → 向量化 → 存储 → 检索 → 注入 Prompt。搞清「为什么模型需要外部知识」。</p>
-<p><strong>下午（1h）：</strong>用 Markdown 文档练习切分：按标题语义切 vs 固定长度切，比较效果。</p>
-<p><strong>交付：</strong>一个能把 MD 切成带标题上下文片段的脚本。</p></div></div>
+<h2 id="problem">一、这一章到底解决什么问题</h2>
 
-<div class="day"><div class="d">Day 2</div><div class="b"><h3>Embedding 模型</h3>
-<p><strong>上午（1h）：</strong>理解 Embedding = 把文本变成语义向量，语义相近的向量距离近。</p>
-<p><strong>下午（2h）：</strong>调用 <code>text-embedding-3-small</code> 或本地 bge-m3，对 10 句话向量化，用余弦相似度找最相近的两句。</p>
-<p><strong>交付：</strong>相似度矩阵 + 中文效果观察记录。</p></div></div>
-
-<div class="day"><div class="d">Day 3</div><div class="b"><h3>向量库入门</h3>
-<p><strong>上午（1.5h）：</strong>安装 Chroma（或 FAISS），把切分后的片段向量化并入库，理解 collection、metadata、distance。</p>
-<p><strong>下午（1.5h）：</strong>实现 Top-K 检索，返回片段文本 + 来源文件 + 相似度分数。</p>
-<p><strong>交付：</strong>可查询的本地向量库。</p></div></div>
-
-<div class="day"><div class="d">Day 4</div><div class="b"><h3>组装 RAG 问答</h3>
-<p><strong>上午（1h）：</strong>把检索结果拼进 Prompt：上下文段落 + 用户问题 + 「只依据上下文回答」约束。</p>
-<p><strong>下午（1.5h）：</strong>要求模型输出引用来源编号，验证答案可溯源。</p>
-<p><strong>交付：</strong>带引用的问答函数 <code>ask_with_rag(question)</code>。</p></div></div>
-
-<div class="day"><div class="d">Day 5</div><div class="b"><h3>检索质量优化</h3>
-<p><strong>上午（1.5h）：</strong>学习混合检索（关键词 + 向量）、重排序（Rerank）、query 改写。</p>
-<p><strong>下午（1h）：</strong>测试 10 个问题，统计「检索到正确片段」的命中率，针对性调 chunk_size 与 Top-K。</p>
-<p><strong>交付：</strong>优化前后命中率对比表。</p></div></div>
-
-<div class="day"><div class="d">Day 6-7</div><div class="b"><h3>周末实战：个人知识库助手</h3>
-<p>把你自己的 5~10 篇笔记做成知识库，实现一个 CLI 助手：提问后先检索，再回答，并打印「参考了哪几篇文档的哪几段」。故意问一个知识库里没有的问题，观察是否会胡编。</p></div></div>
-
-<h2 id="core">二、核心知识点精讲</h2>
-<div class="card">
-<h3>1. RAG 标准流程</h3>
-<pre><code># 入库（一次性）
-chunks = split_documents(md_files, chunk_size=800, overlap=100)
-vectors = embed(chunks)
-collection.add(ids, vectors, documents=chunks, metadatas=sources)
-
-# 查询（每次）
-qvec = embed([question])
-res = collection.query(qvec, n_results=4)
-context = "\n\n".join(f"[{i+1}] {doc}" for i, doc in enumerate(res["documents"][0]))
-prompt = f"只依据以下资料回答问题，并标注来源编号：\n{context}\n\n问题：{question}"</code></pre>
-</div>
-<div class="card">
-<h3>2. 切分策略要点</h3>
+<div class="scene">
+<p>你在给公司做一个内部问答助手。资料是 <code>Confluence</code> 导出的 180 篇 Markdown：售后政策、部署手册、接口文档、FAQ。老板的要求很具体：员工问「收货后 6 天能不能无理由退款」，助手必须给出确定答复，还要附上「来自《售后手册》第 12 行」；如果资料里根本没写，就老老实实说不知道，绝不能编。</p>
+<p>你第一版很直接：把 180 篇文档拼成一个大字符串，塞进 <code>system</code> 消息里。结果立刻撞墙——</p>
 <ul>
-<li>chunk_size：中文 500~1000 字为宜，太大的噪声多，太小语义断裂。</li>
-<li>overlap：10~20% 重叠，避免句子被切断。</li>
-<li>保留元数据：每片带上文件名、标题、段落位置，便于溯源。</li>
+<li><strong>塞不下。</strong> 全文约 90 万字符，远超上下文窗口，请求直接报 <code>context length exceeded</code>。</li>
+<li><strong>截断更糟。</strong> 你改成只取前 2 万字符，于是模型对「退款」一问只会回答文档开头那段「公司简介」。</li>
+<li><strong>模型不认识私有知识。</strong> 即使能塞进去，模型训练时没见过你们公司的内部规则，它会拿通用经验补全，比如「一般 7 天可退」——听起来对，但你们实际写的是「6 天内且未拆封」，这就是幻觉。</li>
+<li><strong>没有出处。</strong> 答对了也没人敢信，因为员工无法核对；出了差错更无法追责到哪一段资料。</li>
 </ul>
 </div>
+
+<p>问题的本质不是「模型不够聪明」，而是<strong>你把「找资料」和「写答案」两件事压给了同一次模型调用</strong>。模型擅长根据给定材料组织语言，不擅长从海量文本里精确捞取一段；而且上下文是稀缺资源，不可能把整个知识库搬进去。RAG（Retrieval-Augmented Generation，检索增强生成）的做法是把流程拆开：先在外部把「最相关的几段」找出来，再把这几段作为证据交给模型，让它<strong>只依据证据</strong>作答。</p>
+
+<p>这一拆，又带出一连串必须想清楚的工程问题：文档怎么切，才不会把「标题」和「条款」分家？文本变成向量时选哪个 Embedding 模型，中文才不会失准？切好的片段怎么存、怎么按语义取回 Top-K？取回的片段怎么拼进 Prompt，模型才会乖乖引用编号而不是自己编一个 <code>[7]</code>？关键词能命中的词（比如订单号 <code>SO-2024-889</code>）向量却经常漏掉，怎么办？最后，答案里的引用如何回到原文位置，让人能点开核对？</p>
+
+<div class="note ok">
+<strong>学完本章你能做到：</strong>独立画出完整的 RAG 数据流；把任意 Markdown 知识库切成带标题与来源的片段；用 OpenAI 兼容的 Embedding 接口建一个可查询的本地向量库；写出一个「检索 → 拼 Prompt → 带引用回答 → 资料不足拒答」的问答函数；并且当检索结果不理想时，能判断问题出在切分、Embedding、Top-K 还是 Prompt 约束上，而不是笼统地说「RAG 效果不好」。
+</div>
+
+<h2 id="model">二、心智模型：把它想成一场开卷考试</h2>
+
+<p>贯穿本章的比喻是<strong>开卷考试</strong>。模型是考生，它很会写文章，但不允许凭记忆答题；你给它一叠从教科书里抽出来的卡片，它必须只看卡片作答，并在每句话后面标「卡片 1」「卡片 2」。你的工作不是教它知识，而是当好图书管理员：把书拆成卡片、编号、放进卡片柜，考试时按题意快速抽出最相关的几张。</p>
+
+<div class="model">
+<pre><code>【离线入库：只做一次，文档变了才重跑】
+
+  原始文档           切分               元数据              向量化             存储
+ ┌────────┐     ┌────────────┐    ┌──────────────┐    ┌────────────┐    ┌──────────┐
+ │ 180 篇 │ ──▶ │ 带标题上下文 │ ─▶ │ id/来源/行号  │ ─▶ │ Embedding  │ ─▶ │ 向量库   │
+ │ Markdown│     │ 的 500 字片 │    │ /栏目/更新时间│    │ 语义指纹    │    │ 向量+原文│
+ └────────┘     └────────────┘    └──────────────┘    └────────────┘    └──────────┘
+                      ▲                                                        │
+                      │ 切分决定「一张卡片装多少内容」                            │ 查询时读出
+                      │                                                        ▼
+
+【在线问答：每次请求都跑】
+
+  用户问题 ─▶ Embedding ─▶ 相似度检索 Top-K ─▶ 可选：元数据过滤 / 关键词混合 / 重排序
+                                                          │
+                                                          ▼
+                                        拼成【资料】+【问题】的 Prompt
+                                                          │
+                                                          ▼
+                                            LLM 生成带 [1][2] 的答案
+                                                          │
+                                                          ▼
+                                         引用编号 ─▶ 回到卡片的来源/行号（溯源）</code></pre>
+</div>
+
+<p>这张图里最容易搞错的是<strong>「谁持有事实」</strong>。事实不在模型脑子里，而在向量库旁的原文里；向量只是用来<em>找到</em>原文的地址标签。所以元数据（来源、行号、栏目）和原文必须和向量一起存——只存向量，检索到了也只是一串数字，无法拼 Prompt，更无法溯源。</p>
+
+<p>第二个关键是<strong>两个阶段的非对称</strong>。入库慢一点没关系（可以跑几分钟、可以离线批处理）；查询必须快，所以检索用近似最近邻也够用。入库时切分策略要讲究，因为切坏了查询时补不回来；查询时 Top-K 和 Prompt 约束要讲究，因为这是唯一能现场纠正的环节。</p>
+
 <table>
-<tr><th>组件</th><th>入门选型</th><th>生产选型</th></tr>
-<tr><td>Embedding</td><td>text-embedding-3-small</td><td>bge-m3（中文强）</td></tr>
-<tr><td>向量库</td><td>Chroma / FAISS</td><td>Qdrant / Milvus / pgvector</td></tr>
-<tr><td>重排序</td><td>无</td><td>bge-reranker</td></tr>
+<tr><th>角色</th><th>拿到什么</th><th>产出什么</th><th>这一环坏了会怎样</th></tr>
+<tr><td>切分器 Chunker</td><td>原始长文档</td><td>若干「语义完整 + 带标题」的片段</td><td>片段被拦腰截断，向量代表的意思模糊，怎么检索都召回不到正确段落</td></tr>
+<tr><td>Embedding 模型</td><td>片段文本 / 用户问题</td><td>定长浮点向量</td><td>中文语义塌陷，「退货」和「退款」距离很远，相似度排序失去意义</td></tr>
+<tr><td>向量库 Vector Store</td><td>向量 + 原文 + 元数据</td><td>Top-K 最相似片段及分数</td><td>元数据丢失则无法过滤与溯源；只存向量则拿不到原文</td></tr>
+<tr><td>检索策略 Retriever</td><td>问题向量、过滤条件</td><td>候选片段集合</td><td>只做向量检索会漏掉精确编号、型号、缩写等字面匹配</td></tr>
+<tr><td>Prompt 组装器</td><td>候选片段 + 问题 + 约束</td><td>带编号的【资料】上下文</td><td>没有编号就没有引用；没有「不足就说不知道」就会幻觉</td></tr>
+<tr><td>LLM</td><td>上述 Prompt</td><td>答案 + 引用编号</td><td>把编号当装饰随手编，需要代码层校验编号确实存在</td></tr>
+<tr><td>溯源层</td><td>引用编号 + 元数据</td><td>文件名、行号、可点击链接</td><td>员工无法核对，助手不可用</td></tr>
 </table>
-<div class="note warn"><strong>常见坑：</strong>① 切分丢了标题上下文 → 片段语义不完整；② Top-K 太大引入噪声；③ 没有「资料不足时说不知道」的约束 → 模型胡编；④ 中文用英文 embedding 效果差。</div>
 
-<h2 id="lab">三、实战任务：知识库问答助手</h2>
-<ol>
-<li>建立 <code>agent-w5/</code>，准备 5 篇 Markdown 知识文档。</li>
-<li>实现切分 + Embedding + Chroma 入库脚本 <code>ingest.py</code>。</li>
-<li>实现 <code>ask_with_rag()</code>，返回答案 + 引用编号 + 原文片段。</li>
-<li>设计 10 个测试问题（5 个有答案、3 个需多片段、2 个无答案）。</li>
-<li>调优 chunk_size 与 Top-K，记录命中率。</li>
+<div class="note warn"><strong>先记住一句话：</strong>RAG 的质量上限由「检索是否找对片段」决定，而不是由生成模型决定。生成阶段只能忠实转述，找错了材料，再强的模型也只会把错误材料说得非常流畅。</div>
+
+<h2 id="walk" class="walk">三、从零跑通：一个完整例子</h2>
+
+<p>下面这段代码不依赖任何向量数据库服务，只用 <code>openai</code> 和 <code>numpy</code>，就能把整套 RAG 流程跑通。它刻意保留了元数据、相似度分数和引用编号，因为这三样正是后面调试的抓手。把 <code>OPENAI_API_KEY</code>（以及兼容服务的 <code>OPENAI_BASE_URL</code>）配好即可运行；用官方服务时 <code>base_url</code> 不设也没关系。</p>
+
+<pre><code>import os
+import numpy as np
+from openai import OpenAI
+
+# 使用 OpenAI 兼容 SDK；换任意兼容服务只需改环境变量，不动业务代码
+client = OpenAI(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    base_url=os.getenv("OPENAI_BASE_URL"),
+)
+
+# ---------- 1. 准备知识片段：每片都带来源与栏目，供过滤和溯源 ----------
+DOCS = [
+    {"id": "r1", "category": "售后", "source": "售后手册.md#L12",
+     "text": "无理由退款：用户可在收货后 6 天内申请无理由退款，商品须未拆封且配件齐全。"},
+    {"id": "r2", "category": "售后", "source": "售后手册.md#L18",
+     "text": "拆封后仅支持质量问题换货；人为损坏不在退换范围内。"},
+    {"id": "r3", "category": "售后", "source": "售后手册.md#L25",
+     "text": "退款到账时间：审核通过后 1-3 个工作日退回原支付渠道。"},
+    {"id": "d1", "category": "部署", "source": "部署手册.md#L40",
+     "text": "生产环境发版需先跑迁移脚本，再灰度 10% 流量观察 30 分钟。"},
+    {"id": "d2", "category": "部署", "source": "部署手册.md#L55",
+     "text": "回滚命令：./deploy.sh rollback --version &lt;上一版本号&gt;。"},
+]
+
+# ---------- 2. Embedding：用专用嵌入模型，不用 chat 模型 ----------
+def embed(texts):
+    resp = client.embeddings.create(model="text-embedding-3-small", input=texts)
+    return np.array([d.embedding for d in resp.data], dtype="float32")
+
+# ---------- 3. 极简向量库：向量 + 原文 + 元数据一起存 ----------
+class MiniVectorDB:
+    def __init__(self):
+        self.vecs = None
+        self.items = []
+
+    def add(self, vectors, items):
+        self.vecs = np.vstack([self.vecs, vectors]) if self.vecs is not None else vectors
+        self.items.extend(items)
+
+    def search(self, qvec, top_k=3):
+        q = qvec / np.linalg.norm(qvec)                       # 查询向量归一化
+        v = self.vecs / np.linalg.norm(self.vecs, axis=1, keepdims=True)
+        scores = v @ q                                         # 点积即余弦相似度
+        idx = np.argsort(-scores)[:top_k]
+        return [(self.items[i], float(scores[i])) for i in idx]
+
+db = MiniVectorDB()
+db.add(embed([d["text"] for d in DOCS]), DOCS)                # 离线入库一次即可
+
+# ---------- 4. 检索 + 拼 Prompt + 生成带引用的答案 ----------
+SYSTEM = """你是售后问答助手。只能依据【资料】回答，并在结论后标注引用编号，如 [1]。
+如果【资料】不足以回答，必须回复「资料中未找到相关说明」，不要使用常识补全。
+不要编造资料里没有出现过的编号。"""
+
+def ask(question, top_k=3):
+    hits = db.search(embed([question])[0], top_k=top_k)
+    context = "\n\n".join(
+        f"[{i+1}] {it['text']}（来源：{it['source']}）"
+        for i, (it, _) in enumerate(hits)
+    )
+    resp = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[
+            {"role": "system", "content": SYSTEM},
+            {"role": "user", "content": f"【资料】\n{context}\n\n【问题】{question}"},
+        ],
+        temperature=0,
+    )
+    return resp.choices[0].message.content, hits
+
+answer, hits = ask("收货后 6 天想退货，可以吗？")
+print("答案：", answer)
+for i, (it, score) in enumerate(hits, 1):
+    print(f"[{i}] {it['source']}  相似度={score:.3f}")</code></pre>
+
+<p class="note">预期输出类似：<code>可以，但需未拆封且配件齐全 [1]。拆封后仅支持质量问题换货 [2]。来源：售后手册.md#L12、#L18。</code>。如果你把问题改成「生产环境怎么发版」，检索会命中部署文档；如果问「公司年会哪天开」，资料里没有，模型应当拒答。</p>
+
+<table>
+<tr><th>代码位置</th><th>为什么这么写</th><th>如果偷懒改成别的，会发生什么</th></tr>
+<tr><td><code>OpenAI(api_key=..., base_url=...)</code></td><td>用环境变量注入密钥与地址，代码里不硬编码；兼容 SDK 意味着换 Embedding 服务和 LLM 服务都不用改调用方式</td><td>硬编码密钥会泄露；把服务地址写死在逻辑里，迁移时到处改</td></tr>
+<tr><td><code>DOCS</code> 每条带 <code>id/category/source</code></td><td>元数据不是装饰：<code>source</code> 用于引用溯源，<code>category</code> 用于后面的过滤，<code>id</code> 用于去重和更新</td><td>只存 <code>text</code>，答对也无法告诉用户「看哪一行」，更没法按栏目缩小范围</td></tr>
+<tr><td>片段按「一条规则一片」组织</td><td>每条规则语义完整，标题信息直接写进句子（如「无理由退款：…」），相当于把标题上下文拼回了片段</td><td>把 5 条规则揉成一大段，向量变成「售后主题的平均分」，问哪条都差不多相似</td></tr>
+<tr><td><code>client.embeddings.create(...)</code></td><td>Embedding 是专用模型，目标是把语义压进向量；chat 模型的输出是文字，不能当向量用</td><td>用 chat 模型「总结成几个词」再切分，得到的不是向量，无法做余弦相似度</td></tr>
+<tr><td><code>input=texts</code> 传列表</td><td>批量嵌入减少网络往返；入库时一次嵌入 5 片，查询时传 1 片，接口形态统一</td><td>循环里逐条调用，180 篇文档会产生上百次请求，慢且容易限流</td></tr>
+<tr><td><code>dtype="float32"</code></td><td>嵌入维度通常 512–3072，float32 足够表达语义相似度，内存只有 float64 的一半</td><td>默认 float64 在十万级片段时会吃掉数 GB 内存，检索变慢</td></tr>
+<tr><td><code>np.vstack(...)</code> 增量入库</td><td>向量库本质是一张「向量矩阵 + 平行的原文列表」；两者下标必须一一对应，<code>extend(items)</code> 和 <code>vstack</code> 成对出现</td><td>只追加向量忘了追加原文，检索返回的下标会指向错误文档，答案张冠李戴</td></tr>
+<tr><td><code>q / np.linalg.norm(qvec)</code></td><td>归一化后向量长度为 1，点积等于余弦相似度，去掉文本长度对分数的干扰</td><td>不归一化，长文档因向量模长大而总是排前面，短而精准的片段被挤掉</td></tr>
+<tr><td><code>scores = v @ q</code></td><td>一次矩阵乘算出所有片段的分数，而不是写 Python 循环逐条算，这是向量库「快」的根本原因</td><td>十万片用纯 Python 循环算相似度，单次查询要几秒，线上不可接受</td></tr>
+<tr><td><code>np.argsort(-scores)[:top_k]</code></td><td>负号把降序变成升序问题，<code>argsort</code> 返回下标再取前 K 个；Top-K 控制送进上下文的噪声量</td><td>Top-K 取 20 片，无关内容挤占上下文，模型反而抓不住重点（「lost in the middle」）</td></tr>
+<tr><td><code>f"[{i+1}] {it['text']}（来源：...）"</code></td><td>编号是模型引用的锚点，来源是溯源锚点；两者和原文绑在同一行，模型不会找不到对应关系</td><td>只拼纯文本不给编号，模型要么不引用，要么凭空造一个不存在的编号</td></tr>
+<tr><td><code>SYSTEM</code> 里写明拒答条件</td><td>「资料不足说不知道」是硬约束，必须与「只依据资料」同时出现；这是防幻觉最有效的一道闸</td><td>只写「请参考资料回答」，模型会用世界知识补全，问「年会哪天开」它也敢编一个日期</td></tr>
+<tr><td><code>temperature=0</code></td><td>同一批检索结果应得到稳定答案，便于评测和复现；问答场景不需要创意</td><td>默认随机性导致同一问题两次答案不同，无法判断是检索变了还是生成变了</td></tr>
+<tr><td>循环打印 <code>score</code> 和来源</td><td>把检索结果暴露出来，才能区分「检索错了」和「生成错了」，这是所有 RAG 调试的起点</td><td>只看最终答案，出了问题只能瞎猜，无法定位是哪一环失效</td></tr>
+</table>
+
+<p>上面的最小实现已经能跑，但真实知识库还需要两件武器：<strong>元数据过滤</strong>和<strong>混合检索</strong>。过滤先按条件把候选集缩小，再做向量检索，既快又准；混合检索则用来补上向量不擅长的字面精确匹配。把它们加进来的代码同样很短：</p>
+
+<pre><code># 进阶 1：先按元数据过滤，再在子集里做向量检索
+def search_with_filter(db, qvec, where=None, top_k=3):
+    keep = [i for i, it in enumerate(db.items)
+            if all(it.get(k) == v for k, v in (where or {}).items())]
+    if not keep:
+        return []                                   # 过滤后为空，不要退回全集乱答
+    sub = db.vecs[keep]
+    q = qvec / np.linalg.norm(qvec)
+    s = (sub / np.linalg.norm(sub, axis=1, keepdims=True)) @ q
+    order = np.argsort(-s)[:top_k]
+    return [(db.items[keep[j]], float(s[j])) for j in order]
+
+# 用法：问「部署时怎么回滚」时只看部署栏目，避免售后文档抢排名
+hits = search_with_filter(db, embed(["怎么回滚"])[0], where={"category": "部署"})
+
+# 进阶 2：混合检索——向量分数 + 关键词命中分数，简单加权
+def hybrid_score(query, item, vec_score, alpha=0.6):
+    keywords = [w for w in query.split() if len(w) >= 2]
+    kw = sum(1 for w in keywords if w in item["text"]) / max(len(keywords), 1)
+    return alpha * vec_score + (1 - alpha) * kw   # 精确型号/编号靠关键词补回来</code></pre>
+
+<p>注意 <code>where={"category": "部署"}</code> 这个用法：它把「在哪个范围里找」和「按什么语义排序」分成两件事。生产系统里这非常关键——用户问「我那份订单 SO-2024-889 退了吗」，应该先用元数据把 <code>user_id</code> 和订单号过滤到极小集合，再谈语义相似；否则向量检索很可能把「其他用户的相似订单」排到前面，既不准也不安全。</p>
+
+<div class="note warn"><strong>关于向量库选型：</strong>上面的 <code>MiniVectorDB</code> 只为讲清原理。数据量上万后应换成 Chroma（本地轻量）、FAISS（纯向量快）、Qdrant / Milvus（生产级、带过滤）、或 pgvector（已有 PostgreSQL 时最省事）。它们的 API 不同，但「向量 + 原文 + 元数据」这三件套和检索逻辑完全一致，迁移时只需替换 <code>add</code> 与 <code>search</code> 两个方法。</div>
+
+<h2 id="debug" class="debug">四、三个失败现场</h2>
+
+<h3>现场一：答案东拉西扯，正确片段根本没被召回</h3>
+<p class="stage">现象</p>
+<p>问「无理由退款几天内有效」，答案却总在讲「拆封后换货」和「退款到账时间」，真正的第 12 行偶尔才出现。打印相似度后发现前三名的分数非常接近（0.71、0.70、0.69），说明检索根本没有区分度。</p>
+<p class="stage">原因</p>
+<p>切分粒度出了问题。你最初按固定 2000 字符切，把「退款条件」「拆封换货」「到账时间」三条规则揉进同一片，这一片的向量是三种语义的平均值；同时另外几片是从句子中间被硬切出来的，丢了「无理由退款：」这个主语。问题向量和任何一片都不够像，排序就变成随机噪声。</p>
+<p class="stage">修复代码</p>
+<pre><code># 错误做法：按固定长度粗暴切，标题和正文分离
+chunks = [text[i:i+2000] for i in range(0, len(text), 2000)]
+
+# 正确做法 1：按标题/段落边界切，并把标题拼回每个片段
+import re
+
+def split_by_heading(md, max_chars=500, overlap=80):
+    sections, title, buf = [], "文档", ""
+    for line in md.splitlines():
+        if line.startswith("#"):
+            if buf.strip():
+                sections.append((title, buf.strip()))
+            title, buf = line.lstrip("# ").strip(), ""
+        else:
+            buf += line + "\n"
+            if len(buf) >= max_chars:                 # 超长段落再按句切，留重叠
+                cut = buf.rfind("。", 0, max_chars)
+                cut = cut + 1 if cut &gt; 0 else max_chars
+                sections.append((title, buf[:cut]))
+                buf = buf[max(0, cut - overlap):]     # 重叠防止句子被切断
+    if buf.strip():
+        sections.append((title, buf.strip()))
+    return [f"【{t}】{b}" for t, b in sections]      # 标题进入向量，语义才完整
+
+# 正确做法 2：把片段压到 300~800 字，让一片只讲一件事
+chunks = split_by_heading(md_text, max_chars=500, overlap=80)
+db.add(embed(chunks), [{"text": c, "source": source_of(c)} for c in chunks])</code></pre>
+<p>改完后再打印分数，正确片段通常会拉开到 0.82 以上，其他片段降到 0.6 左右。<strong>判断标准不是「看起来更对」，而是分数分布是否出现明显领先者</strong>；如果 Top-1 和 Top-5 几乎同分，先怀疑切分而不是怀疑模型。</p>
+
+<h3>现场二：模型编造引用，或者资料里没有也照样回答</h3>
+<p class="stage">现象</p>
+<p>用户问「公司年假折算成钱怎么算」，知识库里根本没有这条。答案却写得有鼻子有眼：「按日工资 300% 折算 [3]」。可这次检索只返回了 2 个片段，<code>[3]</code> 根本不存在。员工按编号找不到原文，信任瞬间崩塌。</p>
+<p class="stage">原因</p>
+<p>两个漏洞叠加。第一，Prompt 只说了「依据资料回答」，没说「不足时拒答」，模型习惯性用通用知识补全；第二，编号是模型自由生成的文本，代码没有校验它是否落在本次检索范围内。生成模型把「引用格式」当成修辞，而不是数据。</p>
+<p class="stage">修复代码</p>
+<pre><code>import re
+
+SYSTEM = """你是内部问答助手。规则：
+1. 只能依据【资料】作答，结论后用 [编号] 标注来源。
+2. 编号必须来自【资料】中出现的编号，不得新增。
+3. 若【资料】不能支持回答，只回复：资料中未找到相关说明。"""
+
+def ask_with_citation(question, min_score=0.45, top_k=3):
+    hits = [(it, s) for it, s in db.search(embed([question])[0], top_k=top_k)
+            if s &gt;= min_score]                        # 低分片段直接丢弃
+    if not hits:                                      # 没有合格证据，程序层就拒答
+        return "资料中未找到相关说明。", []
+
+    context = "\n\n".join(
+        f"[{i+1}] {it['text']}（来源：{it['source']}）"
+        for i, (it, _) in enumerate(hits)
+    )
+    resp = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[
+            {"role": "system", "content": SYSTEM},
+            {"role": "user", "content": f"【资料】\n{context}\n\n【问题】{question}"},
+        ],
+        temperature=0,
+    )
+    answer = resp.choices[0].message.content
+    used = {int(n) for n in re.findall(r"\[(\d+)\]", answer)}
+    valid = set(range(1, len(hits) + 1))
+    if not used or not used.issubset(valid):          # 引用校验：无引用或越界都判失败
+        return "资料中未找到相关说明。", hits
+    sources = [hits[n-1][0]["source"] for n in sorted(used)]
+    return answer, sources                            # 返回真实来源，供前端生成链接</code></pre>
+<p>这里有三道闸：<code>min_score</code> 把弱相关证据挡在 Prompt 外；空证据直接程序拒答，不劳模型发挥；<code>used.issubset(valid)</code> 做引用校验。<strong>永远不要相信模型会自觉遵守引用格式</strong>，它只是生成文本，校验必须写在代码里。</p>
+
+<h3>现场三：中文问题命中无关内容，换成关键词反而更准</h3>
+<p class="stage">现象</p>
+<p>用户搜「笔记本充不进电」，排第一的是「笔记本采购流程」；直接搜型号 <code>X1-CARBON</code>，向量检索却返回一堆毫不相干的条目，而全文搜索一搜就中。</p>
+<p class="stage">原因</p>
+<p>两件事。其一，Embedding 选了偏英文的小模型，中文语义空间没学好，「充电故障」和「采购」的向量距离不可靠；其二，向量天然按语义近似排序，对<strong>精确字符串</strong>（型号、订单号、错误码、人名）没有优势——这些 token 在语义空间里可能被压缩得几乎一样。</p>
+<p class="stage">修复代码</p>
+<pre><code># 1) 换用中文/多语言更强的嵌入模型，并对比同一批问题的排序
+EMBED_MODEL = "text-embedding-3-large"     # 或本地 bge-m3：中文与长文本更稳
+
+def embed(texts, model=EMBED_MODEL):
+    resp = client.embeddings.create(model=model, input=texts)
+    return np.array([d.embedding for d in resp.data], dtype="float32")
+
+# 2) 精确串走关键词通道，语义描述走向量通道，最后合并
+def retrieve(query, db, top_k=4):
+    semantic = db.search(embed([query])[0], top_k=top_k * 2)
+    exact = []
+    for i, it in enumerate(db.items):
+        if any(w.lower() in it["text"].lower()
+               for w in re.findall(r"[A-Za-z0-9-]{4,}", query)):  # 型号/编号
+            exact.append((it, 1.0))                                # 精确命中给满分
+    merged = {}
+    for it, s in semantic + exact:
+        merged[it["id"]] = max(merged.get(it["id"], 0.0), s)      # 同片取最高分
+    ranked = sorted(merged.items(), key=lambda kv: -kv[1])[:top_k]
+    by_id = {it["id"]: it for it in db.items}
+    return [(by_id[k], s) for k, s in ranked]
+
+# 3) 用一组固定问题做回归：换成新模型后重跑，确认排序真的改善
+for q in ["笔记本充不进电", "X1-CARBON 的保修期", "退款几天内有效"]:
+    print(q, "->", [(it["id"], round(s, 3)) for it, s in retrieve(q, db)])</code></pre>
+<p>选型不要用感觉判断。准备 10–20 个真实问题，标注「正确片段 id」，分别跑 <code>text-embedding-3-small</code>、<code>text-embedding-3-large</code> 和本地 <code>bge-m3</code>，统计 Top-3 命中率。中文占比高、专业词多的知识库，本地 <code>bge-m3</code> 往往更稳；如果资料里有大量表格和长段落，还要考虑模型的最大输入长度是否会把内容截断。</p>
+
+<h2 id="terms" class="term">五、名词对照：它到底解决什么问题</h2>
+
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><code>chunk</code> 切分片段</td><td>整篇文档直接向量化，语义被平均，任何问题都召回同一堆内容</td><td>文档超过几百字且包含多个主题时，必须先切成语义完整的片</td><td>以为切得越小越好。太小会丢上下文；中文一般 300–800 字、重叠 10–20% 起步</td></tr>
+<tr><td><code>overlap</code> 重叠</td><td>关键句正好跨在边界上，被切成两半，两边都缺主语</td><td>按字符或句子切分时保留上一片末尾的一小段</td><td>以为重叠越大越安全。重叠过大会重复入库，Top-K 被近似片段占满</td></tr>
+<tr><td><code>Embedding</code> 嵌入</td><td>无法把文本变成可比较的向量，也就无法按语义检索</td><td>入库和查询都要用同一个模型，保证向量在同一空间</td><td>以为库和查询可以用不同模型。维度或空间不一致，相似度完全没有意义</td></tr>
+<tr><td><code>向量库</code> Vector Store</td><td>每次查询都要遍历全部原文算相似度，慢且无法规模化</td><td>片段数上千、需要近似最近邻和元数据过滤时</td><td>以为向量库「存着知识」。它只存地址，答案依据仍是旁边的原文和元数据</td></tr>
+<tr><td><code>余弦相似度</code></td><td>长文本因向量模长大而总是排前，排序被长度主导</td><td>比较文本语义方向时，归一化后点积即可</td><td>以为分数是「正确概率」。0.8 不代表 80% 可信，只代表相对更接近</td></tr>
+<tr><td><code>Top-K</code></td><td>取太少会漏证据，取太多会塞进噪声并挤占上下文</td><td>通常 3–5 起步，用评测问题集调出命中率最高的值</td><td>以为越大越全。真实效果是「先升后降」，噪声会稀释正确答案</td></tr>
+<tr><td><code>元数据过滤</code></td><td>跨用户、跨栏目、跨版本的内容混在一起检索，既不准也有隐私风险</td><td>有明确范围条件时（用户、部门、时间、栏目），在向量检索前先过滤</td><td>以为过滤是「可选项」。涉及权限时它是必选项，不能靠 Prompt 约束代替</td></tr>
+<tr><td><code>混合检索</code> Hybrid</td><td>型号、订单号、错误码这类精确串被语义近似淹没</td><td>知识库里同时存在自然语言描述和精确标识符时</td><td>以为向量检索万能。语义相似和字面精确是两种能力，需要两路并行</td></tr>
+<tr><td><code>Rerank</code> 重排序</td><td>召回 20 片后靠向量分数排序，细粒度相关性判断不准</td><td>对准确率要求高、且能接受额外一次模型调用时</td><td>以为 Rerank 能救回没召回的内容。它只能重排候选集，召回阶段漏了就永远找不回</td></tr>
+<tr><td><code>引用溯源</code></td><td>答案无法核对，用户不敢信，出错也无法定位到哪段资料</td><td>任何面向人的问答场景，尤其是企业内部和合规场景</td><td>以为让模型「写上出处」就行。编号范围和来源文本必须由代码校验和填充</td></tr>
+<tr><td><code>拒答</code> Abstention</td><td>资料没有答案时模型用常识补全，产生看似合理的幻觉</td><td>知识库有明确边界、用户会追问依据时</td><td>以为拒答会拉低「回答率」。它提升的是可信度，是 RAG 的默认值而非例外</td></tr>
+<tr><td><code>query 改写</code></td><td>用户口语化提问（「那个多少天来着」）缺少关键词，检索命中差</td><td>提问常用代词、省略主语，或需要拆成多个子问题时</td><td>以为改写只是「换个说法」。它必须保留原意，否则会把检索带偏</td></tr>
+</table>
+
+<h2 id="exercise">六、练习（附参考答案）</h2>
+
+<div class="exercise">
+<p><strong>题 1 · 切分设计。</strong>你有一份《接口文档》，结构是「一级标题=模块，二级标题=接口名」，每个接口下有「请求参数、响应字段、错误码」三段。用户最常问「<code>/v2/order</code> 的错误码 409 是什么意思」。请设计切分方案：一片里放什么、标题怎么保留、元数据带哪些字段、chunk_size 大致取多少，并说明为什么。</p>
+<div class="answer"><strong>参考答案：</strong>以「一个接口 = 一片」为主粒度，把二级标题接口名写进片段开头，例如 <code>【订单模块 / /v2/order】错误码：409 表示库存不足，建议稍后重试…</code>。原因是用户问题里带接口路径和错误码，若把错误码和接口名分到两片，任何一片都无法单独匹配。元数据至少带 <code>doc</code>、<code>module</code>、<code>endpoint</code>、<code>heading_path</code>、<code>line_no</code>、<code>version</code>：前四个用于过滤与溯源，<code>version</code> 用于避免旧版接口和新版同时命中。chunk_size 取 400–700 字，若某个接口的参数表超过这个长度，按「请求参数 / 响应字段 / 错误码」子标题再切，并在每片开头重复完整的 <code>heading_path</code>，overlap 取 60–80 字防表格行被切断。最后用 5 个真实问题回归：若「错误码 409」这类问题 Top-1 命中率不到 80%，优先检查是不是标题没拼回正文，而不是急着换 Embedding。</div>
+</div>
+
+<div class="exercise">
+<p><strong>题 2 · 召回排查。</strong>用户问「怎么重置登录密码」，助手总返回「账号注册流程」片段，而正确答案在《账号安全 FAQ》里。你已经打印出相似度：注册片段 0.78，正确片段 0.66。请按顺序列出至少四步排查与修复动作，并说明每步能证实或排除什么。</p>
+<div class="answer"><strong>参考答案：</strong>① <em>检查切分</em>：把两张片段原文打出来，看正确片段是否丢了「重置密码」这个主语或被截在句子中间；若丢了，修切分并把标题拼回，重跑入库——这能排除「语义不完整」。② <em>检查问题与片段的表述差</em>：用户说「重置登录密码」，文档可能写「找回密码 / 修改凭证」。用 query 改写把口语映射到文档术语，或加入同义词表；若改写后正确片段升到第一，证实是词汇鸿沟。③ <em>检查元数据过滤</em>：本例应先按 <code>category=账号安全</code> 过滤掉注册类文档；若过滤后直接命中，说明问题在「检索范围过宽」而不是排序。④ <em>检查混合检索</em>：「密码」「重置」是强关键词，把关键词分数按 0.3–0.4 权重混入，看排名是否翻转；若翻转，说明纯向量对这类指令型问题区分度不足。⑤ <em>最后才考虑换 Embedding</em>：用 10 个问题做命中率对比再决定。顺序不能反——先动模型会掩盖切分错误，让你误以为「换了模型也没用」。</div>
+</div>
+
+<div class="exercise">
+<p><strong>题 3 · 引用可信度。</strong>请写一个校验函数 <code>verify_answer(answer, hits)</code>：输入模型答案和本次检索到的片段列表，输出「可信答案」或「拒答文案」。要求同时处理三种坏情况：答案没有任何引用、引用编号越界、引用了低分片段。并说明为什么不能只靠 Prompt 约束。</p>
+<div class="answer"><strong>参考答案：</strong><pre><code>import re
+
+def verify_answer(answer, hits, min_score=0.45):
+    used = {int(n) for n in re.findall(r"\[(\d+)\]", answer)}
+    valid = set(range(1, len(hits) + 1))
+    if not used:                                   # 情况 1：无引用
+        return "资料中未找到相关说明。"
+    if not used.issubset(valid):                   # 情况 2：编号越界
+        return "资料中未找到相关说明。"
+    weak = [n for n in used if hits[n-1][1] &lt; min_score]  # 情况 3：低分证据
+    if weak:
+        return "资料中未找到相关说明。"
+    return answer</code></pre>三种情况都返回统一拒答文案，是为了避免给用户「部分可信」的错觉。为什么不能只靠 Prompt：模型的输出本质是文本，它学会了 <code>[n]</code> 这种格式，但并不知道 <code>n</code> 的范围和分数——这些是外部系统的运行时状态，不在模型的上下文语义里。Prompt 能降低错误率，不能提供保证；代码校验是确定性的，且能在日志里留下「哪次请求被拦截」的证据，便于事后评测与追责。</div>
+</div>
+
+<h2 id="check">七、自检：你能用自己的话解释吗</h2>
+<div class="card">
+<ol class="concept">
+<li>为什么说「切分决定了 RAG 的质量上限」？请用「一个向量是一段文本的平均语义」这个说法，解释标题丢失为什么会让召回变差。</li>
+<li>Embedding 模型和聊天模型在 RAG 里各自承担什么角色？为什么不能用同一个模型既生成向量又生成答案？如果库和查询用了不同 Embedding 模型，相似度分数还可靠吗？</li>
+<li>为什么 Top-K 不是越大越好？请从「上下文噪声」和「lost in the middle」两个角度说明，并解释为什么 Rerank 无法弥补召回阶段的遗漏。</li>
+<li>元数据过滤和向量检索分别回答什么问题？为什么涉及用户权限时必须先过滤再检索，而不是先检索再用 Prompt 要求模型「别提别人的信息」？</li>
+<li>引用溯源链条里，哪几件事必须由代码完成、哪几件事可以交给模型？如果模型输出了一个不存在的 <code>[7]</code>，你的系统应该在哪个环节发现它？</li>
 </ol>
-<div class="note ok"><strong>完成标志：</strong>能画出 RAG 流程图，并解释为什么「无答案问题」必须让模型说不知道。</div>
+</div>
+<p class="note">检验方法：合上页面，把五个问题当作面试题讲给同事听。如果你只能说出「RAG 就是先检索再生成」这类口号，说明还停留在名词层；能讲清「分数分布怎么看、元数据为什么先过滤、引用为什么要代码校验」，才算真正掌握。</p>
 
-<h2 id="accept">四、验收标准</h2>
-<ul class="check">
-<li>能把 Markdown 切成带元数据的片段并入库</li>
-<li>检索返回文本 + 来源 + 相似度</li>
-<li>答案带可点击/可查的引用编号</li>
-<li>知识库中没有的答案能正确拒答</li>
-<li>10 个测试问题命中率 ≥ 8/10</li>
-</ul>
-
-<h2 id="next">五、下周预告</h2>
-<p><strong>W6 · 记忆与上下文压缩</strong>：RAG 解决「知道」，记忆解决「记住」。下周学习短期/长期记忆分层、对话摘要、事实抽取与上下文压缩，让 Agent 真正「记得你」。</p>
+<h2 id="next">八、下一章衔接：本章产出如何成为下一章输入</h2>
+<p>本章交付的是一个<strong>能检索外部知识、带引用作答的助手</strong>：切分器、向量库、<code>ask_with_rag()</code>、引用校验函数。它解决了「模型不知道的事」，但它对<em>你是谁、你们之前聊过什么</em>一无所知——每次新会话都像第一次见面。下一章 W6「记忆系统与上下文压缩」要解决的正是另一半：把对话中的稳定事实、历史摘要和当前消息分层管理，让助手跨会话记住用户，同时在有限的上下文窗口里做取舍。</p>
+<p>本章有三样东西会直接成为下一章的输入。第一，<strong>「检索什么、怎么注入 Prompt」的方法论</strong>会被复用：W6 的情节记忆检索本质上就是把「历史对话片段」当成另一个知识库，用同一套 Embedding 与 Top-K 逻辑取回。第二，<strong>元数据与溯源的纪律</strong>会升级成记忆的事实来源记录——一条用户偏好写入时也要带上时间、来源对话和置信度，否则冲突时无从判断该信谁。第三，<strong>对上下文预算的敏感</strong>会变成 W6 的核心约束：RAG 里你学会了控制 Top-K 不要塞爆上下文，W6 里你要在「用户画像、历史摘要、最近对话」之间分配同一块预算，并学会把旧对话压缩成摘要。简单说：<strong>W5 让 Agent 知道世界，W6 让 Agent 记住你，而两者争夺的是同一块上下文窗口</strong>。</p>
 <footer>Agent 开发 8 周学习手册 · W5 · 全栈学习目录</footer>
 </div>
 </body>

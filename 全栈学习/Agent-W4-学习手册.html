@@ -21,6 +21,20 @@ ul,ol{padding-left:22px;color:var(--ink2)}li{margin:5px 0}.check li{list-style:n
 nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 0}nav a{font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 10px}
 footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;padding-top:18px;border-top:1px solid var(--line)}
 @media(max-width:760px){.wrap{padding:18px 14px 60px}h1{font-size:25px}header{padding:24px}}
+/* 教材化新增类 */
+.scene{background:linear-gradient(135deg,#f8f9ff,#fff);border:1px solid #dcd8ff;border-left:5px solid var(--accent);border-radius:12px;padding:16px 20px;margin:14px 0}
+.scene h3{margin-top:0}
+.model{background:#fbfcff;border:1px dashed #c7c9f5;border-radius:12px;padding:16px 20px;margin:14px 0}
+.model pre{background:#111827;color:#e5e7eb;border-radius:10px;padding:12px 14px;margin:10px 0 0}
+.walk .card{border-left:4px solid var(--accent)}
+.walk h3{margin-top:18px}
+.debug h3{color:var(--red);border-bottom:1px solid var(--red-soft);padding-bottom:6px}
+.debug .seg{margin:8px 0}.debug .seg strong{display:inline-block;min-width:64px;color:var(--ink)}
+.exercise{border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin:14px 0;background:#fff}
+.exercise h3{margin-top:0}
+.answer{margin-top:10px;padding:10px 14px;background:var(--green-soft);border-left:4px solid var(--green);border-radius:0 8px 8px 0;color:#14532d}
+.answer p,.answer ul,.answer ol{margin:4px 0}
+.term td:first-child{font-weight:700;color:#3730a3;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -28,96 +42,390 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;paddi
 <header>
   <span class="tag">WEEK 4 / 8 · FRAMEWORKS</span>
   <h1>W4 · 框架与多 Agent 编排</h1>
-  <p class="lead">本周目标：理解框架解决的真正问题（状态管理、分支循环、人工介入、持久化），用 LangGraph 重构 W3 的手写 Agent，并初步实践多 Agent 角色分工。</p>
-  <div class="pills"><span class="pill pi">周期：5 天学习 + 2 天实战</span><span class="pill pg">产出：框架版 + 多 Agent Demo</span><span class="pill pa">前置：W3 手写循环</span></div>
-  <nav><a href="#plan">每日安排</a><a href="#core">核心知识</a><a href="#lab">实战任务</a><a href="#accept">验收标准</a><a href="#next">下周预告</a></nav>
+  <p class="lead">本章要解决的真实问题：当你把 W3 的手写循环扩展成「选题 → 研究 → 写作 → 审核」多角色流水线时，状态散落、分支嵌套、进程一停就全丢、角色上下文互相污染——你需要一个编排框架把流程变成可维护、可恢复的图。</p>
+  <div class="pills"><span class="pill pi">前置：W3 手写 Agent 循环</span><span class="pill pg">产出：框架版 + 多 Agent Demo</span><span class="pill pa">主题：LangGraph / 条件边 / Handoff / 何时不用框架</span></div>
+  <nav><a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一章</a></nav>
 </header>
 
-<h2 id="plan">一、每日详细安排</h2>
-<div class="day"><div class="d">Day 1</div><div class="b"><h3>为什么需要框架</h3>
-<p><strong>上午（1h）：</strong>列出 W3 手写循环里重复且易错的样板代码：状态保存、消息裁剪、工具分发、中断恢复。</p>
-<p><strong>下午（1.5h）：</strong>安装 <code>langgraph langchain-openai</code>，跑通官方最小示例。</p>
-<p><strong>交付：</strong>一张表：手写代码 vs 框架对应的能力。</p></div></div>
-
-<div class="day"><div class="d">Day 2</div><div class="b"><h3>LangGraph 核心概念</h3>
-<p><strong>上午（1.5h）：</strong>理解 State（状态）、Node（节点函数）、Edge（边，含条件边）、Checkpointer（持久化）。</p>
-<p><strong>下午（1h）：</strong>画一个「模型节点 ↔ 工具节点」的条件循环图。</p>
-<p><strong>交付：</strong>手绘流程图 + 对应代码骨架。</p></div></div>
-
-<div class="day"><div class="d">Day 3</div><div class="b"><h3>用 create_react_agent 重构</h3>
-<p><strong>上午（1.5h）：</strong>用 <code>create_react_agent</code> 一行创建 Agent，把 W3 的工具注册进去。</p>
-<p><strong>下午（1h）：</strong>对比手写版与框架版的轨迹输出是否一致。</p>
-<p><strong>交付：</strong>框架版 Agent，功能与 W3 对齐。</p></div></div>
-
-<div class="day"><div class="d">Day 4</div><div class="b"><h3>OpenAI Agents SDK 速览</h3>
-<p><strong>上午（1h）：</strong>学习 Agent / Runner / Handoff / Guardrail / Tracing 五个概念。</p>
-<p><strong>下午（1.5h）：</strong>用 SDK 写一个带 Guardrail（输入校验）的客服 Agent。</p>
-<p><strong>交付：</strong>能对比 LangGraph 与 Agents SDK 的适用场景。</p></div></div>
-
-<div class="day"><div class="d">Day 5</div><div class="b"><h3>多 Agent 协作模式</h3>
-<p><strong>上午（1h）：</strong>两种模式：Handoff（把任务转交给另一个 Agent）、Supervisor（主管调度子 Agent）。</p>
-<p><strong>下午（1.5h）：</strong>实现「研究员 → 写手」两角色流水线，研究员产出资料，写手产出文章。</p>
-<p><strong>交付：</strong>两 Agent 分工 Demo。</p></div></div>
-
-<div class="day"><div class="d">Day 6-7</div><div class="b"><h3>周末实战：三角色内容流水线</h3>
-<p>实现「选题 Agent → 写作 Agent → 审核 Agent」流水线。用 LangGraph 的状态在三个节点间传递产物，审核不通过则回到写作节点重试（条件边）。</p></div></div>
-
-<h2 id="core">二、核心知识点精讲</h2>
+<h2 id="problem">一、这一章到底解决什么问题</h2>
+<div class="scene">
+<h3>一个具体到能复现的场景</h3>
+<p>上一章你的手写 Agent 能「查资料并总结」了。现在产品提了新需求：做一个内容流水线——</p>
+<ul>
+<li><strong>选题 Agent</strong> 根据热点定一个题目；</li>
+<li><strong>研究员 Agent</strong> 带着搜索/读取工具，把题目查清楚，产出带来源的资料；</li>
+<li><strong>写手 Agent</strong> 拿资料写成初稿；</li>
+<li><strong>审核 Agent</strong> 检查初稿，不通过就打回写手重写，最多两轮。</li>
+</ul>
+<p>你试着用 W3 那套手写循环去实现，很快撞上四堵墙：</p>
+<ul>
+<li><strong>状态散落。</strong>选题、资料、初稿、审核意见、重试次数散落在函数局部变量和一堆 <code>messages</code> 列表里。想在审核节点拿到「写手第三轮用的哪段资料」，得翻代码才知道它存在哪个变量。</li>
+<li><strong>分支嵌套。</strong>「有工具调工具、没工具看有没有审核意见、意见不通过要不要重试、重试是否超上限」——<code>if/else</code> 套了四层，读代码的人已经看不出流程长什么样。</li>
+<li><strong>不可恢复。</strong>跑到写手节点时进程崩了或你要人工审批，重启后一切从头来。没有地方存「跑到哪、产出是什么」。</li>
+<li><strong>上下文污染。</strong>写手不该看到审核的草稿腔调，审核不该继承写手的工具调用历史。你把四个角色的对话塞进同一个 <code>messages</code>，模型开始串台：写手写出了审核意见的口吻。</li>
+</ul>
+<p>这四堵墙不是你的代码写得烂，而是「用循环语句硬扛编排」这件事本身到了极限。你需要把「谁在什么条件下运行、数据怎么在角色间流转、状态存在哪」从 <code>if/else</code> 里抽出来，变成一张看得见的图。这就是编排框架（LangGraph）和多 Agent 分工要解决的事。</p>
+</div>
 <div class="card">
-<h3>1. LangGraph 最小骨架</h3>
-<pre><code>from langgraph.prebuilt import create_react_agent
+<h3>学完这一章，你能做到什么</h3>
+<ul>
+<li>说清框架到底替你管理了什么（状态、分支、循环、持久化、可观测），而不是笼统地说「框架好用」。</li>
+<li>用 <code>create_react_agent</code> 一行创建一个带工具的 Agent，把 W3 的工具注册进去。</li>
+<li>用 LangGraph 的 <strong>State / Node / Edge</strong> 手搭一张图，并用<strong>条件边</strong>实现「审核不过就回到写手」的循环。</li>
+<li>用 <strong>Checkpointer + thread_id</strong> 让流程能中断后恢复，理解它为什么比手写全局变量可靠。</li>
+<li>实现 <strong>Handoff（交接）</strong> 与 <strong>Supervisor（主管调度）</strong> 两种多 Agent 分工，并判断什么时候根本不该拆成多 Agent。</li>
+</ul>
+</div>
+<p>还是那句话：先手写，再上框架。这一章开头我们会用原生 OpenAI SDK 把多 Agent 流水线手写一遍——你会亲身体会上面四堵墙，然后看框架 how 把它们逐个拆掉。</p>
+
+<h2 id="model">二、心智模型：把框架想成「工厂流水线」</h2>
+<div class="model">
+<p>把多 Agent 系统想成一条工厂流水线，而不是一段程序：</p>
+<ul>
+<li><strong>State（状态）= 传送带上的工单。</strong>它是一份共享数据结构（比如 <code>{topic, research, draft, review, retries}</code>），每个工位都能读到全部字段、也只把自己负责的字段写好再往下传。它是唯一的真相来源，不散落在各函数局部变量里。</li>
+<li><strong>Node（节点）= 工位。</strong>一个节点就是一个函数，输入整个 State，输出对 State 的更新。「选题工位」「研究工位」「写作工位」「审核工位」各司其职，彼此不知道对方内部怎么实现。</li>
+<li><strong>Edge（边）= 传送带。</strong>它规定工单从哪个工位流到哪个工位。普通边是固定流向（研究 → 写作）；<strong>条件边</strong>是分拣闸（审核 → 若通过则出厂 END，否则回写作）。</li>
+<li><strong>Checkpointer（检查点）= 工单存档柜。</strong>每经过一个工位就把当前工单拍个快照存起来，带上 <code>thread_id</code>。进程崩了、或者要「暂停等人审批」，靠 <code>thread_id</code> 就能从存档恢复，而不是从头再来。</li>
+<li><strong>Supervisor / Handoff = 调度规则。</strong>要么有一个主管Agent决定下一步派给谁（Supervisor），要么当前Agent主动把话筒交给下一个（Handoff）。</li>
+</ul>
+<h3>数据流图：三角色流水线在图上长这样</h3>
+<pre>              ┌──────────────┐
+              │   entry       │
+              └──────┬───────┘
+                     ▼
+         ┌───────────────────────┐
+         │ Node: researcher      │  读 State.topic
+         │  循环调 search/read   │  写 State.research（带来源）
+         └───────────┬───────────┘
+                     │ 普通边
+                     ▼
+         ┌───────────────────────┐
+         │ Node: writer          │  读 State.research
+         │  写初稿               │  写 State.draft
+         └───────────┬───────────┘
+                     │ 普通边
+                     ▼
+         ┌───────────────────────┐
+         │ Node: reviewer        │  读 State.draft
+         │  审核 + retries+1     │  写 State.review
+         └───────────┬───────────┘
+                     │ 条件边 should_continue(state)
+        ┌────────────┼────────────┐
+        ▼            ▼            ▼
+  review=PASS   retries&lt;2且    retries≥2
+   → END        未通过 → writer → END
+                  （循环！）     （防死循环）
+
+  每个节点执行后 → Checkpointer 存快照（key = thread_id）</pre>
+<p>关键在「数据如何传递」：节点之间<strong>不直接传参</strong>，而是各自读写同一份 State。这让「审核拿到写手的初稿」变成「读 State.draft」这一个动作，而不是在函数间一层层传参。条件边让循环从嵌套的 <code>if</code> 变成图上的一条回边——<strong>流程结构第一次变得可以用眼睛看</strong>。</p>
+</div>
+<div class="note"><strong>框架没有魔法：</strong>LangGraph 的节点本质还是 Python 函数，条件边本质还是返回字符串的函数。框架做的是把这些散落的约定「结构化 + 可视化 + 可持久化」。理解了 W3 的循环，你就理解了这个图的每一条边在干什么。</div>
+
+<h2 id="walk" class="walk">三、从零跑通：一个完整例子</h2>
+<p>我们先用<strong>原生 OpenAI 兼容 SDK</strong>（<code>client.chat.completions.create</code>）手写一个「主管 + 研究员 + 写手」的多 Agent 流水线，让你亲眼看到上一章那四堵墙；然后给出 LangGraph 对照版，看框架如何把同一件事变成图。原生版可直接运行（依赖 <code>pip install openai</code>）。</p>
+
+<h3>版本 A：原生 SDK 手写多 Agent（可运行）</h3>
+<div class="card">
+<pre><code>import json
+from openai import OpenAI
+
+client = OpenAI(api_key="sk-xxx")   # 自建网关改 base_url / api_key 即可
+
+# ---------- 1. 工具：研究员用来查资料 ----------
+def search(query: str) -&gt; dict:
+    return {"ok": True, "results": [f"https://example.com/{query.replace(' ', '_')}"]}
+
+def read(url: str) -&gt; dict:
+    return {"ok": True, "text": f"关于 {url} 的要点：生态成熟、文档丰富、社区活跃。"}
+
+TOOLS_MAP = {"search": search, "read": read}
+TOOLS = [
+    {"type":"function","function":{"name":"search","description":"按关键词搜索网页",
+     "parameters":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}}},
+    {"type":"function","function":{"name":"read","description":"读取网页正文",
+     "parameters":{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}}},
+]
+
+# ---------- 2. 三个角色各自的系统指令（角色隔离的关键） ----------
+ROLE_PROMPTS = {
+    "supervisor": "你是调度主管。根据当前进度判断下一步派给谁。"
+                  "只回答一个词：researcher（资料不足）、writer（资料够了要写稿）、done（已完成）。",
+    "researcher": "你是研究员。调用工具查清主题，最后用中文给出带来源的要点清单，不要写文章正文。",
+    "writer":     "你是写手。只根据给定资料写成一篇短文，不要调用工具，不要写审核意见。",
+}
+
+# ---------- 3. 通用调用：每个角色都是一次独立的 chat.completions.create ----------
+def call_model(role, messages, tools=None):
+    resp = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[{"role":"system","content":ROLE_PROMPTS[role]}] + messages,  # 角色指令置顶
+        tools=tools or [],
+        tool_choice="auto" if tools else "none",
+    )
+    return resp.choices[0].message
+
+# ---------- 4. 研究员：复用 W3 的循环跑工具 ----------
+def researcher(topic):
+    messages = [{"role":"user","content":f"查清这个主题并给带来源的要点：{topic}"}]
+    for _ in range(6):                       # 步数上限（W3 的保险丝）
+        msg = call_model("researcher", messages, tools=TOOLS)
+        messages.append(msg)
+        if not msg.tool_calls:
+            return msg.content               # 要点清单 = 研究产物
+        for call in msg.tool_calls:
+            args = json.loads(call.function.arguments)
+            try:
+                result = TOOLS_MAP[call.function.name](**args)
+            except Exception as e:
+                result = {"ok": False, "error": str(e)}   # 错误回传（W3 的纠错）
+            messages.append({"role":"tool","tool_call_id":call.id,
+                             "content":json.dumps(result, ensure_ascii=False)})
+    return "研究超时，资料不全"
+
+# ---------- 5. 写手：拿资料写稿，不接触研究员的上下文 ----------
+def writer(topic, research):
+    messages = [{"role":"user","content":f"主题：{topic}\n资料：\n{research}\n请写成短文。"}]
+    return call_model("writer", messages).content   # 只有 system + 这一条，无工具历史
+
+# ---------- 6. 共享状态 + 主管调度循环 ----------
+def run_pipeline(topic):
+    state = {"topic": topic, "research": None, "draft": None}   # 状态是手写 dict
+    for step in range(10):
+        # 主管只看进度摘要，不看各角色的完整对话，避免上下文污染
+        summary = (f"任务：{state['topic']}；资料：{'有' if state['research'] else '无'}；"
+                   f"初稿：{'有' if state['draft'] else '无'}。下一步派给谁？")
+        who = call_model("supervisor", [{"role":"user","content":summary}]).content.strip()
+        print(f"[第{step+1}步] 主管派给 → {who}")
+        if who == "researcher":
+            state["research"] = researcher(state["topic"])   # 写回共享状态
+        elif who == "writer":
+            if not state["research"]:
+                continue                                      # 没资料不写稿
+            state["draft"] = writer(state["topic"], state["research"])
+        elif who == "done":
+            return state["draft"]
+    return state["draft"] or "未完成"
+
+if __name__ == "__main__":
+    print(run_pipeline("对比 Python 和 Rust 该先学哪个"))</code></pre>
+</div>
+
+<h3>逐块拆解：为什么这么写</h3>
+<table>
+<thead><tr><th>#</th><th>代码/片段</th><th>为什么这么写（这堵墙在哪）</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>ROLE_PROMPTS</code> 分角色字典</td><td>每个角色只拿自己的 system 指令，写手看不到「研究员」的口吻要求。这是对抗上下文污染的第一道隔离。</td></tr>
+<tr><td>2</td><td><code>call_model(role, messages, tools)</code></td><td>把「加角色 system + 调 SDK」封装成一处，三个角色复用。否则每处都要手写一遍，改 model 要改三遍。</td></tr>
+<tr><td>3</td><td><code>tool_choice="auto" if tools else "none"</code></td><td>有工具才允许模型提工具调用；写手不该调工具，显式关掉，避免它凭空造 <code>tool_calls</code>。</td></tr>
+<tr><td>4</td><td><code>researcher()</code> 内部 <code>for _ in range(6)</code></td><td>直接复用 W3 的循环与三种保险丝。说明 W3 的产出是本章的积木，不是被推翻。</td></tr>
+<tr><td>5</td><td><code>researcher</code> 返回 <code>msg.content</code></td><td>研究员的产物是「要点清单」这段文本，而不是整段工具轨迹；只把产物交给下游，减少噪音。</td></tr>
+<tr><td>6</td><td><code>writer(topic, research)</code> 只接两条输入</td><td>写手刻意不接收研究员的 <code>messages</code>，只接收结论文本——这就是「角色间传产物而非传上下文」的分工原则。</td></tr>
+<tr><td>7</td><td><code>state = {"topic":..., "research":..., "draft":...}</code></td><td>手写共享状态。它解决「状态散落」，但只是普通 dict：进程一停就没了，也没有类型约束——这正是后面 Checkpointer 要补的洞。</td></tr>
+<tr><td>8</td><td><code>summary = "资料：有/无..."</code></td><td>主管只看进度摘要而非完整对话，避免主管被长文本淹没，也避免它学到写手的措辞。</td></tr>
+<tr><td>9</td><td><code>who = ... .content.strip()</code></td><td>让主管输出单个词，便于 <code>if/else</code> 分派。脆弱点：模型多输出一句解释就匹配失败——手写解析的隐患。</td></tr>
+<tr><td>10</td><td><code>if who == "researcher"/"writer"/"done"</code></td><td>这就是手写版「调度分支」。角色一多，这里会变成一长串 <code>elif</code>，且重试/回退逻辑还得继续往里套——第二堵墙。</td></tr>
+<tr><td>11</td><td><code>if not state["research"]: continue</code></td><td>手写的前置条件校验。散落在循环里，容易漏；框架里这类约束会变成图的显式结构。</td></tr>
+<tr><td>12</td><td><code>return state["draft"] or "未完成"</code></td><td>兜底返回。因为手写状态没有检查点，循环耗尽后只能给个残缺结果——第三堵墙（不可恢复）在此暴露。</td></tr>
+</tbody>
+</table>
+
+<h3>版本 B：LangGraph 对照版——同一件事变成图</h3>
+<p>现在看框架如何把上面的手写流水线结构化。依赖 <code>pip install langgraph langchain-openai</code>。</p>
+<div class="card">
+<pre><code>from typing import TypedDict
 from langchain_openai import ChatOpenAI
+from langgraph.graph import StateGraph, END
+from langgraph.prebuilt import create_react_agent
+from langgraph.checkpoint.memory import MemorySaver
 
 llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
-agent = create_react_agent(llm, tools=[search, read, calculate])
-result = agent.invoke({"messages": [{"role": "user", "content": "研究黑洞并总结"}]})
-print(result["messages"][-1].content)</code></pre>
-</div>
-<div class="card">
-<h3>2. 自定义图：条件边实现循环</h3>
-<pre><code>from langgraph.graph import StateGraph, END
 
-def should_continue(state):
-    last = state["messages"][-1]
-    return "tools" if last.tool_calls else END
+# ---------- 1. State：一份强类型的共享工单 ----------
+class State(TypedDict):
+    topic: str
+    research: str
+    draft: str
+    review: str
+    retries: int
 
-graph = StateGraph(AgentState)
-graph.add_node("agent", call_model)
-graph.add_node("tools", tool_node)
-graph.add_conditional_edges("agent", should_continue)
-graph.add_edge("tools", "agent")
-graph.set_entry_point("agent")
-app = graph.compile(checkpointer=MemorySaver())</code></pre>
+# ---------- 2. create_react_agent：一行造出带工具的 Agent ----------
+# 它内部就是 W3 的循环：模型 → 有 tool_calls 调工具 → 回传 → 直到自然完成
+research_agent = create_react_agent(llm, tools=[search, read])
+
+# ---------- 3. Node：每个工位是一个函数，输入 State，输出 State 的更新 ----------
+def researcher_node(state: State):
+    result = research_agent.invoke({"messages": [
+        {"role": "user", "content": f"查清并给带来源要点：{state['topic']}"}]})
+    return {"research": result["messages"][-1].content}
+
+def writer_node(state: State):
+    resp = llm.invoke(f"主题：{state['topic']}\n资料：{state['research']}\n写成短文。")
+    return {"draft": resp.content}
+
+def reviewer_node(state: State):
+    resp = llm.invoke(f"审核这篇短文，通过请以 PASS 开头：\n{state['draft']}")
+    return {"review": resp.content, "retries": state["retries"] + 1}
+
+# ---------- 4. 条件边：决定循环还是结束 ----------
+def should_continue(state: State) -&gt; str:
+    if state["review"].startswith("PASS"):
+        return END                      # 通过 → 出厂
+    if state["retries"] &gt;= 2:
+        return END                      # 重试上限 → 出厂（防死循环）
+    return "writer"                     # 不通过 → 回写手工位（循环！）
+
+# ---------- 5. 组图：边把工位连成看得见的流程 ----------
+graph = StateGraph(State)
+graph.add_node("researcher", researcher_node)
+graph.add_node("writer", writer_node)
+graph.add_node("reviewer", reviewer_node)
+graph.set_entry_point("researcher")
+graph.add_edge("researcher", "writer")                 # 普通边：固定流向
+graph.add_edge("writer", "reviewer")
+graph.add_conditional_edges("reviewer", should_continue) # 条件边：分流/回环
+app = graph.compile(checkpointer=MemorySaver())          # 检查点：可中断恢复
+
+# ---------- 6. 运行：用 thread_id 标识一次会话 ----------
+result = app.invoke(
+    {"topic": "对比 Python 和 Rust 该先学哪个", "retries": 0},
+    config={"configurable": {"thread_id": "run-001"}},
+)
+print(result["draft"])</code></pre>
 </div>
 <table>
-<tr><th>框架</th><th>强项</th><th>适合</th></tr>
-<tr><td>LangGraph</td><td>图式编排、状态持久化、中断恢复</td><td>复杂流程、生产级</td></tr>
-<tr><td>OpenAI Agents SDK</td><td>轻量、Handoff、Tracing</td><td>快速原型、官方生态</td></tr>
-<tr><td>AutoGen / CrewAI</td><td>角色对话、团队隐喻</td><td>多角色内容生产</td></tr>
+<thead><tr><th>手写版痛点</th><th>LangGraph 对应物</th><th>改善在哪</th></tr></thead>
+<tbody>
+<tr><td>状态散落各处 dict</td><td><code>State(TypedDict)</code> 一份工单</td><td>所有节点读写同一结构，字段一目了然，有类型约束</td></tr>
+<tr><td><code>if/elif</code> 嵌套调度</td><td>Node + Edge + 条件边</td><td>循环变成图上的一条回边，流程可视化</td></tr>
+<tr><td>W3 循环重写一遍</td><td><code>create_react_agent</code></td><td>一行复用「模型↔工具」循环，少写几十行样板</td></tr>
+<tr><td>进程停了全丢</td><td><code>checkpointer + thread_id</code></td><td>每节点存快照，可中断、可恢复、可回放</td></tr>
+<tr><td>角色上下文串台</td><td>节点各自定义输入</td><td>写手节点只读 <code>state['research']</code>，天然隔离</td></tr>
+</tbody>
 </table>
-<div class="note warn"><strong>原则：</strong>多 Agent 不是越多越好。先单 Agent + 好工具；只有遇到「角色冲突 / 上下文过大 / 职责明显不同」才拆分，否则调试成本剧增。</div>
+<div class="note ok"><strong>create_react_agent 的定位：</strong>它就是 W3 手写循环的「官方封装」——内部仍是「模型输出 → 有 tool_calls 就调工具并回传 → 没有就结束」。用它是因为标准 ReAct 场景没必要重写；一旦你要自定义分支、回环、人工审批，就用 <code>StateGraph</code> 自己搭图。</div>
 
-<h2 id="lab">三、实战任务：三角色内容流水线</h2>
+<h2 id="debug" class="debug">四、三个失败现场</h2>
+
+<h3>现场一：条件边没终止，图在 writer ↔ reviewer 之间死循环</h3>
+<p><strong>现象：</strong>审核一直不通过，流水线在「写手→审核→写手」之间无限打转，token 狂涨，永远不返回。</p>
+<p><strong>原因：</strong>条件边只判断了「通过 → END / 不通过 → writer」，忘了设重试上限。模型可能永远挑出小毛病，循环没有出口。</p>
+<p><strong>修复代码：</strong></p>
+<pre><code>def should_continue(state: State) -&gt; str:
+    if state["review"].startswith("PASS"):
+        return END
+    if state["retries"] &gt;= 2:              # ① 必须有硬上限，对应 W3 的 max_steps
+        return END
+    return "writer"
+
+# ② reviewer 节点每次把 retries + 1，条件边才有数可判
+def reviewer_node(state: State):
+    resp = llm.invoke(f"审核，通过请以 PASS 开头：\n{state['draft']}")
+    return {"review": resp.content, "retries": state.get("retries", 0) + 1}</code></pre>
+
+<h3>现场二：用 checkpointer 恢复时，报「缺少 state 字段」或产物丢失</h3>
+<p><strong>现象：</strong>第一次跑到 writer 崩了；用同一个 <code>thread_id</code> 重跑，结果不对——初稿没接上，或抛出 <code>KeyError: 'research'</code>。</p>
+<p><strong>原因：</strong>两个常见错：(1) 调用 <code>invoke</code> 时传入的初始 state 覆盖了存档状态，或没传 <code>config</code> 里同一个 <code>thread_id</code>；(2) 节点返回的更新字典漏了字段，或读取时用 <code>state["x"]</code> 而存档里没有该键。</p>
+<p><strong>修复代码：</strong></p>
+<pre><code>config = {"configurable": {"thread_id": "run-001"}}   # ① thread_id 必须前后一致
+
+# ② 恢复/继续时不要重新塞全量初始 state；用 None 表示沿用存档
+app.invoke(None, config=config)
+
+# ③ 节点里读取新字段用 .get，写回时只更新自己负责的字段
+def writer_node(state: State):
+    research = state.get("research", "")               # 防止旧存档没这个键
+    if not research:                                   # 依赖没满足就不要硬写
+        return {"draft": ""}
+    return {"draft": llm.invoke(f"资料：{research}\n写成短文").content}
+
+# ④ 想看某节点执行前的快照，可先取出来检查
+snapshot = app.get_state(config)
+print(snapshot.values)</code></pre>
+
+<h3>现场三：为了「多 Agent」硬拆角色，结果互相甩锅、调试地狱</h3>
+<p><strong>现象：</strong>你把本来一个 Agent + 两个工具就能做的事拆成「搜索员 / 摘要员 / 校验员」三个 Agent。结果三者对「资料够不够」判断不一致，来回 Handoff，日志里全是角色互推，正确率反而比单 Agent 低。</p>
+<p><strong>原因：</strong>多 Agent 不是越多越好。角色之间没有真正的「职责冲突 / 上下文隔离需求」时，拆分只会带来额外的协调成本、信息损耗和不确定性。Handoff 把上下文在角色间搬来搬去，每搬一次都可能丢信息。</p>
+<p><strong>修复代码：</strong><strong>收回来，用单 Agent + 好工具</strong>——</p>
+<pre><code># 反例：三角色互推，协调成本 &gt; 收益
+# researcher → summarizer → validator → researcher → ...
+
+# 正例：一个 ReAct Agent 配齐工具，让它自己决定何时停
+agent = create_react_agent(
+    llm,
+    tools=[search, read, calculate],
+    state_modifier="你是研究助手：先搜再读，信息足够后给带来源的结论。",
+)
+result = agent.invoke({"messages": [{"role": "user", "content": "研究 X 并总结"}]})
+
+# 只有当出现下列情况才拆分：
+# ① 角色间需要不同 system 约束且互相干扰（如写手 vs 审核）
+# ② 单个上下文装不下所有角色的历史
+# ③ 职责可被清晰隔离且产物是结构化数据（如本例的 research/draft/review）</code></pre>
+<div class="note warn"><strong>何时不该用框架 / 不该多 Agent：</strong>任务只有一两步、工具少于三个、逻辑没有回环或人工审批时，W3 的手写循环反而更短更清楚。框架的价值在「状态复杂 + 分支循环 + 需要持久化/可观测」时才显现；多 Agent 的价值在「角色确有冲突或上下文隔离需求」时才为正。</div>
+
+<h2 id="terms">五、名词对照：它到底解决什么问题</h2>
+<div class="term">
+<table>
+<thead><tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr></thead>
+<tbody>
+<tr><td>编排框架</td><td>状态、分支、循环、恢复全靠手写 if/else，规模一大就不可维护</td><td>多步、多分支、需持久化/可观测的流程</td><td>以为框架「更智能」；它只管理流程，智能仍来自模型和 prompt</td></tr>
+<tr><td>State</td><td>数据散落各函数局部变量，想看某产物得翻代码</td><td>多个步骤要共享/传递数据时</td><td>以为 State 是全局大杂烩；应只放流程真正要流转的字段</td></tr>
+<tr><td>Node</td><td>步骤逻辑和调度逻辑混在一坨主循环里</td><td>每个可独立命名的处理阶段</td><td>以为节点必须是 Agent；普通 Python 函数也能当节点</td></tr>
+<tr><td>Edge / 条件边</td><td>回退、重试逻辑埋进嵌套 if，流程看不见</td><td>固定流向用普通边；分流/循环用条件边</td><td>以为条件边是「if 换个写法」；它把分支变成图结构，可读可测</td></tr>
+<tr><td>Checkpointer</td><td>进程一停轨迹全丢，无法中断审批或恢复</td><td>长任务、需人工介入、可能失败重试</td><td>以为它是日志；它存的是可恢复的完整状态快照</td></tr>
+<tr><td>create_react_agent</td><td>每个项目都重写一遍「模型↔工具」循环</td><td>标准 ReAct（工具调用）场景</td><td>以为它不能自定义；要复杂分支时才换 StateGraph 手搭</td></tr>
+<tr><td>Handoff（交接）</td><td>没有明确的「话筒转移」，多 Agent 各自为政</td><td>当前 Agent 判断该由别的专家接手</td><td>以为交接会自动带上全部上下文；要设计传什么产物</td></tr>
+<tr><td>Supervisor（主管）</td><td>多个 Agent 谁先谁后没有统一决策</td><td>任务分派需 centrally 决策时</td><td>以为主管必须是最强的模型；它只做路由，轻量模型即可</td></tr>
+<tr><td>多 Agent</td><td>单一上下文塞不下、角色约束互相打架时无解</td><td>职责可隔离、产物结构化、确有角色冲突</td><td>以为越多越专业；无隔离需求时拆分只会增加协调损耗</td></tr>
+<tr><td>何时不用框架</td><td>简单任务上框架，反而增加依赖、概念和学习成本</td><td>一两步、少工具、无回环、不需恢复</td><td>以为「生产就必须上框架」；能用 W3 手写循环讲清楚的就别急</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="exercise" class="exercise">六、练习（附参考答案）</h2>
+
+<div class="exercise">
+<h3>练习 1 · 补条件边：给审核循环装出口</h3>
+<p>补全下面的条件边，要求：审核通过 → 结束；未通过且重试 &lt; 3 → 回写手；否则 → 结束。</p>
+<pre><code>def should_continue(state: State) -&gt; str:
+    if ____________________:
+        return END
+    if ____________________:
+        return END
+    return "writer"</code></pre>
+<div class="answer"><p><strong>参考答案：</strong><code>if state["review"].startswith("PASS"): return END</code>；<code>if state["retries"] &gt;= 3: return END</code>；否则 <code>return "writer"</code>。同时 reviewer 节点必须每轮 <code>retries + 1</code>，否则第二个判断永远不成立。两个出口分别对应「正常完成」与「防死循环上限」，缺后者图会无限回环。</p></div>
+</div>
+
+<div class="exercise">
+<h3>练习 2 · 判断题：该不该拆成多 Agent？</h3>
+<p>下面三个场景，哪些该用多 Agent，哪些用单 Agent + 工具就够？说明理由。</p>
 <ol>
-<li>建立 <code>agent-w4/</code>，安装 langgraph。</li>
-<li>定义共享 State：<code>{topic, research, draft, review, retries}</code>。</li>
-<li>三个节点：选题、写作、审核；审核失败走条件边回到写作。</li>
-<li>加 Checkpointer，能用 thread_id 恢复中断的会话。</li>
-<li>打印每个节点的输入输出，验证状态流转。</li>
+<li>一个客服机器人：查订单、查物流、回答 FAQ，三个工具，一步或两步就能答完。</li>
+<li>一个内容团队：写手负责流畅行文，审核负责合规红线，两者的 system 约束互相冲突，且审核必须看到「未经审核口吻污染」的原稿。</li>
+<li>一个计算器 Agent：只有 <code>add</code> 和 <code>multiply</code> 两个工具，任务是把表达式算出来。</li>
 </ol>
-<div class="note ok"><strong>完成标志：</strong>能说清 Node / Edge / State / Checkpointer 各自解决什么问题。</div>
+<div class="answer"><p><strong>参考答案：</strong>(1) 单 Agent + 三工具即可，任务短、无角色冲突，拆分徒增协调。(2) 该拆——写手与审核约束冲突、且要求上下文隔离（审核要看到未被自己口吻污染的稿），正是多 Agent 的正当场景，用 Handoff/Supervisor 分工。(3) 单 Agent 甚至不需要 Agent，直接写个表达式求值函数更可靠。判断准则：只有「职责隔离有真实收益」时才拆。</p></div>
+</div>
 
-<h2 id="accept">四、验收标准</h2>
-<ul class="check">
-<li>能用 create_react_agent 重构 W3 的 Agent</li>
-<li>能自定义带条件边的图并实现循环</li>
-<li>多 Agent 流水线能跑通并传递状态</li>
-<li>审核失败能自动重试（条件边生效）</li>
-<li>能用 checkpointer 恢复到中断前的会话</li>
-</ul>
+<div class="exercise">
+<h3>练习 3 · 对照题：框架到底替你做了什么</h3>
+<p>把 W3 手写循环和本章 LangGraph 版对齐：说清 <code>State</code>、条件边、<code>create_react_agent</code>、<code>Checkpointer</code> 分别对应 W3 里的哪些代码或概念。</p>
+<div class="answer"><p><strong>参考答案：</strong><code>State</code> 对应 W3 里手写的 <code>messages</code> 列表和 <code>used_tokens</code> 等散落变量，框架把它们收进一份结构；条件边对应 W3 的 <code>if not msg.tool_calls: return</code> 和 <code>max_steps</code> 判断，把「结束/继续」变成图的显式分支；<code>create_react_agent</code> 就是 W3 整个 <code>run_agent</code> 循环（模型↔工具↔回传）的封装；<code>Checkpointer</code> 是 W3 完全没有的能力——手写循环进程一停轨迹就丢，框架把每次状态快照持久化，支持中断恢复。可见框架不是推翻 W3，而是把 W3 的结构化、可视化、可持久化。</p></div>
+</div>
 
-<h2 id="next">五、下周预告</h2>
-<p><strong>W5 · 向量库与 RAG</strong>：让 Agent 拥有私有知识。学习 Embedding、切分、向量库检索，把你的笔记变成可问答的知识库——这也是后续天体物理 Agent Demo 的核心技术。</p>
+<h2 id="check">七、自检：你能用自己的话解释吗</h2>
+<ol>
+<li>用「工厂流水线」的比喻解释 State、Node、Edge、条件边、Checkpointer 各自的职责，以及数据怎么在工位间流转。</li>
+<li>条件边和普通边的区别是什么？为什么说「审核不过回写手」必须用条件边而不是普通边？</li>
+<li><code>create_react_agent</code> 内部和 W3 手写循环是什么关系？什么情况下你会放弃它、改用 <code>StateGraph</code> 自己搭图？</li>
+<li>多 Agent 的 Handoff 和 Supervisor 分别怎么决定「下一步派给谁」？各自适合什么场景？</li>
+<li>什么情况下你<strong>不该</strong>上框架、<strong>不该</strong>拆多 Agent？举一个具体例子，并说明拆分会带来哪些额外成本。</li>
+</ol>
+<div class="note"><strong>自检用法：</strong>别背术语。合上页面，试着在白板上画出本章那条「研究→写作→审核→（回环）」的图，并标注每块对应的框架概念；画不出来，就回「心智模型」和「版本 B」重看。</div>
+
+<h2 id="next">八、下一章衔接：本章产出如何成为下一章输入</h2>
+<p>这一章你得到了一个能「按图流转、带状态、可中断恢复」的多 Agent 流水线，但它回答问题的知识仍来自两处：模型参数里的通用知识，和 <code>search</code>/<code>read</code> 抓来的公开网页。真实业务里最有价值的是<strong>私有知识</strong>——你的项目文档、笔记、数据库。</p>
+<p>W5 的向量库与 RAG 会把这件事补上：把你的文档切分成片段、做 Embedding、存进向量库，让 Agent 通过「检索」工具拿到私有知识。你会发现，本章流水线里的 <code>researcher_node</code> 调用的 <code>search</code> 工具，正好可以替换成「向量库检索」——图的结构不变，只是工具背后从公网搜索变成了你的私有知识库。本章定义的 <code>State</code>（尤其 <code>research</code> 字段）和「节点只读所需字段、传产物不传上下文」的原则，会直接成为 RAG Agent 设计的基础：检索结果作为结构化的 <code>context</code> 注入 State，再交给写手节点。这就是为什么我们坚持先学编排、再学知识注入——<strong>框架是骨架，RAG 是给它喂私有知识的血管</strong>。</p>
 <footer>Agent 开发 8 周学习手册 · W4 · 全栈学习目录</footer>
 </div>
 </body>

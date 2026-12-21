@@ -21,6 +21,20 @@ ul,ol{padding-left:22px;color:var(--ink2)}li{margin:5px 0}.check li{list-style:n
 nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 0}nav a{font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 10px}
 footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;padding-top:18px;border-top:1px solid var(--line)}
 @media(max-width:760px){.wrap{padding:18px 14px 60px}h1{font-size:25px}header{padding:24px}}
+/* 教材化新增类 */
+.scene{background:linear-gradient(135deg,#f8f9ff,#fff);border:1px solid #dcd8ff;border-left:5px solid var(--accent);border-radius:12px;padding:16px 20px;margin:14px 0}
+.scene h3{margin-top:0}
+.model{background:#fbfcff;border:1px dashed #c7c9f5;border-radius:12px;padding:16px 20px;margin:14px 0}
+.model pre{background:#111827;color:#e5e7eb;border-radius:10px;padding:12px 14px;margin:10px 0 0}
+.walk .card{border-left:4px solid var(--accent)}
+.walk h3{margin-top:18px}
+.debug h3{color:var(--red);border-bottom:1px solid var(--red-soft);padding-bottom:6px}
+.debug .seg{margin:8px 0}.debug .seg strong{display:inline-block;min-width:64px;color:var(--ink)}
+.exercise{border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin:14px 0;background:#fff}
+.exercise h3{margin-top:0}
+.answer{margin-top:10px;padding:10px 14px;background:var(--green-soft);border-left:4px solid var(--green);border-radius:0 8px 8px 0;color:#14532d}
+.answer p,.answer ul,.answer ol{margin:4px 0}
+.term td:first-child{font-weight:700;color:#3730a3;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -28,107 +42,370 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;paddi
 <header>
   <span class="tag">WEEK 3 / 8 · AGENT LOOP</span>
   <h1>W3 · 手写 Agent 循环与 ReAct</h1>
-  <p class="lead">本周目标：把 W2 的单次工具调用升级为「多步自主循环」，理解终止条件、上下文管理、错误恢复，让模型一步步思考并调用工具直到完成任务。</p>
-  <div class="pills"><span class="pill pi">周期：5 天学习 + 2 天实战</span><span class="pill pg">产出：可追踪的 Agent</span><span class="pill pa">前置：W2 工具调用</span></div>
-  <nav><a href="#plan">每日安排</a><a href="#core">核心知识</a><a href="#lab">实战任务</a><a href="#accept">验收标准</a><a href="#next">下周预告</a></nav>
+  <p class="lead">本章要解决的真实问题：用户问「帮我查清楚 X 并给出带依据的结论」，一次模型调用根本不够——你必须让模型自己决定「下一步调哪个工具、何时停、出错了怎么改」，同时不让上下文和账单失控。</p>
+  <div class="pills"><span class="pill pi">前置：W2 单次工具调用</span><span class="pill pg">产出：可追踪、可纠错的手写 Agent</span><span class="pill pa">主题：循环 / 终止 / 自我纠正 / ReAct</span></div>
+  <nav><a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一章</a></nav>
 </header>
 
-<h2 id="plan">一、每日详细安排</h2>
-<div class="day"><div class="d">Day 1</div><div class="b"><h3>从一次调用到循环</h3>
-<p><strong>上午（1h）：</strong>回顾 W2 流程，思考「如果模型一次调用不够怎么办？」——答案就是循环。</p>
-<p><strong>下午（2h）：</strong>把工具调用包进 <code>for step in range(max_steps)</code>，每步判断是否有 tool_calls，没有就返回最终答案。</p>
-<p><strong>交付：</strong>一个能连续调用 2 次工具的简单循环。</p></div></div>
-
-<div class="day"><div class="d">Day 2</div><div class="b"><h3>终止条件与安全阀</h3>
-<p><strong>上午（1h）：</strong>三类终止：自然完成（无工具调用）、达到最大步数、用户主动中断。</p>
-<p><strong>下午（1.5h）：</strong>加 token 预算控制：每步统计累计 token，超限强制停止并提示。</p>
-<p><strong>交付：</strong>带 max_steps 与 token 预算双重保护的循环。</p></div></div>
-
-<div class="day"><div class="d">Day 3</div><div class="b"><h3>ReAct：让推理可见</h3>
-<p><strong>上午（1.5h）：</strong>学习 ReAct 范式：Thought（思考）→ Action（行动）→ Observation（观察）循环。在 system prompt 中要求模型按此格式输出。</p>
-<p><strong>下午（1h）：</strong>解析模型的 Thought 文本并打印到控制台，观察它的「思路」。</p>
-<p><strong>交付：</strong>能看到每步思考过程的可解释 Agent。</p></div></div>
-
-<div class="day"><div class="d">Day 4</div><div class="b"><h3>上下文管理</h3>
-<p><strong>上午（1h）：</strong>问题：工具返回太长把上下文撑爆。方案：截断、摘要、只保留最近 N 轮。</p>
-<p><strong>下午（1.5h）：</strong>实现 <code>trim_messages()</code>：保留 system + 最近 K 条 + 对旧工具结果做截断。</p>
-<p><strong>交付：</strong>长对话下仍不超限的上下文管理器。</p></div></div>
-
-<div class="day"><div class="d">Day 5</div><div class="b"><h3>错误恢复与计划模式</h3>
-<p><strong>上午（1.5h）：</strong>工具报错时把错误作为 observation 回传，让模型自己换工具或改参数重试。</p>
-<p><strong>下午（1h）：</strong>初步尝试「计划-执行」：先让模型输出步骤清单，再逐步执行。</p>
-<p><strong>交付：</strong>带自我纠错能力的 Agent。</p></div></div>
-
-<div class="day"><div class="d">Day 6-7</div><div class="b"><h3>周末实战：多步研究 Agent</h3>
-<p>实现一个能「搜索 → 读取 → 总结」的 Agent：给定一个问题，先用 search 工具找资料，再用 read 工具读详情，最后输出带来源的总结。打印完整执行轨迹（每步 Thought / Action / Observation）。</p></div></div>
-
-<h2 id="core">二、核心知识点精讲</h2>
+<h2 id="problem">一、这一章到底解决什么问题</h2>
+<div class="scene">
+<h3>一个具体到能复现的场景</h3>
+<p>你在做一个研究助手：用户在输入框里敲「比较一下 A 和 B 这两个库的星标数、活跃度，并推荐一个」。你已经有 W2 写好的两个工具——<code>search(query)</code> 搜网页、<code>read(url)</code> 读详情。现在的问题是：</p>
+<ul>
+<li>你不知道要调几次工具。也许先 <code>search("A github")</code>，再 <code>search("B github")</code>，再 <code>read</code> 两个链接，最后才总结——这是 4 步。</li>
+<li>你没法在写代码时把顺序写死。换个问题，步骤数和顺序就变了。</li>
+<li>工具会失败：搜索返回空、链接打不开、参数写错。你不能让整个程序崩掉，得让模型「看到失败，自己换个词再搜」。</li>
+<li>历史越攒越长，模型有上下文上限，调用次数一多就超限；每一步都要钱，也不能无限跑。</li>
+</ul>
+<p>卡点就在这里：W2 你写的是「一次 <code>chat.completions.create</code> + 一次工具分发」，它是一条直线。真实任务是一条会绕回来、会分叉、会踩坑再爬出来的路径。你需要把它变成<strong>循环</strong>，并给循环装上刹车、仪表盘和纠错回路。</p>
+</div>
 <div class="card">
-<h3>1. Agent 循环骨架</h3>
-<pre><code>def run_agent(user_input, max_steps=8, token_budget=8000):
+<h3>学完这一章，你能做到什么</h3>
+<ul>
+<li>手写一个 <code>run_agent()</code>：模型输出 <code>tool_calls</code> 就执行工具并把结果回传，没有 <code>tool_calls</code> 就结束，全程可打印每一轮轨迹。</li>
+<li>实现三种终止条件：自然完成、达到 <code>max_steps</code>、超出 <code>token_budget</code>，并解释为什么三者缺一不可。</li>
+<li>把工具异常包装成 observation 回传，让模型自我纠正，而不是让进程抛异常退出。</li>
+<li>用 <code>trim_messages()</code> 裁剪历史，长任务下既不超限也不丢掉「系统指令 + 最近上下文」。</li>
+<li>让模型按 ReAct 的 <code>Thought / Action / Observation</code> 格式工作，并说清这三个字段各自真正改变了什么（不是装饰）。</li>
+</ul>
+</div>
+<p>这一章不碰任何 Agent 框架。先把轮子造一遍，你才会明白 W4 的 LangGraph 到底替你管理了什么。</p>
+
+<h2 id="model">二、心智模型：把 Agent 循环想成「厨房里的主厨」</h2>
+<div class="model">
+<p>把整个系统想成一家小餐馆：</p>
+<ul>
+<li><strong>模型 = 主厨</strong>。他只看得见面前的订单板（<code>messages</code> 上下文），不能自己跑去冰箱拿菜。他只能在订单板上写「我需要什么」（<code>tool_calls</code>）。</li>
+<li><strong>工具 = 后厨设备</strong>（搜索、读取、计算）。设备不会主动动，必须有人按下按钮。</li>
+<li><strong>你的循环代码 = 传菜员</strong>。他读订单板：主厨写了要工具，就跑去按设备按钮，把结果写成一张小票（<code>role: tool</code> 消息）贴回订单板；主厨没写工具、写了「上菜」（最终答案），传菜员就把菜端给用户。</li>
+<li><strong>订单板 = 上下文</strong>。它有物理大小（上下文窗口），贴满了要擦掉旧小票（<code>trim_messages</code>）；每贴一张、每叫一次主厨都要花钱（<code>token_budget</code>）。</li>
+<li><strong>店规 = system prompt / ReAct 格式</strong>。规定主厨必须「先写想法 Thought，再写动作 Action」。</li>
+</ul>
+<h3>数据流图（每一轮的物理动作）</h3>
+<pre>  用户问题
+     │
+     ▼
+┌─────────────────────────────────────────────┐
+│  messages（订单板）= system + user + 历史轨迹  │
+│  【每轮先 trim：保 system，压旧工具结果】      │
+└───────────────────┬─────────────────────────┘
+                    │ ① client.chat.completions.create(messages, tools)
+                    ▼
+           主厨（LLM）输出一条 assistant 消息
+                    │
+          ② 追加进 messages（这步千万别漏！）
+                    │
+        ┌───────────┴───────────┐
+        │                       │
+   有 tool_calls？          无 tool_calls
+        │                       │
+       是│                       │否 → ③ 返回 msg.content（自然完成）
+        ▼
+   逐个 call：
+     args = json.loads(call.function.arguments)
+     result = dispatch(name, args)  ← 出错也返回 {ok:false,error}
+     追加 role:tool 消息（带 tool_call_id）回订单板
+        │
+        └──────────► 回到 ①（下一轮主厨看到结果，继续想）
+
+  刹车（每轮检查）：步数 ≥ max_steps 或累计 token &gt; token_budget → 强制停止</pre>
+<p>关键在数据「如何传递」：模型<strong>永远不直接执行工具</strong>，它只是在消息里表达意图（<code>tool_calls</code>）；执行与回传是你的循环代码做的。只要记住「主厨写单、传菜员跑腿、订单板留痕」，后面所有 bug 都能定位到某个角色身上。</p>
+</div>
+<div class="note"><strong>为什么必须 append assistant 消息？</strong> 工具结果消息靠 <code>tool_call_id</code> 和模型那条 <code>tool_calls</code> 配对。如果你不把模型的 assistant 消息放进 <code>messages</code>，下一轮请求里就只剩孤零零的 tool 消息，模型（和 API）会觉得上下文断裂——这是 W3 最常见的第一个坑。</div>
+
+<h2 id="walk" class="walk">三、从零跑通：一个完整例子</h2>
+<p>下面是一份可以直接运行的 Python（依赖 <code>pip install openai</code>，兼容任何 OpenAI 兼容端点，如自建网关只需改 <code>base_url</code> 和 <code>api_key</code>）。它实现了一个「查资料并总结」的 Agent：两个模拟工具 <code>search</code> / <code>read</code>，带终止条件、token 预算、错误回传、上下文裁剪，并强制 ReAct 格式。先读代码，再读后面的逐块拆解。</p>
+<div class="card">
+<pre><code>import json
+from openai import OpenAI
+
+# 兼容 OpenAI 协议；若用自建网关，把 base_url / api_key 换成你的即可
+client = OpenAI(api_key="sk-xxx")   # 生产环境请用环境变量读取
+
+# ---------- 1. 工具实现与注册表（真实代码里换成你的 API） ----------
+FAKE_DB = {
+    "python": "https://example.com/python",
+    "rust":   "https://example.com/rust",
+}
+
+def search(query: str) -&gt; dict:
+    # 模拟搜索：按关键词命中，返回候选 url；没命中返回空列表
+    hits = [url for name, url in FAKE_DB.items() if name in query.lower()]
+    return {"ok": True, "results": hits}
+
+def read(url: str) -&gt; dict:
+    # 模拟读取：url 不存在就抛异常，下面会被回传成 observation
+    if "python" in url:
+        return {"ok": True, "text": "Python 生态大、上手快，适合数据科学与自动化。"}
+    if "rust" in url:
+        return {"ok": True, "text": "Rust 性能高、内存安全，适合系统编程。"}
+    raise ValueError(f"无法打开链接: {url}")
+
+TOOLS_MAP = {"search": search, "read": read}
+TOOLS = [
+    {"type": "function", "function": {
+        "name": "search",
+        "description": "按关键词搜索网页，返回候选 url 列表",
+        "parameters": {"type": "object", "properties": {
+            "query": {"type": "string", "description": "搜索关键词"}}, "required": ["query"]}}},
+    {"type": "function", "function": {
+        "name": "read",
+        "description": "读取指定 url 的正文内容",
+        "parameters": {"type": "object", "properties": {
+            "url": {"type": "string", "description": "要读取的链接"}}, "required": ["url"]}}},
+]
+
+# ---------- 2. ReAct 系统指令：告诉主厨怎么写单 ----------
+SYSTEM = """你是一个研究助手，严格按 ReAct 格式工作：
+Thought: 用一小段话分析现状、说明下一步；思考写在工具调用前的文字里。
+随后可以调用工具（Action = tool_calls）。工具结果会以 role=tool 给你（Observation）。
+反复 Thought → Action → Observation，直到信息足够。
+信息足够时不要再调用工具，直接用中文给出 Final Answer（带依据）。
+不要把 Thought/Action/Observation 当成最终答案的一部分输出给用户。"""
+
+# ---------- 3. 上下文裁剪：保 system，压旧工具结果，留最近若干条 ----------
+def trim_messages(messages, keep_recent=6, max_tool_chars=400):
+    head = [m for m in messages if m["role"] == "system"]
+    tail = messages[-keep_recent:]
+    out = []
+    for m in head + tail:
+        if m["role"] == "tool" and len(str(m.get("content", ""))) &gt; max_tool_chars:
+            m = dict(m)
+            m["content"] = str(m["content"])[:max_tool_chars] + "…（已截断）"
+        out.append(m)
+    return out
+
+# ---------- 4. 核心循环 ----------
+def run_agent(user_input, max_steps=8, token_budget=6000):
     messages = [
-        {"role": "system", "content": "思考后调用工具，完成后给出答案。"},
+        {"role": "system", "content": SYSTEM},
         {"role": "user", "content": user_input},
     ]
-    used = 0
-    for step in range(max_steps):
-        messages = trim_messages(messages, max_chars=24000)
-        resp = client.chat.completions.create(model="gpt-4o-mini", messages=messages, tools=tools)
-        used += resp.usage.prompt_tokens + resp.usage.completion_tokens
-        if used &gt; token_budget:
-            return "预算耗尽，任务未完成"
+    used_tokens = 0
+
+    for step in range(1, max_steps + 1):
+        # 4a. 每轮先裁剪，防止历史撑爆上下文
+        messages = trim_messages(messages)
+        print(f"\n===== 第 {step} 步 =====")
+
+        # 4b. 调模型（OpenAI 兼容 SDK）
+        resp = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=messages,
+            tools=TOOLS,
+            tool_choice="auto",
+        )
         msg = resp.choices[0].message
+        used_tokens += resp.usage.prompt_tokens + resp.usage.completion_tokens
+        print(f"[Thought] {msg.content or '(模型未写文字，直接给了动作)'}")
+
+        # 4c. 关键：先把模型的 assistant 消息追加进历史，再处理工具
+        messages.append(msg)
+
+        # 4d. 终止条件一：没有工具调用 = 自然完成
+        if not msg.tool_calls:
+            print(f"[Final Answer] {msg.content}")
+            return msg.content
+
+        # 4e. 逐个执行工具，并把结果作为 tool 消息回传（错误也回传）
+        for call in msg.tool_calls:
+            fn_name = call.function.name
+            args = json.loads(call.function.arguments)
+            print(f"[Action] {fn_name}({args})")
+            try:
+                result = TOOLS_MAP[fn_name](**args)     # 真正执行
+            except Exception as e:
+                result = {"ok": False, "error": str(e)} # 自我纠正的燃料
+            print(f"[Observation] {result}")
+            messages.append({
+                "role": "tool",
+                "tool_call_id": call.id,               # 与 tool_calls 配对
+                "content": json.dumps(result, ensure_ascii=False),
+            })
+
+        # 4f. 终止条件二：token 预算耗尽
+        if used_tokens &gt; token_budget:
+            print("[Stop] token 预算耗尽，强制停止")
+            return "预算耗尽，任务未完成（已收集部分信息）"
+
+    # 4g. 终止条件三：达到最大步数
+    print("[Stop] 达到 max_steps，强制停止")
+    return "达到最大步数，任务未完成"
+
+if __name__ == "__main__":
+    run_agent("对比 Python 和 Rust，推荐先学哪个，并给出依据")</code></pre>
+</div>
+
+<h3>逐块拆解：每一段为什么这么写</h3>
+<table>
+<thead><tr><th>#</th><th>代码/片段</th><th>为什么这么写（不这么写会怎样）</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>OpenAI(api_key=...)</code></td><td>统一使用 OpenAI 兼容 SDK，后续换模型只需换 <code>model</code>/<code>base_url</code>，不用改循环逻辑；这也是 W4 框架能复用同一模型接口的前提。</td></tr>
+<tr><td>2</td><td><code>FAKE_DB</code> + <code>search</code>/<code>read</code></td><td>先用可控的模拟工具把循环跑通，调试的是「编排逻辑」而不是第三方 API 的稳定性；等循环对了再替换真实工具。</td></tr>
+<tr><td>3</td><td><code>TOOLS</code> 里的 JSON Schema</td><td><code>tools</code> 参数要把函数的名字、描述、参数结构告诉模型，模型才知道「有哪些动作、每个动作要填什么」；描述写清楚能显著降低参数填错率。</td></tr>
+<tr><td>4</td><td><code>SYSTEM</code> 要求 Thought 写在文字里</td><td>OpenAI 原生工具调用没有独立的 Thought 字段。把思考约定进 <code>content</code>，模型在写 <code>tool_calls</code> 前会先输出一段分析，这段就是可解释轨迹。</td></tr>
+<tr><td>5</td><td><code>trim_messages()</code> 保 system + 最近 6 条</td><td>system 丢了模型就忘记规则；无限累积历史必然超上下文。只保最近若干条、并把很长的工具结果截断，是成本与信息密度的折中。</td></tr>
+<tr><td>6</td><td><code>for step in range(1, max_steps+1)</code></td><td>循环的硬上界。没有它，模型反复调用同一个失败工具会无限跑、无限烧钱——这是 Agent 最基本的保险丝。</td></tr>
+<tr><td>7</td><td><code>resp = client.chat...create(...)</code></td><td>每轮都把当前完整上下文交给模型，让它「看着历史决定下一步」。这是从 W2 单次调用升级为多步的关键动作。</td></tr>
+<tr><td>8</td><td><code>used_tokens += ...usage...</code></td><td>把两类 token 都计入成本。只看次数不看 token，工具返回一大段长文本时照样爆预算。</td></tr>
+<tr><td>9</td><td><code>messages.append(msg)</code></td><td>最易漏的一步：不把 assistant 消息写回历史，后面的 tool 消息就没有可配对的 <code>tool_calls</code>，下一轮上下文断裂。</td></tr>
+<tr><td>10</td><td><code>if not msg.tool_calls: return</code></td><td>自然终止：模型不用工具了，说明它认为信息够了，<code>content</code> 就是最终答案。必须在执行工具之前判断。</td></tr>
+<tr><td>11</td><td><code>args = json.loads(...arguments)</code></td><td>模型给出的参数是 JSON 字符串，必须解析成 dict 才能 <code>**args</code> 传给 Python 函数。</td></tr>
+<tr><td>12</td><td><code>except Exception → {ok:false}</code></td><td>错误回传：把异常变成一条正常 observation，模型下一轮能看到「为什么失败」并改词重试；直接 <code>raise</code> 会杀掉整个 Agent。</td></tr>
+<tr><td>13</td><td><code>"tool_call_id": call.id</code></td><td>一条 assistant 消息可能含多个工具调用，靠 <code>tool_call_id</code> 让每个结果精确对回它的请求，避免张冠李戴。</td></tr>
+<tr><td>14</td><td><code>if used_tokens &gt; token_budget</code></td><td>第二条刹车，放在工具执行后检查：既控成本，又能在接近上限时尽早停，而不是等下一轮模型调用完才发现。</td></tr>
+<tr><td>15</td><td>循环后的 <code>return "达到最大步数"</code></td><td>第三条刹车的兜底返回：明确告诉用户「没完成、卡在哪」，比静默返回 <code>None</code> 可观测得多。</td></tr>
+</tbody>
+</table>
+<div class="note ok"><strong>三种终止条件对照：</strong>自然完成（正常）靠 <code>not tool_calls</code>；步数耗尽（防死循环）靠 <code>max_steps</code>；预算耗尽（控成本）靠 <code>token_budget</code>。三者覆盖不同失败模式，缺一个都会在某种输入下失控。</div>
+
+<h2 id="debug" class="debug">四、三个失败现场</h2>
+
+<h3>现场一：工具结果贴回去了，模型却「看不见」——上下文断裂</h3>
+<p><strong>现象：</strong>第一轮模型调用 <code>search</code>，你执行后把 tool 消息 append 进 <code>messages</code>，第二轮 API 直接报错：<code>tool_call_id ... does not match any tool call</code>，或者模型答非所问，像没看过搜索结果。</p>
+<p><strong>原因：</strong>你忘了把模型那轮带 <code>tool_calls</code> 的 assistant 消息 append 进 <code>messages</code>。tool 消息必须紧跟在「提出该调用的那条 assistant 消息」后面，靠 <code>tool_call_id</code> 配对；assistant 消息不在历史里，配对就断了。</p>
+<p><strong>修复代码：</strong></p>
+<pre><code>msg = resp.choices[0].message
+messages.append(msg)                       # ① 必须先追加 assistant 消息
+if not msg.tool_calls:
+    return msg.content
+for call in msg.tool_calls:
+    result = dispatch(call.function.name, json.loads(call.function.arguments))
+    messages.append({                      # ② 再追加对应的 tool 消息
+        "role": "tool",
+        "tool_call_id": call.id,           # ③ id 必须来自同一个 call
+        "content": json.dumps(result, ensure_ascii=False),
+    })</code></pre>
+
+<h3>现场二：死循环烧钱——模型反复调用同一个失败工具</h3>
+<p><strong>现象：</strong>程序不结束，日志里 <code>Action: read(url="https://bad")</code> 刷屏，账单蹭蹭涨。</p>
+<p><strong>原因：</strong>两个缺失：一是没有 <code>max_steps</code> 硬上限；二是工具失败时你直接 <code>raise</code>，循环被 try 吞掉后模型拿不到「失败原因」，下一轮又原样重试。模型看不到新信息，当然重复老动作。</p>
+<p><strong>修复代码：</strong></p>
+<pre><code>def run_agent(user_input, max_steps=5, token_budget=4000):
+    ...
+    for step in range(max_steps):          # ① 硬性步数上限
+        messages = trim_messages(messages)
+        resp = client.chat.completions.create(model="gpt-4o-mini",
+                                              messages=messages, tools=TOOLS)
+        msg = resp.choices[0].message
+        used += resp.usage.prompt_tokens + resp.usage.completion_tokens
+        if used &gt; token_budget:               # ② 预算硬上限
+            return "预算耗尽，停止"
         messages.append(msg)
         if not msg.tool_calls:
             return msg.content
         for call in msg.tool_calls:
-            args = json.loads(call.function.arguments)
             try:
-                result = dispatch(call.function.name, args)
+                result = dispatch(...)
             except Exception as e:
-                result = {"ok": False, "error": str(e)}   # 错误回传，让模型纠错
-            messages.append({"role": "tool", "tool_call_id": call.id,
-                             "content": json.dumps(result, ensure_ascii=False)})
-    return "达到最大步数，任务未完成"</code></pre>
-</div>
-<div class="card">
-<h3>2. ReAct Prompt 模板</h3>
-<pre><code>SYSTEM = """你是一个研究助手。严格按以下格式工作：
-Thought: 分析当前情况，说明下一步要做什么
-Action: 调用工具（或写 Final Answer: 给出最终答案）
-Observation: 工具返回结果（由系统提供）
-循环直到能给出 Final Answer。"""</code></pre>
-</div>
+                result = {"ok": False, "error": str(e)}  # ③ 错误回传，给模型新信息
+            messages.append({"role":"tool","tool_call_id":call.id,
+                             "content":json.dumps(result, ensure_ascii=False)})
+    return "达到最大步数，停止"              # ④ 兜底，不让循环静默结束</code></pre>
+
+<h3>现场三：上下文爆炸——第 6 轮开始报「context length exceeded」</h3>
+<p><strong>现象：</strong>任务需要 8 步，前几步正常，工具返回的长网页正文越积越多，第 6 轮 <code>create()</code> 抛出 <code>context length exceeded</code>。</p>
+<p><strong>原因：</strong>你把每次 tool 的完整返回原样塞进 <code>messages</code>，从不裁剪。模型的上下文窗口是有限的，长文本工具结果是主要的「体积炸弹」。</p>
+<p><strong>修复代码：</strong></p>
+<pre><code>def trim_messages(messages, keep_recent=6, max_tool_chars=400):
+    system = [m for m in messages if m["role"] == "system"]
+    tail = messages[-keep_recent:]          # ① 只保留最近若干轮
+    out = []
+    for m in system + tail:
+        if m["role"] == "tool" and len(str(m.get("content",""))) &gt; max_tool_chars:
+            m = dict(m)
+            m["content"] = str(m["content"])[:max_tool_chars] + "…（已截断）"  # ② 压旧小票
+        out.append(m)
+    return out
+
+# 每轮调用模型前都裁剪
+for step in range(max_steps):
+    messages = trim_messages(messages)      # ③ 放在 create() 之前
+    resp = client.chat.completions.create(...)</code></pre>
+<div class="note warn"><strong>关于 ReAct 的一个现实提醒：</strong>原生 function calling 已经隐式做了「思考→调用→观察」，但你仍应让模型在 <code>content</code> 里写一句 Thought——它既是可解释轨迹，也能提升多步任务的成功率。别把 Thought/Action/Observation 原文当用户答案输出；最终答案应当是干净的结论。</div>
+
+<h2 id="terms">五、名词对照：它到底解决什么问题</h2>
+<div class="term">
 <table>
-<tr><th>机制</th><th>作用</th></tr>
-<tr><td>max_steps</td><td>防止无限循环，硬性步数上限</td></tr>
-<tr><td>token_budget</td><td>控制成本，超限强制停止</td></tr>
-<tr><td>trim_messages</td><td>裁剪历史，防上下文超限</td></tr>
-<tr><td>错误回传</td><td>让模型看到失败原因并自我纠正</td></tr>
+<thead><tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr></thead>
+<tbody>
+<tr><td>Agent 循环</td><td>只能单次调用，多步任务做不完，顺序写死就换不得问题</td><td>任务步骤数/顺序事先未知，需要模型逐步决策</td><td>以为就是「多调用几次 API」；其实核心是「把结果回传形成闭环」</td></tr>
+<tr><td>tool_calls</td><td>模型只能吐文字，无法表达「我要执行某个函数」</td><td>需要模型调用外部能力（搜索、数据库、计算）</td><td>以为模型真的执行了工具；它只是提出意图，执行在你代码里</td></tr>
+<tr><td>role: tool 消息</td><td>模型下一轮看不到上一步结果，等于失忆</td><td>每次工具执行完，把结果回传进上下文</td><td>以为打印到控制台模型就能看到；必须作为消息回传</td></tr>
+<tr><td>max_steps</td><td>工具失败时无限重试，死循环烧钱</td><td>所有 Agent 循环的硬上界</td><td>以为设得越大越好；它应比正常任务步数略高即可</td></tr>
+<tr><td>token_budget</td><td>只控次数不控体积，长工具返回照样爆成本</td><td>工具返回不可控长度、按 token 计费的场景</td><td>以为等于 max_steps；两者防的是不同失控维度</td></tr>
+<tr><td>错误回传</td><td>一次工具异常整条 Agent 崩掉，模型没机会纠正</td><td>任何可能失败的外部调用</td><td>以为要把错误藏着；恰恰要把错误当 observation 告诉模型</td></tr>
+<tr><td>上下文裁剪</td><td>历史累积超窗口，后面轮次直接报错</td><td>多步、长文本工具返回、长会话</td><td>以为随便删最新几条就行；必须保 system 和最近上下文</td></tr>
+<tr><td>ReAct</td><td>模型直接给动作，过程不可解释、易跳步出错</td><td>需要可追踪推理、多步决策的研究/分析任务</td><td>以为 ReAct 是一种新模型；它只是约束输出格式的 prompt 范式</td></tr>
+<tr><td>Thought / Action / Observation</td><td>三者混在一起，模型把草稿当用户答案，轨迹难调试</td><td>排查 Agent 为什么做出某决策时</td><td>以为都要原样展示给用户；Thought 是内部轨迹，Final Answer 才是交付物</td></tr>
+</tbody>
 </table>
-<div class="note warn"><strong>常见坑：</strong>① 忘记 append assistant 消息导致工具上下文断裂；② 没有步数上限导致死循环烧钱；③ 工具结果原样塞回导致上下文爆炸；④ 错误直接抛异常中断整个 Agent。</div>
+</div>
 
-<h2 id="lab">三、实战任务：多步研究 Agent</h2>
+<h2 id="exercise" class="exercise">六、练习（附参考答案）</h2>
+
+<div class="exercise">
+<h3>练习 1 · 补代码：三种终止条件</h3>
+<p>下面的循环故意漏了终止条件。请补全：自然完成、<code>max_steps</code>、<code>token_budget</code> 三处，并说明每处防的是什么。</p>
+<pre><code>def run(user_input):
+    messages = [{"role":"system","content":SYSTEM},{"role":"user","content":user_input}]
+    used = 0
+    for step in range(???):          # A: ______
+        resp = client.chat.completions.create(model="gpt-4o-mini",
+                                              messages=messages, tools=TOOLS)
+        used += resp.usage.prompt_tokens + resp.usage.completion_tokens
+        if ???:                      # B: ______
+            return "预算耗尽"
+        msg = resp.choices[0].message
+        messages.append(msg)
+        if ???:                      # C: ______
+            return msg.content
+        for call in msg.tool_calls:
+            messages.append({"role":"tool","tool_call_id":call.id,"content":"..."})
+    return "步数耗尽"</code></pre>
+<div class="answer"><p><strong>参考答案：</strong>A 填 <code>range(max_steps)</code>（如 8），防无限循环；B 填 <code>used &gt; token_budget</code>，防成本失控；C 填 <code>not msg.tool_calls</code>，识别自然完成。顺序上 B 在 <code>append</code> 和工具判断之前只是风格问题，但 C 必须在执行工具之前判断——否则没工具可调用时会去遍历空列表。三者分别覆盖「死循环 / 超预算 / 正常结束」三种情况，缺一不可。</p></div>
+</div>
+
+<div class="exercise">
+<h3>练习 2 · 推理题：为什么错误要「回传」而不是「抛出」？</h3>
+<p>工具 <code>read(url)</code> 对坏链接抛出 <code>ValueError</code>。下面两种写法，对 Agent 行为有什么本质区别？</p>
+<pre><code># 写法甲
+result = TOOLS_MAP[name](**args)          # 异常直接冒泡，程序退出
+
+# 写法乙
+try:
+    result = TOOLS_MAP[name](**args)
+except Exception as e:
+    result = {"ok": False, "error": str(e)}
+messages.append({"role":"tool","tool_call_id":call.id,
+                 "content": json.dumps(result, ensure_ascii=False)})</code></pre>
+<div class="answer"><p><strong>参考答案：</strong>写法甲让异常冒泡，整个 <code>run_agent</code> 终止，模型没有机会知道失败原因，用户体验是「程序崩了」。写法乙把异常变成一条 <code>role:tool</code> 消息回传，模型下一轮在上下文里看到 <code>{"ok":false,"error":"无法打开链接..."}</code>，就能生成新的 Thought（「换个链接/换个关键词」）并换参数重试——这就是自我纠正。回传错误是把「失败」变成「新信息」，是 Agent 与普通脚本的分水岭。</p></div>
+</div>
+
+<div class="exercise">
+<h3>练习 3 · 改代码：给循环加上上下文裁剪</h3>
+<p>任务跑到第 7 轮报 <code>context length exceeded</code>。请指出应在哪里插入什么，并解释为什么不能只删「最早的消息」。</p>
+<div class="answer"><p><strong>参考答案：</strong>在每轮 <code>client.chat.completions.create(...)</code> <strong>之前</strong>插入 <code>messages = trim_messages(messages)</code>。<code>trim_messages</code> 要：(1) 保留 system，否则模型忘记规则；(2) 只保留最近 K 条（如 6），因为近期上下文对下一步最相关；(3) 对超长 tool 结果截断。不能只删最早消息——最早那条往往是 system 或用户原始需求，删了模型就丢了目标和约束；正确做法是「保头（system）、压旧（截断长工具结果）、留尾（最近若干轮）」。</p></div>
+</div>
+
+<h2 id="check">七、自检：你能用自己的话解释吗</h2>
 <ol>
-<li>建立 <code>agent-w3/</code>，复用 W2 的工具集并加 search / read 两个模拟工具。</li>
-<li>实现 <code>run_agent()</code> 循环，含 max_steps 与 token_budget。</li>
-<li>实现 <code>trim_messages()</code> 控制上下文长度。</li>
-<li>加入 ReAct 格式，打印每步 Thought / Action / Observation。</li>
-<li>测试 3 个需要 2~4 步才能完成的问题。</li>
+<li>为什么模型输出 <code>tool_calls</code> 之后，必须先 append assistant 消息、再 append tool 消息？如果顺序反了或漏了 assistant 会怎样？</li>
+<li><code>max_steps</code> 和 <code>token_budget</code> 防的是同一种失控吗？各举一个「另一个挡不住」的场景。</li>
+<li>说清楚「错误回传」为什么能让模型自我纠正：模型到底多拿到了什么信息，才改变了下一步动作？</li>
+<li>ReAct 的 Thought / Action / Observation 分别对应循环里的哪段代码？为什么最终答案不该包含原始 Thought 文本？</li>
+<li>上下文裁剪时，为什么 system 必须保留、最近几轮必须保留，而长工具结果可以截断？三者的取舍原则是什么？</li>
 </ol>
-<div class="note ok"><strong>完成标志：</strong>能解释为什么「错误回传」比「直接抛异常」更适合 Agent，并能画出 Agent 循环的流程图。</div>
+<div class="note"><strong>自检用法：</strong>不要背定义。合上页面，用「主厨—传菜员—订单板」的比喻把上面五条讲给一个不懂 Agent 的人听；卡在哪，就回对应章节重读哪一段。</div>
 
-<h2 id="accept">四、验收标准</h2>
-<ul class="check">
-<li>Agent 能连续调用多个工具直到完成任务</li>
-<li>有明确的三种终止条件</li>
-<li>上下文超长时不会报错</li>
-<li>工具失败时模型能自我纠正或换策略</li>
-<li>完整执行轨迹可打印、可复查</li>
+<h2 id="next">八、下一章衔接：本章产出如何成为下一章输入</h2>
+<p>这一章你手写出来的 <code>run_agent()</code>，本质上是一个「状态（messages）+ 节点（模型调用、工具执行）+ 条件分支（有无 tool_calls）+ 保险丝（max_steps、token_budget）」的小型状态机。它有三个明显痛点：</p>
+<ul>
+<li>状态手动管理：每轮都要自己 <code>append</code>、<code>trim</code>、传 <code>messages</code>，代码重复且易漏。</li>
+<li>分支和循环手写：<code>if tool_calls / else return</code> 埋在函数里，流程不直观，加一个节点就要改主循环。</li>
+<li>不可持久化、不可中断恢复：进程一停，轨迹全丢；没法「暂停等人审批再继续」。</li>
 </ul>
-
-<h2 id="next">五、下周预告</h2>
-<p><strong>W4 · 框架与多 Agent</strong>：当你手写循环觉得繁琐时，上 LangGraph / OpenAI Agents SDK。下周学习用图式编排状态、分支、中断恢复，并了解多 Agent 角色分工。</p>
+<p>W4 的 LangGraph 正是把这三点产品化：用 <strong>State</strong> 托管上下文、用 <strong>Node/Edge</strong> 把循环画成图、用 <strong>条件边</strong>实现「有工具就回工具节点、没有就结束」、用 <strong>Checkpointer</strong> 做中断恢复。你这一章写的 <code>dispatch</code>、<code>trim_messages</code>、三种终止条件，会原封不动变成 W4 里的工具节点、状态裁剪逻辑和图的终止规则——框架不是推翻你的循环，而是把你已经理解的循环换了一种更可维护的写法。下一章我们就把这份手写 Agent 重构进框架，并往上叠加多 Agent 角色分工。</p>
 <footer>Agent 开发 8 周学习手册 · W3 · 全栈学习目录</footer>
 </div>
 </body>

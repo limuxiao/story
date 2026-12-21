@@ -21,6 +21,19 @@ ul,ol{padding-left:22px;color:var(--ink2)}li{margin:5px 0}.check li{list-style:n
 nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 0}nav a{font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 10px}
 footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;padding-top:18px;border-top:1px solid var(--line)}
 @media(max-width:760px){.wrap{padding:18px 14px 60px}h1{font-size:25px}header{padding:24px}}
+/* 教材新增类 */
+.scene{background:linear-gradient(135deg,#f8f9ff,#fff);border:1px dashed #c7c9f5;border-radius:14px;padding:16px 20px;margin:14px 0}
+.scene .who{font-weight:800;color:#3730a3}
+.model{background:#fafbfe;border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin:14px 0}
+.model pre{background:transparent;color:var(--ink);padding:0;font-size:12.5px;line-height:1.7}
+.walk .step-t{font-size:13px;color:var(--muted);font-weight:700;letter-spacing:.05em;margin:18px 0 4px}
+.debug{border:1px solid var(--line);border-left:4px solid var(--red);border-radius:0 12px 12px 0;padding:14px 18px;margin:16px 0;background:#fff}
+.debug h3{margin-top:0;color:var(--red)}
+.debug .seg{margin:10px 0}.debug .seg b{display:inline-block;min-width:52px;color:var(--ink)}
+.exercise{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 20px;margin:14px 0;box-shadow:var(--shadow)}
+.exercise .q{font-weight:700;color:var(--ink)}
+.answer{background:var(--green-soft);border-left:4px solid var(--green);border-radius:0 10px 10px 0;padding:10px 16px;margin:10px 0 0;color:#14532d;font-size:14px}
+.term td:first-child{font-weight:700;color:#3730a3;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -28,85 +41,388 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;paddi
 <header>
   <span class="tag">WEEK 7 / 8 · MULTI-AGENT</span>
   <h1>W7 · 多 Agent 协作深化</h1>
-  <p class="lead">本周目标：系统掌握多 Agent 的协作模式（流水线、Supervisor、Handoff、辩论），学会判断「什么时候该拆、什么时候不该拆」，并写出一个真正协作的团队 Demo。</p>
-  <div class="pills"><span class="pill pi">周期：5 天学习 + 2 天实战</span><span class="pill pg">产出：协作团队 Demo</span><span class="pill pa">前置：W4 框架 + W6 记忆</span></div>
-  <nav><a href="#plan">每日安排</a><a href="#core">核心知识</a><a href="#lab">实战任务</a><a href="#accept">验收标准</a><a href="#next">下周预告</a></nav>
+  <p class="lead">本章要解决的真实问题：当一个任务复杂到单个 Agent 顾此失彼时，如何把它拆成一支能分工、能交接、能互相纠错、又不会互相踩踏的 Agent 团队，并判断这次拆分到底值不值得。</p>
+  <div class="pills"><span class="pill pi">主题：多 Agent 协作深化</span><span class="pill pg">产出：可运行的协作团队 Demo</span><span class="pill pa">前置：W4 框架 + W6 记忆</span></div>
+  <nav><a href="#problem">问题</a><a href="#model">心智模型</a><a href="#walk">跑通例子</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一章</a></nav>
 </header>
 
-<h2 id="plan">一、每日详细安排</h2>
-<div class="day"><div class="d">Day 1</div><div class="b"><h3>何时该用多 Agent</h3>
-<p><strong>上午（1.5h）：</strong>列出拆分的三个正当理由：职责冲突（审查者 vs 执行者）、上下文过载、并行加速。列出反面案例。</p>
-<p><strong>下午（1h）：</strong>拿 W3~W6 的项目逐一评估「该不该拆」。</p>
-<p><strong>交付：</strong>一张决策清单。</p></div></div>
+<h2 id="problem">一、这一章到底解决什么问题</h2>
 
-<div class="day"><div class="d">Day 2</div><div class="b"><h3>流水线与 Supervisor</h3>
-<p><strong>上午（1.5h）：</strong>流水线：A 产出交给 B；Supervisor：主管 Agent 读任务后分派给子 Agent 并汇总。</p>
-<p><strong>下午（1h）：</strong>用 LangGraph 实现 Supervisor 模式，含任务分派与结果汇总节点。</p>
-<p><strong>交付：</strong>可运行的 Supervisor Demo。</p></div></div>
-
-<div class="day"><div class="d">Day 3</div><div class="b"><h3>Handoff 任务转交</h3>
-<p><strong>上午（1h）：</strong>学习 Agents SDK 的 Handoff：Agent 判断该转给谁，把上下文带过去。</p>
-<p><strong>下午（1.5h）：</strong>实现「前台接待 → 技术支持 / 账单专员」的转交逻辑。</p>
-<p><strong>交付：</strong>带转交的客服 Demo。</p></div></div>
-
-<div class="day"><div class="d">Day 4</div><div class="b"><h3>共享状态与通信</h3>
-<p><strong>上午（1h）：</strong>多 Agent 如何共享中间产物？共享黑板上写、消息队列、结构化输出契约。</p>
-<p><strong>下午（1.5h）：</strong>定义 Agent 间传递的 JSON 契约（task / result / status / confidence）。</p>
-<p><strong>交付：</strong>结构化通信协议文档 + 代码。</p></div></div>
-
-<div class="day"><div class="d">Day 5</div><div class="b"><h3>辩论与自我反思</h3>
-<p><strong>上午（1.5h）：</strong>实现「生成者 vs 批评者」两角色迭代：批评者指出问题，生成者修改，循环 2~3 轮。</p>
-<p><strong>下午（1h）：</strong>对比单 Agent 一次生成 vs 辩论迭代的质量差异。</p>
-<p><strong>交付：</strong>辩论式写作 Demo + 质量对比。</p></div></div>
-
-<div class="day"><div class="d">Day 6-7</div><div class="b"><h3>周末实战：天体物理研究小组</h3>
-<p>组建 3 个 Agent：<strong>检索员</strong>（从知识库找资料）、<strong>分析师</strong>（解释物理概念、做计算）、<strong>写作者</strong>（整理成科普回答）。用 Supervisor 调度，回答一个天体物理问题（如「恒星为什么会发生超新星爆发？」）。</p></div></div>
-
-<h2 id="core">二、核心知识点精讲</h2>
-<div class="card">
-<h3>1. 四种协作模式对比</h3>
-<table>
-<tr><th>模式</th><th>结构</th><th>适合</th></tr>
-<tr><td>流水线</td><td>A → B → C 顺序传递</td><td>步骤固定的任务</td></tr>
-<tr><td>Supervisor</td><td>主管分派 + 汇总</td><td>任务类型多样</td></tr>
-<tr><td>Handoff</td><td>Agent 间直接转交</td><td>客服/路由场景</td></tr>
-<tr><td>辩论</td><td>生成 ↔ 批评迭代</td><td>高质量创作</td></tr>
-</table>
+<div class="scene">
+<p><span class="who">场景：</span>你在给一个天文科普产品做「智能问答」。老板给的需求是：用户问「恒星为什么会发生超新星爆发」，系统要给出一段既准确、又有引用、还通俗易懂的回答。</p>
+<p>你先老老实实写了一个 Agent：给它接上知识库检索工具，塞进一段系统提示词，让它「查资料然后回答」。跑起来发现三个问题同时冒出来：</p>
+<ul>
+<li>它把「检索资料」「做物理计算」「写成通俗文案」三件事一口气做完，结果每一步都浅尝辄止——检索只查了一条，计算靠心算，文案里混进了没验证的数字。</li>
+<li>当你让它「再核对一下数据」时，它忘了刚才查过什么，又把同样的检索重跑一遍，还给出了和上一次不一样的数字。</li>
+<li>你想让它「写完后再自己挑毛病」，但它既要写又要挑，最后自己说服自己「写得挺好的」，纠错形同虚设。</li>
+</ul>
 </div>
-<div class="card">
-<h3>2. 结构化通信契约</h3>
+
+<p>你的第一反应可能是「再加一段提示词」。但加了三段之后，系统提示词变成了一坨两千字的自然语言，Agent 反而更糊涂了。这正是本章要破解的困局：<strong>复杂任务不是靠把提示词写长解决的，而是靠把职责拆开、把交接结构化、把纠错独立出来解决的。</strong></p>
+
+<p>拆解一下，这个场景其实卡在五个具体的地方：</p>
+<table>
+<tr><th>卡点</th><th>表现</th><th>本质原因</th></tr>
+<tr><td>上下文过载</td><td>一个 Agent 又检索又计算又写作，每步都浅</td><td>所有中间信息挤在一个上下文里，注意力被稀释</td></tr>
+<tr><td>职责冲突</td><td>「自己写自己评」永远评不出问题</td><td>执行者和审查者的目标天然对立，不能是同一个角色</td></tr>
+<tr><td>交接丢失</td><td>让 Agent「再核对」时忘了前文</td><td>步骤之间没有明确的产物契约，全靠模型记忆</td></tr>
+<tr><td>调度随意</td><td>不管什么问题都走同一套流程</td><td>缺少一个根据任务类型决定「派给谁」的角色</td></tr>
+<tr><td>成本失控</td><td>反复重跑、循环不止，账单飙升</td><td>没有步数上限和失败熔断</td></tr>
+</table>
+
+<p>多 Agent 协作就是为这五个卡点准备的成套工具：流水线解决上下文过载，Supervisor 解决调度，Handoff 解决交接，结构化契约解决信息丢失，辩论解决职责冲突，而成本与失败模式的管理则保证这套系统不会把公司赔进去。</p>
+
+<div class="note warn"><strong>但先泼一盆冷水：</strong>很多号称「多 Agent」的需求，其实是「单 Agent + 一个好工具 + 一段好提示词」就能解决。多 Agent 不是免费午餐——它把调试复杂度、延迟和 token 成本都成倍放大。判断「该不该拆」是本章的第一课，也是最重要的一课。</div>
+
+<p><strong>学完本章，你能做到：</strong>面对一个复杂任务，能判断它该不该拆成多 Agent；能根据任务形态选对流水线、Supervisor、Handoff 或辩论模式；能定义一个 Agent 之间传递的结构化契约，让交接不再丢信息；能写出一个「生成者—批评者」互相纠错的循环；并且能数清楚这套系统每一步花了多少钱、为什么失败、该如何熔断。最终，你会交出一个真正协作而非「多个单 Agent 各干各的」的团队 Demo，为下一章把它工程化上线做好准备。</p>
+
+<h2 id="model">二、心智模型：把 Agent 团队想象成一个接力+审稿的编辑部</h2>
+
+<p>理解多 Agent 最好的比喻，是一家杂志社的编辑部。不要把「Agent」想成自由的聊天机器人，把它想成<strong>有工牌、有岗位职责、只通过标准工单沟通的编辑部成员</strong>。整个协作就是一条「接工单—干活—交工单—审稿」的流水线。</p>
+
+<div class="model">
+<pre>
+                    ┌─────────────────────────────────────────┐
+                    │   主编（Supervisor）：只看任务，不写稿     │
+                    │   决定这活该派给谁、干完没、要不要返工      │
+                    └───────┬───────────────┬─────────────────┘
+                            │ 派单           │ 汇总
+              ┌─────────────▼──────┐  ┌──────▼──────────────┐
+              │  工单 A（JSON 契约） │  │  工单 B（JSON 契约）  │
+              │  task/payload/status│  │  result/confidence  │
+              └─────────────┬──────┘  └──────▲──────────────┘
+                            │                 │
+        ┌───────────────────▼──┐        ┌──────┴───────────────────┐
+        │ 责任编辑 A（检索员）   │ ─────▶ │ 责任编辑 B（分析师/写作者）│
+        │ 产出：带出处的事实清单 │ 交接    │ 产出：解释与通俗稿         │
+        └──────────────────────┘        └──────┬───────────────────┘
+                                               │ 送审
+                                      ┌────────▼─────────┐
+                                      │ 审稿人（批评者）   │
+                                      │ 只挑错，不修改     │
+                                      └────────┬─────────┘
+                                               │ 审稿意见（verdict）
+                                               ▼
+                                        返回给写作者返工（辩论循环）
+</pre>
+</div>
+
+<p>这张图里藏着四条贯穿全章的关键原则，理解它们，就理解了后面所有代码为什么那么写。</p>
+
+<h3>原则一：职责单一，一个 Agent 只戴一顶帽子</h3>
+<p>编辑部的记者不审稿，审稿人不写稿。原因不是「分工效率高」这么空泛，而是<strong>目标函数的冲突</strong>：写作者的目标是「让稿子看起来完整通顺」，批评者的目标是「找出稿子的漏洞」。这两个目标在同一个上下文里会互相干扰——模型天然倾向于自我合理化。把角色拆成两个独立上下文，等于给它们不同的「眼镜」，让每个 Agent 只优化自己那一件事。</p>
+
+<h3>原则二：交接靠工单，不靠记忆</h3>
+<p>编辑部靠工单流转，不靠记者脑子里记着「我刚才跟主编说过」。在多 Agent 系统里，工单就是<strong>结构化数据契约</strong>——一个 JSON 对象，明确写着任务编号、发送方、接收方、产物内容、状态、置信度。为什么必须用结构化数据而不是让 Agent A 对 Agent B「说一段话」？因为自然语言交接会漂移：A 说「恒星塌缩」，B 可能理解成别的塌缩；而 <code>{"event":"supernova","stage":"core_collapse"}</code> 没有歧义。契约把「理解」变成了「解析」。</p>
+
+<h3>原则三：主编不写稿，只调度</h3>
+<p>Supervisor 的职责是读任务、判断类型、派给合适的编辑、收齐结果、决定要不要返工。它手里没有「写稿工具」，这点是刻意的——如果主编既能派单又能自己写，它就会在任务稍难时偷懒自己干，失去分派的意义。Supervisor 的输出不是答案，而是<strong>下一步该调用哪个 Agent 的决策</strong>。</p>
+
+<h3>原则四：每一次流转都要留下轨迹</h3>
+<p>编辑部里每份工单都有签收记录。多 Agent 系统里，每一次 Agent 调用、每一次工具调用、每一张工单的进出，都要能被打印出来。这不是为了好看，而是因为多 Agent 的 bug 极难复现——如果不知道「错误是在检索阶段就错了，还是写作阶段才错的」，你根本无从下手。轨迹是下一章「可观测性 Trace」的雏形。</p>
+
+<div class="note"><strong>把比喻落到代码上：</strong>工单 = Pydantic 模型定义的 <code>AgentMessage</code>；编辑部成员 = 各自带独立 system prompt 的 <code>client.chat.completions.create</code> 调用；主编 = 一个根据任务类型返回下一步 Agent 的路由函数；审稿 = 把写作者的产物塞进批评者的上下文，让它输出结构化 verdict。下面的完整例子就是照这个比喻搭出来的。</div>
+
+<h2 id="walk">三、从零跑通：一个完整例子</h2>
+
+<p>我们来实现一个最小但完整的「编辑部」：面对一个天体物理问题，先由<strong>检索员</strong>整理带出处的事实清单，再由<strong>写作者</strong>写成通俗回答，最后由<strong>批评者</strong>审稿给出是否通过的结论；不通过则写作者返工，最多两轮。全程用 OpenAI 兼容 SDK（<code>client.chat.completions.create</code>），你可以把 base_url 指向任意兼容服务。</p>
+
+<p class="step-t">安装与配置</p>
+<pre><code># pip install openai pydantic
+# export OPENAI_BASE_URL="https://你的兼容服务/v1"
+# export OPENAI_API_KEY="sk-xxx"</code></pre>
+
+<p class="step-t">完整可运行代码 · newsroom.py</p>
+<pre><code>import json
+import os
+from typing import Literal
+from pydantic import BaseModel
+from openai import OpenAI
+
+# 1. 客户端：指向任意 OpenAI 兼容服务
+client = OpenAI(
+    base_url=os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1"),
+    api_key=os.getenv("OPENAI_API_KEY", "sk-test"),
+)
+MODEL = "gpt-4o-mini"
+
+# 2. 结构化契约：Agent 之间只通过这张工单沟通
+class AgentMessage(BaseModel):
+    task_id: str                                  # 工单编号，贯穿全流程
+    sender: str                                   # 发送方角色名
+    receiver: str                                 # 接收方角色名
+    payload: str                                  # 产物正文
+    status: Literal["pending", "done", "failed"]  # 状态：待办/完成/失败
+    confidence: float = 0.0                       # 产物置信度 0~1
+
+# 3. 审稿结论也是结构化契约，避免批评者说一堆废话
+class Verdict(BaseModel):
+    passed: bool                                  # 是否通过
+    issues: list[str]                             # 具体问题列表
+
+# 4. 通用调用器：每个 Agent 都是一次独立的 create 调用
+def call_agent(role: str, system: str, user: str) -&gt; str:
+    resp = client.chat.completions.create(
+        model=MODEL,
+        temperature=0.3,
+        messages=[
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+    )
+    content = resp.choices[0].message.content or ""
+    print(f"  [{role}] 调用完成，消耗 {resp.usage.total_tokens} tokens")  # 轨迹
+    return content
+
+# 5. 检索员：只整理事实，不写作
+def researcher(question: str) -&gt; AgentMessage:
+    system = (
+        "你是资料检索员。只输出关于该问题的关键事实清单，"
+        "每条注明来源（如教材/论文/百科），不要解释，不要写成文章。"
+    )
+    facts = call_agent("检索员", system, f"问题：{question}")
+    return AgentMessage(
+        task_id="T-001", sender="researcher", receiver="writer",
+        payload=facts, status="done", confidence=0.8,
+    )
+
+# 6. 写作者：把事实清单改写成通俗回答
+def writer(msg: AgentMessage, feedback: str = "") -&gt; AgentMessage:
+    system = (
+        "你是科普写作者。把给出的事实清单写成通俗易懂的中文回答，"
+        "保留来源标注。如果收到审稿意见，必须逐条回应后再输出。"
+    )
+    user = f"事实清单：\n{msg.payload}"
+    if feedback:
+        user += f"\n\n审稿意见（必须回应）：\n{feedback}"
+    draft = call_agent("写作者", system, user)
+    return AgentMessage(
+        task_id=msg.task_id, sender="writer", receiver="critic",
+        payload=draft, status="done", confidence=0.7,
+    )
+
+# 7. 批评者：只挑错，不修改，输出结构化结论
+def critic(draft: AgentMessage) -&gt; Verdict:
+    system = (
+        "你是严格审稿人。检查回答是否有：事实错误、无来源的数字、"
+        "晦涩难懂的表述。只输出 JSON：{\"passed\": bool, \"issues\": [字符串]}。"
+    )
+    raw = call_agent("批评者", system, f"待审稿：\n{draft.payload}")
+    try:
+        data = json.loads(raw.strip().strip("```json").strip("```"))
+        return Verdict(passed=data["passed"], issues=data["issues"])
+    except Exception:                             # 解析失败按未通过处理，安全兜底
+        return Verdict(passed=False, issues=["审稿输出无法解析，请重写"])
+
+# 8. Supervisor：调度全流程，控制辩论轮次与轨迹
+def supervisor(question: str, max_rounds: int = 2) -&gt; str:
+    print(f"[主编] 收到任务：{question}")
+    facts = researcher(question)                  # 第一棒：检索
+    draft = writer(facts)                         # 第二棒：写作
+    for rnd in range(1, max_rounds + 1):          # 第三棒：审稿—返工循环
+        print(f"[主编] 第 {rnd}/{max_rounds} 轮审稿")
+        verdict = critic(draft)
+        if verdict.passed:
+            print("[主编] 审稿通过，交稿")
+            return draft.payload
+        feedback = "\n".join(f"- {i}" for i in verdict.issues)
+        draft = writer(facts, feedback)           # 带着审稿意见返工
+    print("[主编] 达到最大轮次，强制交稿（可能仍有瑕疵）")
+    return draft.payload
+
+if __name__ == "__main__":
+    answer = supervisor("恒星为什么会发生超新星爆发？")
+    print("\n===== 最终回答 =====\n" + answer)
+</code></pre>
+
+<p>把这段代码存成 <code>newsroom.py</code>，配好环境变量后 <code>python newsroom.py</code>，你会看到每个 Agent 的调用、token 消耗、审稿轮次，以及最终回答。这就是一个真正协作的团队：检索员、写作者、批评者各戴一顶帽子，主编负责派单和收敛。</p>
+
+<p class="step-t">逐块拆解：为什么这么写</p>
+<table>
+<tr><th>代码位置</th><th>为什么这么写</th><th>不这么做会怎样</th></tr>
+<tr><td><code>client = OpenAI(base_url=..., api_key=...)</code></td><td>用 OpenAI 兼容 SDK，base_url 走环境变量，换供应商只需改配置不改代码</td><td>把厂商 SDK 写死在代码里，日后迁移要重写所有调用</td></tr>
+<tr><td><code>MODEL = "gpt-4o-mini"</code></td><td>统一模型常量，方便一处切换到便宜模型做路由</td><td>每个函数硬编码模型，成本控制时无从下手</td></tr>
+<tr><td><code>class AgentMessage(BaseModel)</code></td><td>用 Pydantic 定义工单契约，把 Agent 交接变成结构化数据</td><td>用自由文本交接，措辞漂移会让下游 Agent 理解错上游产物</td></tr>
+<tr><td><code>status: Literal["pending","done","failed"]</code></td><td>用字面量类型约束状态取值，杜绝拼错「don」这类脏数据</td><td>状态写成自由字符串，调度逻辑里的 <code>== "done"</code> 悄悄失效</td></tr>
+<tr><td><code>confidence: float = 0.0</code></td><td>让产物自带置信度，Supervisor 可据此决定是否要人工复核</td><td>无法区分「很确定的事实」和「模型瞎猜」，风险一概而论</td></tr>
+<tr><td><code>temperature=0.3</code></td><td>检索和写作要稳定，压低随机性减少每次跑出的结果漂移</td><td>默认温度过高，同一问题每次产物不同，评测无法复现</td></tr>
+<tr><td><code>messages=[system, user]</code></td><td>system 装角色契约、user 装任务输入，让角色指令和具体数据分离</td><td>把角色要求和任务混在一条 user 里，换任务时容易连角色一起改坏</td></tr>
+<tr><td><code>resp.choices[0].message.content or ""</code></td><td>用 <code>or ""</code> 兜底，防止 content 为 None 时下游 <code>.strip()</code> 崩溃</td><td>模型偶尔返回空内容，整个流水线在字符串处理处抛异常</td></tr>
+<tr><td><code>print(...resp.usage.total_tokens)</code></td><td>每次调用打印 token，这是成本轨迹的最小形态</td><td>跑完不知道花了多少钱，直到账单来了才追悔莫及</td></tr>
+<tr><td><code>critic</code> 里 <code>json.loads</code> 带 <code>try/except</code></td><td>审稿输出是 LLM 生成的，可能带 markdown 围栏或废话，解析失败要兜底为「未通过」</td><td>解析异常直接抛错，整条流水线因为审稿格式不稳而中断</td></tr>
+<tr><td><code>except -&gt; Verdict(passed=False, ...)</code></td><td>解析失败时选择「保守不通过」而非「默认通过」，安全侧留余地</td><td>失败时默认放行，等于把没审过的稿子直接发出去</td></tr>
+<tr><td><code>for rnd in range(1, max_rounds+1)</code></td><td>用固定上限控制辩论轮次，防止生成者—批评者无限互相挑刺烧钱</td><td>while True 死循环，两个 Agent 永远觉得对方还能改得更好</td></tr>
+<tr><td><code>draft = writer(facts, feedback)</code></td><td>返工时必须把原始事实清单和新审稿意见一起给写作者，避免它忘掉原始素材</td><td>只给审稿意见不给原始资料，写作者改着改着就偏离了事实</td></tr>
+<tr><td><code>supervisor</code> 自己不产出内容</td><td>主编只调度和收敛，不含任何写作逻辑，保证分派职责不被架空</td><td>主编在任务难时偷偷自己写稿，多 Agent 退化成单 Agent</td></tr>
+</table>
+
+<div class="note ok"><strong>这个例子已经具备多 Agent 的四个骨架：</strong>职责单一（三个角色各一顶帽子）、结构化契约（AgentMessage / Verdict）、Supervisor 调度（supervisor 函数）、辩论循环（审稿—返工）。接下来我们看它在真实世界里是怎么坏的。</div>
+
+<h2 id="debug">四、三个失败现场</h2>
+
+<p>多 Agent 系统的 bug 有个特点：<strong>它几乎从不是「代码报错」，而是「代码跑得好好的，结果却是错的」</strong>。下面三个现场，是多 Agent 项目里最高频的坑，每个都给出现象、原因和修复代码。</p>
+
+<div class="debug">
+<h3>失败现场一：互相转交变成「踢皮球」死循环</h3>
+<div class="seg"><b>现象</b>：客服场景里，「前台 Agent」判断该转给「账单 Agent」，账单 Agent 聊两句又判断「这其实是技术问题」转回前台，前台再转账单……两个 Agent 来回 Handoff，用户一直等，token 疯狂消耗，最后触发超时。</div>
+<div class="seg"><b>原因</b>：Handoff 没有「转交记忆」和「转交次数上限」。每个 Agent 只看当前这句话判断该不该转，不知道这句话已经被转过两次了；也没有规则禁止转回刚刚转给它自己的那个 Agent。本质是把「路由」完全交给了模型的临场判断，缺少确定性的护栏。</div>
+<div class="seg"><b>修复代码</b>：给工单加上转交轨迹和计数，路由函数用确定性规则兜底。</div>
 <pre><code>class AgentMessage(BaseModel):
     task_id: str
-    sender: str
-    receiver: str
-    payload: dict
-    status: Literal["pending", "done", "failed"]
-    confidence: float = 0.0</code></pre>
-<p>用结构化输出（Pydantic / JSON Schema）代替自由文本传递，能显著减少 Agent 间误解。</p>
+    payload: str
+    route_history: list[str] = []      # 记录每个接手过的角色
+    handoff_count: int = 0             # 累计转交次数
+
+MAX_HANDOFF = 3                        # 硬上限，超过就强制人工介入
+
+def handoff(msg: AgentMessage, target: str) -&gt; AgentMessage:
+    if msg.handoff_count &gt;= MAX_HANDOFF:
+        # 达到上限，不再转交，交给人工并标注原因
+        return AgentMessage(
+            **{**msg.model_dump(),
+               "receiver": "human",
+               "payload": "多次转交未解决，已转人工：" + msg.payload,
+               "status": "failed"}
+        )
+    if target in msg.route_history[-2:]:
+        # 禁止转回最近两个接手过的角色，打断 A↔B 循环
+        target = "human"
+    updated = msg.model_dump()
+    updated["route_history"] = msg.route_history + [target]
+    updated["handoff_count"] = msg.handoff_count + 1
+    updated["receiver"] = target
+    return AgentMessage(**updated)</code></pre>
+<p style="color:var(--ink2);font-size:13.5px">要点：把「不能转回刚接手的人」「最多转三次」写成代码规则，而不是写进提示词求模型自觉遵守。模型判断负责「转给谁」，确定性护栏负责「这次转交是否合法」。</p>
 </div>
-<div class="note warn"><strong>真相：</strong>很多「多 Agent」需求其实是「单 Agent + 好工具 + 好 Prompt」。拆分前先问：单 Agent 真的做不好吗？调试成本翻倍是否值得？</div>
 
-<h2 id="lab">三、实战任务：天体物理研究小组</h2>
+<div class="debug">
+<h3>失败现场二：共享状态被并发写坏，后写的覆盖先写的</h3>
+<div class="seg"><b>现象</b>：为了让流水线并行加速，你让「检索员 A」和「检索员 B」同时跑，各自把结果写进一个共享字典 <code>state["facts"]</code>。跑完发现 <code>state["facts"]</code> 里永远只有其中一个 Agent 的结果，另一个凭空消失；或者偶尔两个结果混在一起，顺序随机。</div>
+<div class="seg"><b>原因</b>：多 Agent 并行时，共享可变状态成了竞态条件的牺牲品——两个 Agent 都基于旧状态读、各自写回，后者覆盖前者。更隐蔽的问题是「写的是完整对象而非增量事件」：即使加了锁，也丢失了「谁在什么时候写了什么」的历史，出错了无法追溯。</div>
+<div class="seg"><b>修复代码</b>：不要把共享状态当黑板随意擦写，改成「事件追加」模型——每个 Agent 只追加自己的产物，汇总时按事件重放。</div>
+<pre><code>from dataclasses import dataclass, field
+
+@dataclass
+class EventLog:
+    # 只追加、不覆盖的事件日志，避免并发写坏共享状态
+    events: list = field(default_factory=list)
+
+    def append(self, sender: str, key: str, value: str) -&gt; None:
+        self.events.append({"sender": sender, "key": key, "value": value})
+
+    def collect(self, key: str) -&gt; list[str]:
+        # 汇总时按追加顺序还原全部产物，不丢任何一份
+        return [e["value"] for e in self.events if e["key"] == key]
+
+log = EventLog()
+# 两个 Agent 并行调用 append，各自写各自的事件，互不覆盖
+log.append("researcher_A", "facts", "超新星是恒星坍缩导致的爆炸")
+log.append("researcher_B", "facts", "铁核坍缩是核心机制")
+all_facts = log.collect("facts")       # 两份都在，且顺序确定
+print(all_facts)</code></pre>
+<p style="color:var(--ink2);font-size:13.5px">要点：共享状态的最佳实践不是「加锁保护一块黑板」，而是「所有人往同一本只追加的账本上记账」。需要当前视图时就从账本重放，天然支持并发和追溯。</p>
+</div>
+
+<div class="debug">
+<h3>失败现场三：辩论越辩越糟，改了三轮反而不如第一版</h3>
+<div class="seg"><b>现象</b>：你实现了「生成者 vs 批评者」迭代，期待质量逐轮提升。结果第一轮回答朴素但准确，第二轮批评者挑出八个「问题」逼着生成者大改，第三轮生成者为了回应所有批评塞满补丁，答案变得冗长、自相矛盾，甚至引入了新的事实错误。质量不升反降。</div>
+<div class="seg"><b>原因</b>：批评者没有被约束「什么才算真问题」，把风格偏好、吹毛求疵都当成 issue 抛出；生成者被要求「逐条回应所有意见」，于是为了改而改，破坏了原本正确的部分。此外没有「保留最佳版本」的机制，迭代过程把第一版的好答案直接覆盖了。</div>
+<div class="seg"><b>修复代码</b>：给批评者分级筛选，只采纳高严重度问题；同时保留历史最佳版本，用简单指标决定是否真的改进了。</div>
+<pre><code>class Verdict(BaseModel):
+    passed: bool
+    issues: list[dict]    # 每项：{"severity": "high|low", "text": str}
+
+def should_revise(verdict: Verdict) -&gt; list[str]:
+    # 只采纳高严重度问题，忽略风格偏好类吹毛求疵
+    return [i["text"] for i in verdict.issues if i["severity"] == "high"]
+
+def debate(facts: str, max_rounds: int = 2) -&gt; str:
+    best = writer(AgentMessage(
+        task_id="T-1", sender="researcher", receiver="writer",
+        payload=facts, status="done"))
+    best_score = len(best.payload)          # 占位指标：实际应接评测函数打分
+    for _ in range(max_rounds):
+        verdict = critic(best)
+        high_issues = should_revise(verdict)
+        if not high_issues:                 # 没有真问题就停止，别为了改而改
+            break
+        candidate = writer(best, "\n".join(high_issues))
+        candidate_score = len(candidate.payload)
+        if candidate_score &gt; best_score:    # 只在确实变好时才替换最佳版本
+            best, best_score = candidate, candidate_score
+    return best.payload                     # 永远返回历史最佳，而非最后一版</code></pre>
+<p style="color:var(--ink2);font-size:13.5px">要点：辩论不是「无脑多轮」，而是「有守卫的迭代」——问题要分级、修改要验证、版本要保留。没有这三条，辩论只是把答案越改越糊。</p>
+</div>
+
+<div class="note warn"><strong>三个失败现场的共同规律：</strong>多 Agent 的可靠性几乎从来不靠「把提示词写得更狠」，而靠<strong>确定性的代码护栏</strong>——转交次数上限、只追加的事件日志、问题分级与版本保留。凡是你能用代码表达的约束，就不要交给模型自觉遵守。</div>
+
+<h2 id="terms">五、名词对照：它到底解决什么问题</h2>
+
+<p>这一章名词很多，容易记住一堆术语却说不清它们各自解决什么。下表按「名词 | 不用它会怎样 | 什么时候用 | 常见误解」四列对照，读完你应该能回答「我这个场景到底需不需要它」。</p>
+
+<table class="term">
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td>流水线（Pipeline）</td><td>一个 Agent 包办所有步骤，上下文过载，每步都浅尝辄止</td><td>步骤固定、顺序确定的任务，如「检索→分析→写作」</td><td>以为是把任务并行拆开；其实是顺序传递，前一步产物是后一步输入</td></tr>
+<tr><td>Supervisor（主管）</td><td>没有角色决定「派给谁」，要么全塞给一个 Agent，要么调用顺序写死</td><td>任务类型多样、需要动态决定调用哪个专家时</td><td>以为主管也要写答案；它只做路由和汇总，不产出内容</td></tr>
+<tr><td>Handoff（任务转交）</td><td>Agent 之间交接靠自然语言，信息漂移、职责不清</td><td>客服路由、按领域把控制权从专家 A 交给专家 B</td><td>以为转交越多越智能；无护栏的转交会踢皮球死循环</td></tr>
+<tr><td>共享状态（黑板）</td><td>Agent 各干各的，中间产物互相看不见，重复劳动</td><td>多个 Agent 需要读写同一批中间结果时</td><td>以为加锁保护一块黑板就够了；更稳的是只追加的事件日志</td></tr>
+<tr><td>通信契约（工单）</td><td>用自由文本交接，措辞漂移导致下游理解错上游</td><td>任何两个 Agent 之间要传递产物时</td><td>以为契约就是「写清楚点」；契约是 Pydantic/JSON Schema 定义的结构化数据</td></tr>
+<tr><td>辩论 / 自我反思</td><td>生成者自己评自己，天然自我合理化，纠错失效</td><td>高质量创作、需要事实核查、错误代价高的场景</td><td>以为轮数越多越好；无守卫的迭代会越改越糟，且成本翻倍</td></tr>
+<tr><td>结构化输出</td><td>LLM 输出一段话，程序无法可靠解析，格式一变就崩</td><td>需要把 Agent 输出喂给下一个程序步骤时</td><td>以为「让它输出 JSON」就稳了；仍需 try/except 兜底解析失败</td></tr>
+<tr><td>置信度（confidence）</td><td>无法区分确定事实和模型瞎猜，风险一概而论</td><td>需要决定是否人工复核、是否触发重试时</td><td>以为置信度是准确率的可靠估计；它只是模型自评，需校准</td></tr>
+<tr><td>步数上限 / 熔断</td><td>Agent 无限循环，token 烧穿，用户等到超时</td><td>所有可能循环的环节：辩论、转交、工具调用</td><td>以为是「保险起见的点缀」；它是生产环境的必需护栏</td></tr>
+<tr><td>轨迹打印（trace 雏形）</td><td>出错时不知道是哪一步、哪个 Agent 出的问题，无法定位</td><td>调试期就要有，是下一章可观测性的基础</td><td>以为只是打印日志好看；它是多 Agent 唯一可靠的调试手段</td></tr>
+</table>
+
+<h2 id="exercise">六、练习（附参考答案）</h2>
+
+<div class="exercise">
+<p class="q">题目 1 · 判断该不该拆</p>
+<p>一个客服 Agent 现在能单独回答 90% 的问题，剩下 10% 是账单纠纷。团队提议「上多 Agent，拆成前台、账单、技术三个专家」。请判断这个提议是否合理，并给出你的判断依据和一个更稳妥的渐进方案。</p>
+<div class="answer">参考答案：不宜一步拆成三个 Agent。判断依据是「拆分收益是否大于调试成本」——90% 的问题单 Agent 已能解决，为 10% 的账单问题引入三 Agent 系统，会让那 90% 也承担多 Agent 的延迟、成本和交接失败风险。更稳妥的渐进方案：先保持单 Agent，把「账单查询」做成一个工具（tool）挂给它，让它在需要时调用——这属于「单 Agent + 好工具」就能解决的情形。只有当账单处理需要独立的复杂流程、独立知识库、且与其他职责冲突时，再单独拆出一个账单专家，用 Handoff 转交，并加上转交次数护栏。核心原则：先用工具和提示词，拆 Agent 是最后手段。</div>
+</div>
+
+<div class="exercise">
+<p class="q">题目 2 · 选协作模式</p>
+<p>你要做一个「合同审查助手」：流程是「抽取合同条款 → 逐条比对法规 → 生成风险报告」。同时用户可能临时插入「只看付款条款」这类聚焦请求。请为这个系统设计协作结构，说明哪里用流水线、哪里需要 Supervisor，以及Agent 之间传什么契约。</p>
+<div class="answer">参考答案：主干用流水线——抽取 → 比对 → 报告，三步顺序固定，前一步产物是后一步输入，适合流水线。但「只看付款条款」这类聚焦请求意味着任务类型会变，需要一个 Supervisor 在入口判断：是走完整流水线，还是只调用「抽取+比对」中的付款相关子集。契约方面，每个环节用结构化工单传递：抽取阶段产出 {clause_id, clause_type, text} 列表；比对阶段产出 {clause_id, risk_level, referenced_law}；报告阶段汇总。Supervisor 自身的输出是「调用哪个 Agent + 传入什么参数」的决策，而非报告正文。这样既保证主干稳定，又能应对动态范围变化。</div>
+</div>
+
+<div class="exercise">
+<p class="q">题目 3 · 修辩论循环</p>
+<p>你的「生成者—批评者」循环跑三轮后答案越来越长且出现自相矛盾。请列出至少三个具体改动来修复它，并说明每个改动针对什么失败原因。</p>
+<div class="answer">参考答案：(1) 给批评者的 issue 加严重度分级（high/low），只采纳 high，避免吹毛求疵逼着生成者乱改——针对「批评者把风格偏好当问题」。(2) 保留历史最佳版本，只有当新版本在评测指标上确实提升时才替换，返回最佳而非最后一版——针对「迭代覆盖了好答案」。(3) 设置收敛条件：当批评者没有 high 级问题时提前 break，而不是跑满轮次——针对「为了改而改」。(4) 补充：给生成者的指令改为「只针对高严重度问题做最小修改，保留其余内容」，防止大改引入新错误。这四处都是确定性代码/提示词约束，而非指望 Agent 自觉。</div>
+</div>
+
+<h2 id="check">七、自检：你能用自己的话解释吗</h2>
+
+<p>下面五个问题没有标准勾选答案。请合上手册，试着用自己的话讲出来——讲不清楚的地方，就是你还没真正理解的地方。</p>
 <ol>
-<li>建立 <code>agent-w7/</code>，定义三个 Agent 的角色与工具。</li>
-<li>检索员：用 W5 的 RAG 检索天体物理知识文档。</li>
-<li>分析师：调用计算工具（如史瓦西半径、恒星寿命估算）。</li>
-<li>写作者：把资料与分析整理成通俗回答，带引用。</li>
-<li>Supervisor 调度三者，打印完整协作轨迹。</li>
+<li>为什么「自己写自己评」的 Agent 纠错几乎总是失效？把角色拆成两个独立上下文，究竟改变了什么？（提示：从目标冲突和上下文独立两个角度说）</li>
+<li>为什么 Agent 之间必须用结构化契约交接，而不能让它们「用自然语言说清楚」？结构化到底把什么不确定变成了确定？</li>
+<li>Supervisor 为什么「不写稿」反而更重要？如果让它既能派单又能自己干，系统会怎么退化？</li>
+<li>流水线、Supervisor、Handoff、辩论四种模式，各自解决的核心痛点是什么？给你一个没见过的任务，你依据什么选模式？（不要背定义，说判断依据）</li>
+<li>多 Agent 系统里，为什么「能用代码表达的约束就别交给提示词」？请举出本章至少两个用代码护栏替代模型自觉的例子，并说明它们防住了什么失败。</li>
 </ol>
-<div class="note ok"><strong>完成标志：</strong>能说出至少 3 个「不该拆多 Agent」的场景，并解释原因。</div>
 
-<h2 id="accept">四、验收标准</h2>
-<ul class="check">
-<li>实现一种协作模式并跑通</li>
-<li>Agent 间用结构化契约传递，而非自由文本</li>
-<li>有明确的调度与汇总逻辑</li>
-<li>能打印每个 Agent 的输入输出轨迹</li>
-<li>能判断给定场景是否值得拆分</li>
-</ul>
+<div class="note ok">如果你能不看上文、用自己的话把这五个问题各讲出两三句有例子的话，这一章的核心你就真正拿下了。讲不出的，回到对应章节再读一遍那段代码。</div>
 
-<h2 id="next">五、下周预告</h2>
-<p><strong>W8 · 工程化落地</strong>：最后一周，把 Demo 变成产品——可观测、评测、安全护栏、前后端整合上线。你将完成一个可演示的全栈 Agent 应用，并串联前 7 周所有技能。</p>
+<h2 id="next">八、下一章衔接：本章产出如何成为下一章输入</h2>
+
+<p>这一章你写出了一支能分工、能交接、能纠错的 Agent 团队，也学会了用 <code>print(resp.usage.total_tokens)</code> 打印每一次调用的轨迹。但请注意：这些轨迹只是打印在终端里，团队跑完就没了；质量好坏只靠你自己肉眼看；护栏是硬编码的几行 if；转交和辩论的用户体验还是命令行。<strong>这正是下一章要接手的地方。</strong></p>
+
+<p>W8「工程化落地与全栈整合」会把本章的产出当成输入，逐层升级：</p>
+<table>
+<tr><th>本章产出</th><th>下一章如何升级它</th></tr>
+<tr><td>终端里打印的 token / 步骤轨迹</td><td>变成结构化的 Trace（记输入、每步输出、token、耗时、工具链），可回溯「这次为什么答错」</td></tr>
+<tr><td>「肉眼看质量」的调试方式</td><td>变成 30 条评测集 + 正确率/引用准确率/拒答率指标，可重复跑、可对比两个 Prompt 版本</td></tr>
+<tr><td>硬编码的步数上限与转交护栏</td><td>纳入完整安全护栏体系：输入校验、工具白名单、高危操作人工确认、敏感信息脱敏、每用户配额</td></tr>
+<tr><td>命令行里的 Agent 团队</td><td>被包装成后端 SSE 流式接口，前端逐字渲染「检索员→分析师→写作者」的协作过程与引用来源</td></tr>
+<tr><td>能跑的 newsroom.py</td><td>变成 Docker 一键启动、带健康检查与日志落盘、README 完整的全栈应用</td></tr>
+</table>
+
+<p>换句话说，本章解决的是「<strong>让多个 Agent 真的能协作且不出低级错误</strong>」，下一章解决的是「<strong>让这套协作变成一个可观测、可评测、安全、能上线给别人用的产品</strong>」。你在本章定义的结构化工单（AgentMessage / Verdict）会直接成为下一章 Trace 里每一步的记录对象；你在失败现场里加的转交计数、事件日志、版本保留，会成为下一章安全护栏和成本控制的原型。带着你的 newsroom.py 进入 W8，我们要把它从「能跑」变成「敢上线」。</p>
+
 <footer>Agent 开发 8 周学习手册 · W7 · 全栈学习目录</footer>
 </div>
 </body>

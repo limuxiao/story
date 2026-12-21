@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Agent 开发 · W1 周度学习手册｜大模型 API 与对话协议</title>
+<title>Agent 开发 · W1 学习手册｜大模型 API 与对话协议</title>
 <style>
 :root{--paper:#f7f8fb;--card:#fff;--ink:#1f2430;--ink2:#4a5263;--muted:#8a92a3;--line:#e4e8f0;--accent:#4f46e5;--accent-soft:#eef2ff;--green:#15803d;--green-soft:#ecfdf5;--amber:#b45309;--amber-soft:#fffbeb;--red:#b91c1c;--red-soft:#fef2f2;--code-bg:#1e1e2e;--code-ink:#e0e0e6;--shadow:0 10px 30px rgba(31,36,48,.07)}
 *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:15px;line-height:1.8}a{color:#3730a3;text-decoration:none}a:hover{text-decoration:underline}code,pre{font-family:"SFMono-Regular",Menlo,Consolas,monospace}
@@ -18,9 +18,15 @@ table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}th,td{bor
 pre{background:var(--code-bg);color:var(--code-ink);border-radius:12px;padding:14px 16px;overflow:auto;font-size:13px;line-height:1.6}:not(pre)>code{background:#eef0f6;color:#b91c1c;padding:1px 6px;border-radius:5px;font-size:13px}
 .note{border-left:4px solid var(--accent);background:#f8f9ff;padding:11px 16px;border-radius:0 10px 10px 0;margin:14px 0}.warn{border-left-color:#f59e0b;background:#fffbeb}.ok{border-left-color:#22c55e;background:#f0fdf4}
 ul,ol{padding-left:22px;color:var(--ink2)}li{margin:5px 0}.check li{list-style:none;padding-left:24px;position:relative}.check li::before{content:"☐";position:absolute;left:0;color:var(--accent);font-size:16px}
- nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 0}nav a{font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 10px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 0}nav a{font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 10px}
 footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;padding-top:18px;border-top:1px solid var(--line)}
 @media(max-width:760px){.wrap{padding:18px 14px 60px}h1{font-size:25px}header{padding:24px}}
+.scene{background:linear-gradient(135deg,#fff,#f8f9ff);border:1px dashed #cfd4ff;border-radius:14px;padding:18px 22px;margin:14px 0}
+.model{background:#f8f9ff;border:1px solid #dcd8ff;border-radius:12px;padding:14px 16px;margin:14px 0;font-family:"SFMono-Regular",Menlo,Consolas,monospace;font-size:13px;line-height:1.7;white-space:pre-wrap;overflow:auto}
+.walk{background:#fff;border:1px solid var(--line);border-left:4px solid var(--green);border-radius:0 12px 12px 0;padding:14px 18px;margin:14px 0}
+.debug{background:var(--red-soft);border:1px solid #fecaca;border-left:4px solid var(--red);border-radius:0 12px 12px 0;padding:14px 18px;margin:14px 0}.debug h3{margin-top:0;color:#991b1b}
+.exercise{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px 18px;margin:14px 0}.answer{margin-top:8px;background:var(--green-soft);border-left:4px solid #22c55e;border-radius:0 10px 10px 0;padding:10px 14px;color:#166534}
+.term{display:inline-block;background:var(--amber-soft);color:var(--amber);border:1px solid #fde68a;border-radius:6px;padding:0 6px;font-size:13px;font-weight:700}
 </style>
 </head>
 <body>
@@ -28,88 +34,364 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;paddi
 <header>
   <span class="tag">WEEK 1 / 8 · AGENT FOUNDATION</span>
   <h1>W1 · 大模型 API 与对话协议</h1>
-  <p class="lead">本周目标：能把大模型当成一个「可编程的函数」来调用，理解消息数组、Token、上下文窗口与流式输出，并写出一个可多轮对话的 CLI 程序。</p>
-  <div class="pills"><span class="pill pi">周期：5 天学习 + 2 天实战</span><span class="pill pg">产出：CLI 多轮聊天器</span><span class="pill pa">前置：Python 或 TypeScript 基础</span></div>
-  <nav><a href="#plan">每日安排</a><a href="#core">核心知识</a><a href="#lab">实战任务</a><a href="#accept">验收标准</a><a href="#next">下周预告</a></nav>
+  <p class="lead">本章要解决的真实问题：为什么同一段提示词有时像聊天、有时像失忆，以及怎样把它变成可预测、可调试、可流式输出的对话程序。</p>
+  <div class="pills"><span class="pill pi">关键词：messages / token / stream / retry</span><span class="pill pg">产出：能记住上下文的 CLI 聊天器</span><span class="pill pa">前置：Python 基础 + 一个 OpenAI 兼容 API Key</span></div>
+  <nav><a href="#problem">一、真实问题</a><a href="#model">二、心智模型</a><a href="#walk">三、从零跑通</a><a href="#debug">四、失败现场</a><a href="#terms">五、名词对照</a><a href="#exercise">六、练习</a><a href="#check">七、自检</a><a href="#next">八、下一章衔接</a></nav>
 </header>
 
-<h2 id="plan">一、每日详细安排</h2>
-<div class="day"><div class="d">Day 1</div><div class="b"><h3>跑通第一个请求</h3>
-<p><strong>上午（1.5h）：</strong>注册一个模型服务账号（OpenAI / DeepSeek / 通义均可），拿到 API Key。安装 SDK：<code>pip install openai</code>。</p>
-<p><strong>下午（1.5h）：</strong>照文档发一个最简单的请求，打印回复。把 Key 放进环境变量 <code>OPENAI_API_KEY</code>，不要硬编码。</p>
-<p><strong>交付：</strong>一个 <code>hello_llm.py</code>，运行后输出模型的一句话回答。</p></div></div>
-
-<div class="day"><div class="d">Day 2</div><div class="b"><h3>消息角色与多轮对话</h3>
-<p><strong>上午（1h）：</strong>理解 4 种角色：<code>system</code>（人设规则）、<code>user</code>、<code>assistant</code>、<code>tool</code>（W2 用）。模型无状态，历史要自己传。</p>
-<p><strong>下午（2h）：</strong>实现循环读取用户输入，把历史消息 append 进列表再整体发送。观察「我不记得上一句」的现象，体会无状态。</p>
-<p><strong>交付：</strong>能记住 3 轮以上上下文的命令行对话。</p></div></div>
-
-<div class="day"><div class="d">Day 3</div><div class="b"><h3>Token、计费与上下文窗口</h3>
-<p><strong>上午（1h）：</strong>用 <code>tiktoken</code> 数一数一段中文有多少 token，对比英文。理解「上下文窗口」= 输入+输出的总容量上限。</p>
-<p><strong>下午（1.5h）：</strong>查看 API 返回的 <code>usage</code> 字段（prompt_tokens / completion_tokens），算一次对话花多少钱。</p>
-<p><strong>交付：</strong>一张对比表：同一段中文/英文的 token 数与费用。</p></div></div>
-
-<div class="day"><div class="d">Day 4</div><div class="b"><h3>流式输出 Stream</h3>
-<p><strong>上午（1h）：</strong>设置 <code>stream=True</code>，遍历增量 chunk 实时打印，体验「打字机」效果。</p>
-<p><strong>下午（1.5h）：</strong>理解 stream 的 chunk 结构，处理 <code>delta.content</code> 为 None 的情况。</p>
-<p><strong>交付：</strong>CLI 里逐字输出模型回答。</p></div></div>
-
-<div class="day"><div class="d">Day 5</div><div class="b"><h3>参数调优与错误处理</h3>
-<p><strong>上午（1h）：</strong>对比 <code>temperature=0</code> 与 <code>0.9</code> 的输出差异；理解 <code>max_tokens</code> 截断。</p>
-<p><strong>下午（1.5h）：</strong>覆盖异常：网络超时、429 限流、401 Key 错误。实现指数退避重试。</p>
-<p><strong>交付：</strong>带 try/except 和重试的稳定请求封装。</p></div></div>
-
-<div class="day"><div class="d">Day 6-7</div><div class="b"><h3>周末实战：整合 CLI 聊天器</h3>
-<p>把前 5 天代码整合成一个文件：<code>chat_cli.py</code>。要求：多轮记忆、流式输出、显示每轮 token 消耗、Ctrl+C 优雅退出。</p>
-<p>加分项：支持 <code>/clear</code> 清空历史、<code>/cost</code> 查看累计费用。</p></div></div>
-
-<h2 id="core">二、核心知识点精讲</h2>
-<div class="card">
-<h3>1. 消息数组是 Agent 的「记忆载体」</h3>
-<pre><code>messages = [
-    {"role": "system", "content": "你是简洁的编程助手"},
-    {"role": "user", "content": "Python 里怎么反转列表？"},
-    {"role": "assistant", "content": "用 list[::-1] 即可"},
-    {"role": "user", "content": "那字符串呢？"},
-]
-resp = client.chat.completions.create(model="gpt-4o-mini", messages=messages)</code></pre>
-<p>每一次请求都把完整 messages 发过去。所谓「多轮对话」= 人的循环里不断 append 历史。</p>
+<h2 id="problem">一、这一章到底解决什么问题</h2>
+<div class="scene">
+<p>假设你要给一个内部技术支持的网页加「AI 问答」：用户先问「Python 里怎么反转列表？」，接着追问「那字符串呢？」，最后说「把刚才那句话写得更礼貌一点」。你很快写下第一个请求，模型回答得很漂亮；可一到第二轮，它却问「刚才哪句话？」；到了第三轮，它甚至把「列表」和「字符串」混在一起。</p>
+<p>你检查代码，发现每次都只发送了用户最新输入：<code>{"role":"user","content":"那字符串呢？"}</code>。模型不是没读懂中文，而是<strong>根本没收到上一轮</strong>。如果你把整段聊天记录都塞进去，又会遇到新麻烦：请求变慢、账单变高，聊久了直接报「上下文长度超限」。想让它像打字机一样逐字显示，你打开 <code>stream=True</code>，却发现以往读取 <code>choices[0].message.content</code> 的代码突然失效。</p>
+<p>这一章要处理的就是这类「第一次调用很简单，做成产品就处处是坑」的问题：消息数组怎么组织、谁该说话、模型为什么无状态、token 和窗口怎么算、流式输出怎么消费、参数如何控制随机性、网络抖动和限流如何重试。</p>
 </div>
 <div class="card">
-<h3>2. 流式输出</h3>
-<pre><code>with client.chat.completions.create(model="gpt-4o-mini", messages=messages, stream=True) as stream:
-    for chunk in stream:
-        delta = chunk.choices[0].delta
-        if delta.content:
-            print(delta.content, end="", flush=True)</code></pre>
+<h3>把模糊需求拆成三个开发问题</h3>
+<table>
+<tr><th>开发问题</th><th>你真正要控制的变量</th><th>本章对应的工具</th></tr>
+<tr><td>模型为什么「不记得」上一句？</td><td>请求里有没有完整历史，以及历史顺序是否正确</td><td><span class="term">messages</span> 数组与角色职责</td></tr>
+<tr><td>为什么同样的输入回答不稳定，长对话又容易报错？</td><td>采样随机性与上下文容量</td><td><span class="term">temperature</span>、<span class="term">top_p</span>、<span class="term">token</span>、<span class="term">上下文窗口</span></td></tr>
+<tr><td>为什么本地跑通的程序一上线就卡住或崩溃？</td><td>网络错误、限流、超时、响应格式差异</td><td><span class="term">stream</span>、<span class="term">usage</span>、错误分类与重试</td></tr>
+</table>
+<p><strong>学完本章，你能做到：</strong>写出一个命令行聊天器，它能记住多轮上下文、逐字输出回答、在终端显示每轮 token 消耗、遇到 429 或短暂网络故障自动退避重试，并且你能解释每一行关键代码为什么存在——而不是只背下「要传 messages」这句口号。</p>
 </div>
-<div class="card">
-<h3>3. 调用成本估算</h3>
-<p>费用 ≈ (prompt_tokens × 输入单价 + completion_tokens × 输出单价) / 1e6。中文通常 1 字 ≈ 1~2 token，英文 1 词 ≈ 1.3 token。养成为每次调用打印 usage 的习惯。</p>
-</div>
-<div class="note warn"><strong>常见坑：</strong>① Key 泄露到代码仓库 → 用环境变量；② 忘记传历史导致「失忆」；③ 上下文超长报错 → 后面学会裁剪与压缩；④ 不设置超时导致程序卡死。</div>
 
-<h2 id="lab">三、实战任务：CLI 多轮聊天器</h2>
-<ol>
-<li>创建项目目录 <code>agent-w1/</code>，含 <code>chat_cli.py</code>、<code>requirements.txt</code>、<code>.env.example</code>。</li>
-<li>实现 <code>call_llm(messages, stream=False)</code> 统一封装，内置重试。</li>
-<li>主循环：读输入 → append user → 调用 → 打印 → append assistant。</li>
-<li>打印每轮 token 与累计费用。</li>
-<li>写 3 条测试用例：普通问答、连续追问、超长输入。</li>
+<h2 id="model">二、心智模型：一份不断续写的剧本</h2>
+<div class="card">
+<p>把一次大模型调用想象成<strong>把一个剧组 whole 搬到模型面前演一场戏</strong>：模型是很会接台词的演员，但它每天醒来都失忆；<code>messages</code> 是你递给它的剧本，剧本里每一条都标了「谁说的」；<span class="term">token</span> 是剧本的计费字数，<span class="term">上下文窗口</span> 是舞台能容纳的总台词量；<span class="term">temperature</span> 和 <span class="term">top_p</span> 是导演给的表演风格；<span class="term">stream</span> 不是另一套模型，而是让台词边写边送到你眼前。</p>
+<div class="model">你的程序（有记忆）                    模型服务（无状态）
+─────────────────────              ─────────────────────
+messages = [                       ① 收到完整剧本
+  {role: system, ...},   ──POST──▶  ② 切成 token，检查总长 ≤ 窗口
+  {role: user, ...},                ③ 按 sampling 参数预测下一个 token
+  {role: assistant, ...},           ④ 逐 token 生成回答
+  {role: user, ...}                 ⑤ 返回 choices[0].message / delta + usage
+]                      ◀──JSON───
+                                    ⑥ 服务结束即忘记这次剧本
+
+程序拿到回答后：messages.append(assistant消息) → 下一轮继续递剧本
+关键：记忆在「你的数组」里，不在「模型的服务」里。</div>
+<p>这个比喻立刻解释了三个常见困惑。第一，模型「失忆」不是 bug，而是设计：服务端不替你保存会话。第二，<code>system</code> 不是「更厉害的 user」，它是舞台规则，优先级和视角都不同。第三，流式输出只是把第 ④ 步的 token 通过多次网络块送回来，生成逻辑没有变。</p>
+</div>
+
+<h3>2.1 四种角色各自负责什么</h3>
+<table>
+<tr><th>role</th><th>谁写</th><th>职责</th><th>不该做什么</th></tr>
+<tr><td><code>system</code></td><td>开发者</td><td>定义身份、语气、边界、输出格式；通常放第一条，整轮不变</td><td>不要塞用户隐私或临时问题；不要写成「请自由发挥」</td></tr>
+<tr><td><code>user</code></td><td>真实用户或程序转发</td><td>提出本轮诉求、提供素材；可以包含文件片段、报错日志</td><td>不要把模型已经回答过的内容再伪装成 user 重发</td></tr>
+<tr><td><code>assistant</code></td><td>模型生成，程序回传</td><td>记录模型说过的结论；追问时必须带回，否则上下文断裂</td><td>不要由程序手写假回答，除非你在做摘要/压缩</td></tr>
+<tr><td><code>tool</code></td><td>工具执行结果，W2 详讲</td><td>把外部函数返回值塞回同一条消息流</td><td>目前 W1 用不到；W2 会配合 <code>tool_call_id</code></td></tr>
+</table>
+<div class="note"><strong>顺序比数量更重要。</strong>模型读的是一串有先后关系的 token。<code>user → assistant → user</code> 是追问；<code>user → user</code> 像两个人同时抢话，模型通常会把后者当成对前者的补充说明，而不是「第二次提问」。</div>
+
+<h3>2.2 token、窗口与预算：为什么会「超限」</h3>
+<p>模型不按「字」读文本，而按 token 读。一个 token 可能是一个汉字、半个汉字、一个英文单词或一段常见词缀。粗略经验：中文 1 字约 1～2 token，英文 1 词约 1.3 token，标点也算。精确数值要用对应模型的 tokenizer 或 API 返回的 <code>usage</code> 测量，不要靠肉眼估。</p>
+<table>
+<tr><th>概念</th><th>怎么算</th><th>对代码的影响</th></tr>
+<tr><td>上下文窗口</td><td>输入 token + 输出 token 的总上限，例如 8k、128k</td><td>长对话不能无限 append，必须裁剪、摘要或换大窗口模型</td></tr>
+<tr><td><code>prompt_tokens</code></td><td>本次发出的 messages 经分词后的数量</td><td>历史越长，越贵越慢；每轮都要重新付一次历史费用</td></tr>
+<tr><td><code>completion_tokens</code></td><td>本次生成回答的数量</td><td>受 <code>max_tokens</code> 限制；超了会出现 <code>finish_reason="length"</code></td></tr>
+<tr><td>预算公式</td><td><code>prompt_tokens + max_tokens ≤ 窗口大小</code></td><td>预留输出空间，别把窗口全塞给历史；先减历史再降 max_tokens</td></tr>
+</table>
+<p>举个具体账本：窗口 8192，当前历史已占 7100 token，你设置 <code>max_tokens=500</code>，理论上还能装下 592 token 的回答；但如果用户又贴了一段 800 token 的日志，请求就会被拒绝。实际工程里常做三件事：只保留最近 N 轮、把旧对话压成一条 <code>assistant</code> 摘要、对超长用户输入先截断再发送。</p>
+
+<h3>2.3 采样参数：同一剧本，不同演法</h3>
+<table>
+<tr><th>参数</th><th>作用</th><th>调小</th><th>调大</th><th>常见误用</th></tr>
+<tr><td><code>temperature</code></td><td>缩放 logits，改变下一个 token 分布的「尖锐程度」</td><td>0 附近更稳定，适合抽取、分类、代码</td><td>0.8～1.2 更发散，适合头脑风暴</td><td>以为 0 就绝对确定；不同模型实现仍有微小差异</td></tr>
+<tr><td><code>top_p</code></td><td>核采样：只从累计概率达到 p 的候选 token 里选</td><td>0.1 只留高概率候选，保守</td><td>0.95 候选更宽，更随机</td><td>和 temperature 同时大幅乱调，结果不可复现</td></tr>
+<tr><td><code>max_tokens</code></td><td>限制本次输出上限</td><td>省钱、防啰嗦，但可能截断</td><td>允许长回答，但更贵更慢</td><td>拿它当「窗口总大小」用</td></tr>
+<tr><td><code>stream</code></td><td>把生成过程切成增量块返回</td><td><code>False</code> 拿完整 JSON，易调试</td><td><code>True</code> 首字快，体验好</td><td>用非流式字段解析流式响应</td></tr>
+</table>
+<div class="note warn"><strong>实践建议：</strong>先固定一个参数调另一个。写 Tool Calling、JSON 抽取、单元测试时从 <code>temperature=0, top_p=1</code> 起步；写创意文案再逐步提高 <code>temperature</code>。如果服务商支持 <code>seed</code>，再配合 seed 做可复现实验。</div>
+
+<h2 id="walk">三、从零跑通：一个完整例子</h2>
+<div class="walk">
+<p>下面这段程序不依赖任何 Web 框架，只要 <code>pip install openai</code> 和一个 OpenAI 兼容端点即可运行。它包含多轮记忆、system 规则、流式输出、usage 显示、超时、错误分类与指数退避。为了看清重试过程，SDK 自带的 <code>max_retries</code> 被设为 0，由我们自己的 <code>call_llm</code> 控制。</p>
+<pre><code>import os
+import time
+from openai import OpenAI, APIError, APIConnectionError, RateLimitError
+
+# 兼容 OpenAI 协议的密钥与地址；不写死在代码里
+api_key = os.environ["OPENAI_API_KEY"]
+base_url = os.getenv("OPENAI_BASE_URL")
+
+client_kwargs = {
+    "api_key": api_key,
+    "timeout": 30.0,        # 单次请求最长等 30 秒，避免程序永久卡住
+    "max_retries": 0,       # 重试交给我们自己写，便于打印日志和控制策略
+}
+if base_url:
+    client_kwargs["base_url"] = base_url
+client = OpenAI(**client_kwargs)
+
+MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+SYSTEM = (
+    "你是严谨的 Python 助手。回答不超过三句话；"
+    "用户追问时，必须结合上文，不要重新自我介绍。"
+)
+
+# 记忆载体：整段会话都在这里；system 只放一次
+messages = [{"role": "system", "content": SYSTEM}]
+
+
+def call_llm(messages, stream=True):
+    """带分类重试的调用封装；只重试瞬时错误，不重试 401/400。"""
+    for attempt in range(4):
+        try:
+            kwargs = {
+                "model": MODEL,
+                "messages": messages,
+                "temperature": 0.2,
+                "top_p": 0.9,
+                "max_tokens": 300,
+                "stream": stream,
+            }
+            # 让流式响应在最后一个 chunk 里带 usage；老旧兼容端点可删掉这行
+            if stream:
+                kwargs["stream_options"] = {"include_usage": True}
+            return client.chat.completions.create(**kwargs)
+        except RateLimitError:
+            if attempt == 3:
+                raise
+            time.sleep(2 ** attempt + 0.1 * attempt)
+        except APIConnectionError:
+            if attempt == 3:
+                raise
+            time.sleep(1.5 ** attempt)
+        except APIError as e:
+            status = getattr(e, "status_code", None)
+            if status and 500 &lt;= status &lt; 600 and attempt &lt; 3:
+                time.sleep(2 ** attempt)
+                continue
+            raise                    # 401/403/400 直接暴露，重试没有意义
+    raise RuntimeError("call_llm 重试耗尽")
+
+
+def ask(user_text):
+    """一轮对话：追加 user → 流式接收 → 追加 assistant → 打印账本。"""
+    messages.append({"role": "user", "content": user_text})
+    print("助手：", end="", flush=True)
+
+    parts = []
+    usage = None
+    with call_llm(messages, stream=True) as stream:
+        for chunk in stream:
+            if getattr(chunk, "usage", None):
+                usage = chunk.usage
+            if not chunk.choices:
+                continue                    # 末块可能只带 usage，没有 choices
+            choice = chunk.choices[0]
+            delta = choice.delta
+            if delta.content:
+                parts.append(delta.content)
+                print(delta.content, end="", flush=True)
+            if choice.finish_reason == "length":
+                print("\n[提示] 输出被 max_tokens 截断")
+
+    reply = "".join(parts)
+    messages.append({"role": "assistant", "content": reply})
+
+    if usage:
+        print(f"\n[usage] 输入 {usage.prompt_tokens} / 输出 {usage.completion_tokens} / 合计 {usage.total_tokens}")
+    else:
+        print()
+    return reply
+
+
+def main():
+    print("输入内容开始对话；输入 /clear 清空历史；Ctrl+C 退出。")
+    while True:
+        try:
+            text = input("你：").strip()
+        except (KeyboardInterrupt, EOFError):
+            print("\n再见。")
+            break
+        if not text:
+            continue
+        if text == "/clear":
+            messages[:] = [messages[0]]     # 原地替换，保留 system
+            print("已清空历史，仅保留 system。")
+            continue
+        ask(text)
+
+
+if __name__ == "__main__":
+    main()
+</code></pre>
+<p>运行前准备：<code>export OPENAI_API_KEY="sk-..."</code>；如果你用自建或第三方兼容服务，再设置 <code>export OPENAI_BASE_URL="https://你的服务/v1"</code> 和 <code>export OPENAI_MODEL="对应模型名"</code>。然后执行 <code>python chat_cli.py</code>。不要把密钥写进源码，也不要把带密钥的终端截图发到群里。</p>
+</div>
+
+<h3>逐块拆解：为什么这么写</h3>
+<table>
+<tr><th>代码位置</th><th>为什么这么写</th><th>删掉或写错会怎样</th></tr>
+<tr><td><code>os.environ["OPENAI_API_KEY"]</code></td><td>密钥属于部署配置，不属于代码；环境变量让同一份代码能跑在开发和生产环境</td><td>硬编码会被提交到仓库；很多平台会扫描并立刻吊销密钥</td></tr>
+<tr><td><code>base_url = os.getenv(...)</code></td><td>OpenAI 兼容 SDK 只换地址就能接 DeepSeek、通义等服务；默认官方端点时留空</td><td>换服务商时到处改代码；或误把官方地址发给兼容密钥，报 401</td></tr>
+<tr><td><code>timeout=30.0</code></td><td>网络请求必须有上限；30 秒足够生成 300 token 的回答，又不会让用户以为程序死了</td><td>服务端挂起时终端永久卡住，Ctrl+C 之外没有退路</td></tr>
+<tr><td><code>max_retries=0</code></td><td>SDK 默认重试会和自定义退避叠加，造成请求放大；这里显式接管</td><td>429 时可能重试 6 次以上，更快触发限流</td></tr>
+<tr><td><code>messages = [{"role":"system"...}]</code></td><td>system 定义全局规则，只放一次；后续每轮都复用同一个数组对象</td><td>每轮重复 system 会浪费 token；忘记带 system 会让语气和格式漂移</td></tr>
+<tr><td><code>SYSTEM</code> 里写「结合上文」</td><td>规则写成可观察行为，不写「你要有记忆」这种模型做不到的承诺</td><td>模型可能真的重新自我介绍，破坏追问体验</td></tr>
+<tr><td><code>for attempt in range(4)</code></td><td>总共最多 4 次尝试；有限重试比 while True 更安全，不会无限打爆服务</td><td>无限重试会把一次短暂故障变成账单事故</td></tr>
+<tr><td><code>except RateLimitError</code></td><td>429 是瞬时错误，退避后重试通常成功；<code>2 ** attempt</code> 是指数退避</td><td>立刻重发只会让限流更严重；直接抛错则用户每次都要手动重来</td></tr>
+<tr><td><code>except APIConnectionError</code></td><td>DNS、连接重置、代理抖动属于网络层，适合重试；退避基数选 1.5 更温和</td><td>把网络抖动当成代码 bug 去排查，浪费时间</td></tr>
+<tr><td><code>500 &lt;= status &lt; 600</code></td><td>只重试服务端 5xx；401/403 是密钥问题，400 是请求格式问题，重试不会变好</td><td>密钥写错时程序礼貌地重试四次，然后仍报同样的错</td></tr>
+<tr><td><code>kwargs["stream_options"]</code></td><td>流式中 <code>usage</code> 通常在最后一个 chunk 才出现；不声明就拿不到账本</td><td><code>usage</code> 永远是 None，无法定位长对话成本</td></tr>
+<tr><td><code>messages.append(user)</code></td><td>先把本轮输入写进剧本，再整体发送；模型看到的是完整上下文</td><td>只发最新 user，就出现「那字符串呢？」的失忆现场</td></tr>
+<tr><td><code>if not chunk.choices: continue</code></td><td>末块可能只有 <code>usage</code>；直接取 <code>choices[0]</code> 会 IndexError</td><td>程序在回答快结束时崩溃，用户看到半句话</td></tr>
+<tr><td><code>delta = choice.delta</code></td><td>流式返回的是增量字段 <code>delta</code>，不是非流式里的 <code>message</code></td><td>读 <code>message.content</code> 得到 None 或 AttributeError</td></tr>
+<tr><td><code>if delta.content:</code></td><td>第一个 chunk 常只有 role，content 为 None；不过滤会打印「None」</td><td>终端出现 None，或把空串拼进结果影响后续上下文</td></tr>
+<tr><td><code>flush=True</code></td><td>强制立刻刷到终端，形成打字机效果；否则输出可能被缓冲到程序结束</td><td>用户等了 5 秒才一次性看到整段回答，流式体验消失</td></tr>
+<tr><td><code>finish_reason == "length"</code></td><td>显式提示截断，避免用户以为模型「说到一半忘了」</td><td>长答案被悄悄切断，调试时误判为逻辑错误</td></tr>
+<tr><td><code>messages.append(assistant)</code></td><td>把模型回复写回记忆；下一轮才能形成 <code>user → assistant → user</code></td><td>模型永远看不到自己说过什么，追问必然断裂</td></tr>
+<tr><td><code>messages[:] = [messages[0]]</code></td><td>原地切片赋值保留列表引用，<code>/clear</code> 后其他函数看到的也是新历史</td><td>写成 <code>messages = [...]</code> 只改局部变量，主循环仍用旧列表</td></tr>
+</table>
+<div class="note ok"><strong>验证路径：</strong>先问「用 Python 反转列表」，再问「那字符串呢？」，再问「把刚才第二句改得更礼貌」。如果第二轮回答里出现切片写法，第三轮能引用「字符串」，说明 messages 顺序与回传都正确；如果终端同时打印了 usage，说明流式账本也通了。</div>
+
+<h2 id="debug">四、三个失败现场</h2>
+
+<div class="debug">
+<h3>失败现场 1：第二轮开始「我不记得上一句」</h3>
+<p><strong>现象：</strong>用户问「反向列表怎么写？」得到 <code>list[::-1]</code>；紧接着问「那字符串呢？」，模型回答「请告诉我你想反转什么内容」。日志里每次请求只有一条 user 消息。</p>
+<p><strong>原因：</strong>模型服务无状态。程序把「记忆」误以为存在服务端，实际只发了当前输入；或者虽然 append 了 user，却忘了把 assistant 的回复 append 回去，剧本变成 <code>user → user</code>，模型把第二条当成对第一条的补充而不是追问。</p>
+<p><strong>修复代码：</strong></p>
+<pre><code># 错误：每轮都重建 messages，历史被丢弃
+def ask_bad(text):
+    messages = [{"role": "user", "content": text}]
+    return client.chat.completions.create(model=MODEL, messages=messages)
+
+# 修复：会话级 messages 全局维护，user 与 assistant 都回传
+messages = [{"role": "system", "content": SYSTEM}]
+
+def ask_fixed(text):
+    messages.append({"role": "user", "content": text})
+    resp = client.chat.completions.create(
+        model=MODEL, messages=messages, stream=False,
+    )
+    reply = resp.choices[0].message.content
+    messages.append({"role": "assistant", "content": reply})
+    return reply</code></pre>
+<p>修复后打印 <code>[m["role"] for m in messages]</code>，应看到 <code>system, user, assistant, user, assistant</code> 这样的交替序列。</p>
+</div>
+
+<div class="debug">
+<h3>失败现场 2：<code>stream=True</code> 后崩溃或只打印「None」</h3>
+<p><strong>现象：</strong>把非流式代码改成 <code>stream=True</code> 后，出现 <code>AttributeError: 'Stream' object has no attribute 'choices'</code>；或者循环里打印出一串 <code>None</code>；再或者回答结束了 usage 仍是 None。</p>
+<p><strong>原因：</strong>流式响应是「多条 chunk 组成的对象」，不是一条完整消息。每个 chunk 的 <code>choices[0].delta.content</code> 可能为空，role 只在首块出现，usage 只在末块出现（且需要声明 <code>stream_options</code>）。</p>
+<p><strong>修复代码：</strong></p>
+<pre><code># 错误：拿流式对象当非流式结果读
+resp = client.chat.completions.create(model=MODEL, messages=messages, stream=True)
+print(resp.choices[0].message.content)
+
+# 修复：遍历 chunk，只拼接非空 delta，并显式请求 usage
+stream = client.chat.completions.create(
+    model=MODEL,
+    messages=messages,
+    stream=True,
+    stream_options={"include_usage": True},  # 兼容端点不支持时删掉
+)
+parts, usage = [], None
+for chunk in stream:
+    if chunk.usage:
+        usage = chunk.usage
+    if not chunk.choices:
+        continue
+    piece = chunk.choices[0].delta.content
+    if piece:
+        parts.append(piece)
+        print(piece, end="", flush=True)
+reply = "".join(parts)
+messages.append({"role": "assistant", "content": reply})
+print(f"\n本次 token：{getattr(usage, 'total_tokens', '未知')}")</code></pre>
+<p>如果兼容服务不支持 <code>stream_options</code>，会返回 400。此时删掉该参数，改用非流式请求单独测一次 <code>usage</code>，不要为了拿账本牺牲主流程可用性。</p>
+</div>
+
+<div class="debug">
+<h3>失败现场 3：429 或超时让程序直接崩掉</h3>
+<p><strong>现象：</strong>并发开几个页面后，终端抛出 <code>RateLimitError</code>；网络差时程序卡在 <code>create()</code> 一动不动；重试几次后仍然失败，而且失败得越来越快。</p>
+<p><strong>原因：</strong>没有设置超时，也没有区分错误类型。把 401（密钥错）、429（限流）、500（服务端故障）一视同仁地「立刻重试」，既不能修好配置错误，还会放大限流。</p>
+<p><strong>修复代码：</strong></p>
+<pre><code># 错误：裸调用，任何异常都冒到顶层
+resp = client.chat.completions.create(model=MODEL, messages=messages)
+
+# 修复：有限重试 + 指数退避 + 只重试可恢复错误
+import random, time
+from openai import APIError, APIConnectionError, RateLimitError
+
+def safe_create(messages):
+    for i in range(4):
+        try:
+            return client.chat.completions.create(model=MODEL, messages=messages)
+        except (RateLimitError, APIConnectionError):
+            if i == 3:
+                raise
+            time.sleep((2 ** i) + random.random() * 0.3)  # 抖动避免同步重试
+        except APIError as e:
+            status = getattr(e, "status_code", None)
+            if status and 500 &lt;= status &lt; 600 and i &lt; 3:
+                time.sleep(2 ** i)
+                continue
+            raise
+    raise RuntimeError("重试耗尽")</code></pre>
+<p>注意客户端创建时已经设了 <code>timeout=30.0</code>；如果只在调用处加重试而不设超时，一次卡住的请求会先耗掉半分钟，退避才开始计时。另一个容易忽略的点是<strong>重试必须重发完整 messages</strong>，而不是只重发最后一条，否则恢复后上下文又断了。</p>
+</div>
+
+<h2 id="terms">五、名词对照：它到底解决什么问题</h2>
+<p>这些词不是为了背诵。读表时请盯着第二列：<strong>如果这个词不存在，你的代码会具体坏在哪里</strong>。能回答这一列，才算真的理解。</p>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">messages</span></td><td>每次请求只有孤零零一句 user，模型无法追问、无法引用上文</td><td>任何多轮对话、摘要改写、需要上下文的任务</td><td>以为它是「可选参数」；其实对话协议的核心就是它</td></tr>
+<tr><td><span class="term">system</span></td><td>每次都要在 user 里重复「请用中文、简洁回答」，污染用户输入</td><td>设定身份、输出格式、安全边界，且整轮不变</td><td>以为 system 有隐藏权限，能强行覆盖模型限制</td></tr>
+<tr><td><span class="term">user</span></td><td>模型不知道用户这轮到底问了什么</td><td>承载真实问题、附件文本、报错日志</td><td>把多轮历史都塞进一条 user，角色层级全乱</td></tr>
+<tr><td><span class="term">assistant</span></td><td>模型看不到自己的旧结论，追问时前后矛盾</td><td>每次模型回复后立刻回传到数组</td><td>以为「模型生成过就自动记住」</td></tr>
+<tr><td><span class="term">token</span></td><td>无法估算费用与长度，长对话突然报错</td><td>预算上下文、对比模型成本、分析 usage</td><td>把 token 数等同于字符数或字数</td></tr>
+<tr><td>上下文窗口</td><td>无限追加历史，最终触发长度错误</td><td>决定保留几轮、何时摘要、是否换模型</td><td>以为窗口只算输入，不算输出</td></tr>
+<tr><td><span class="term">usage</span></td><td>账单和延迟异常时没有证据，只能猜</td><td>每轮打印输入/输出 token，做成本看板</td><td>以为流式响应永远拿不到 usage</td></tr>
+<tr><td><code>max_tokens</code></td><td>回答可能长到撑爆窗口或没人读完</td><td>限制单次输出，配合 <code>finish_reason</code> 检测截断</td><td>拿它限制输入长度</td></tr>
+<tr><td><span class="term">stream</span></td><td>用户盯着空白等完整响应，首字延迟明显</td><td>聊天界面、终端交互、需要逐字展示的场景</td><td>以为流式会改变答案质量或思考方式</td></tr>
+<tr><td><code>delta</code></td><td>流式循环取不到内容，打印 None</td><td>遍历每个 chunk 时读取增量文本</td><td>把它当成 <code>message</code> 的完整内容</td></tr>
+<tr><td><span class="term">temperature</span></td><td>同一问题每次答案波动很大，测试难稳定</td><td>抽取/代码调低，创意写作调高</td><td>设为 0 就保证逐字一致</td></tr>
+<tr><td><span class="term">top_p</span></td><td>候选词空间不受控，偶发离谱输出</td><td>与 temperature 二选一为主细调</td><td>和 temperature 同时大幅调整还很清楚谁在起作用</td></tr>
+<tr><td>API Key / <code>base_url</code></td><td>401 或请求打到错误服务，根本跑不通</td><td>切换服务商、区分开发/生产密钥</td><td>把 Key 写进前端代码，以为「反编译看不到」</td></tr>
+<tr><td>429 / 幂等重试</td><td>短暂限流变成用户可见故障</td><td>限流、网络抖动、5xx 时有限退避重试</td><td>401 也重试；非幂等写操作盲目重试</td></tr>
+</table>
+
+<h2 id="exercise">六、练习（附参考答案）</h2>
+<div class="exercise">
+<p><strong>题 1｜读懂剧本。</strong>用户在第 1 轮问「Python 怎么反转列表？」，模型答「用 <code>a[::-1]</code>」。第 2 轮用户问「那字符串呢？」。请写出第 2 轮请求里的 <code>messages</code>（至少含 system），并说明为什么不能把第 1 轮 user 也改写成 assistant 的语气。</p>
+<div class="answer"><strong>参考答案：</strong>第 2 轮应是 <code>[{role:"system",...}, {role:"user",content:"Python 怎么反转列表？"}, {role:"assistant",content:"用 a[::-1]"}, {role:"user",content:"那字符串呢？"}]</code>。角色描述的是「谁说的」，不是「内容重不重要」。把第 1 轮 user 改成 assistant，会让模型以为「反转列表」这个问题是它自己提出的，追问指向就会混乱；历史要原样保留，才能形成可信的对话轨迹。</div>
+</div>
+<div class="exercise">
+<p><strong>题 2｜算上下文账。</strong>模型窗口为 8192 token，你设置 <code>max_tokens=500</code>。当前 <code>messages</code> 的 <code>prompt_tokens=7900</code>，用户又追加一句约 350 token 的报错日志。这次请求会发生什么？给出两种修复思路，并说明优先级。</p>
+<div class="answer"><strong>参考答案：</strong>新 prompt 约 8250 token，再加 500 输出预算 = 8750，已经超过 8192，请求会被拒绝（或无法完成生成）。优先修复：压缩历史，例如只保留最近 2 轮，把更早内容 summarise 成一条 <code>assistant</code> 摘要；其次把用户日志按相关行截取，而不是整段贴入；最后才考虑降低 <code>max_tokens</code> 到 200 左右。不要反过来「先降 max_tokens 到 50」硬塞，因为回答会被截断，问题没解决只是把错误换了个样子。</div>
+</div>
+<div class="exercise">
+<p><strong>题 3｜修流式代码。</strong>下面代码想边生成边打印，却报 <code>IndexError</code> 并输出 None。指出至少两处问题，写出修正版本，并解释为什么 <code>temperature</code> 和 <code>top_p</code> 不建议同时大幅调整。</p>
+<pre><code>resp = client.chat.completions.create(model=MODEL, messages=messages, stream=True)
+for chunk in resp:
+    print(chunk.choices[0].message.content, end="")</code></pre>
+<div class="answer"><strong>参考答案：</strong>问题一：流式 chunk 里是 <code>delta</code>，不是 <code>message</code>。问题二：末块可能没有 <code>choices</code>，首块 <code>delta.content</code> 可能是 None，直接取下标会 IndexError 或打印 None。修正：先 <code>if not chunk.choices: continue</code>，再 <code>piece = chunk.choices[0].delta.content</code>，仅当 <code>piece</code> 非空时打印并拼接。至于参数，<code>temperature</code> 改变整体分布尖锐度，<code>top_p</code> 改变候选集合大小，两者都影响随机性；同时大幅调整，输出变化后无法判断是哪个参数造成的，调试可复现性变差。</div>
+</div>
+
+<h2 id="check">七、自检：你能用自己的话解释吗</h2>
+<p>不要勾选「我会了」。请合上页面，用嘴巴或键盘把下面五个问题讲给一个不懂 API 的人听；卡住的地方就是你下一遍要重读的地方。</p>
+<ol class="exercise">
+<li>为什么说「模型不记得上一句」不是模型能力差，而是协议设计的结果？<code>messages</code> 在这里扮演什么角色？</li>
+<li>如果一条消息把 <code>user</code> 错写成 <code>assistant</code>，模型对「那字符串呢？」的理解会怎么变？角色和内容的区别是什么？</li>
+<li>token 和汉字数有什么不同？为什么 <code>prompt_tokens + max_tokens</code> 必须一起看，而不能只盯输入？</li>
+<li><code>stream=True</code> 时，为什么不能用 <code>chunk.choices[0].message.content</code> 读取回答？<code>delta</code> 和 <code>usage</code> 分别在什么时候出现？</li>
+<li>遇到 429 时，为什么「立刻重试」常常更糟？哪些错误可以重试，哪些错误应该直接抛给用户或修改配置？</li>
 </ol>
-<div class="note ok"><strong>完成标志：</strong>不看代码，能向别人讲清「为什么模型不记得上一句」以及「token 和字数的关系」。</div>
 
-<h2 id="accept">四、验收标准</h2>
-<ul class="check">
-<li>能独立用 SDK 发出请求并拿到回复</li>
-<li>能解释 system/user/assistant 三种角色的用途</li>
-<li>写出可多轮对话且流式输出的 CLI</li>
-<li>能查看并解释 usage 字段</li>
-<li>实现至少一种错误处理（超时 / 限流 / Key 错误）</li>
-</ul>
-
-<h2 id="next">五、下周预告</h2>
-<p><strong>W2 · 工具调用 Function Calling：</strong>让模型不再只是「说话」，而是能调用你写的函数——这是 Agent 与普通聊天机器人的分水岭。下周你会设计 3 个工具并让模型自动选对工具。</p>
+<h2 id="next">八、下一章衔接：本章产出如何成为下一章输入</h2>
+<div class="card">
+<p>本章你手里已经有三样东西，它们会在 W2 原样复用：</p>
+<ol>
+<li><strong>会话数组 <code>messages</code>。</strong>W2 会往同一条数组里加入 <code>role="tool"</code> 的消息。你现在建立的「user → assistant → 下一条」顺序直觉，直接决定工具结果能不能被模型正确理解。</li>
+<li><strong>调用封装 <code>call_llm()</code>。</strong>工具调用不是另一套 HTTP 协议，还是 <code>client.chat.completions.create()</code>，只是多传一个 <code>tools</code> 参数。你写的超时、退避、usage 打印会继续生效。</li>
+<li><strong>token 预算意识。</strong>工具返回值也要占用上下文。W2 你会在意「工具结果是不是太长」，因为一次返回几万字符的 JSON 会重复计费，甚至把窗口挤爆。</li>
+</ol>
+<p>W2 的问题是：用户问「北京今天穿什么？」时，模型既不知道天气，也不能自己调用天气 API。我们如何让模型输出一个结构化的「我想调用 get_weather，参数是 city=北京」，再由你的程序真正执行、把结果回传，并让模型据此生成最终回答？那时候，<code>assistant</code> 消息里会出现 <code>tool_calls</code>，而 <code>tool_call_id</code> 会把一次「提问」和一次「回答」牢牢配对。你在本章养成的「每一步都写进剧本」习惯，正是 Agent 循环的地基。</p>
+</div>
 <footer>Agent 开发 8 周学习手册 · W1 · 全栈学习目录</footer>
 </div>
 </body>

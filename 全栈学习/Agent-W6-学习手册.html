@@ -21,6 +21,13 @@ ul,ol{padding-left:22px;color:var(--ink2)}li{margin:5px 0}.check li{list-style:n
 nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 0}nav a{font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 10px}
 footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;padding-top:18px;border-top:1px solid var(--line)}
 @media(max-width:760px){.wrap{padding:18px 14px 60px}h1{font-size:25px}header{padding:24px}}
+.scene{border-left:4px solid var(--accent);background:#f8f9ff;padding:14px 18px;border-radius:0 12px 12px 0;margin:14px 0}
+.model{border:1px dashed #c7d2fe;background:#fafaff;border-radius:14px;padding:16px 20px;margin:14px 0}
+.walk{border-top:4px solid var(--green)}
+.debug h3{color:var(--red);margin-top:26px}.debug .stage{font-weight:800;color:var(--ink);margin:10px 0 2px}
+.exercise{border-left:4px solid var(--amber);background:#fffbeb;padding:14px 18px;border-radius:0 12px 12px 0;margin:16px 0}
+.answer{background:var(--green-soft);border:1px solid #bbf7d0;border-radius:10px;padding:12px 16px;margin:8px 0 20px;color:#14532d;font-size:14px}
+.term code{white-space:nowrap}.concept li{margin:12px 0;color:var(--ink2)}
 </style>
 </head>
 <body>
@@ -28,87 +35,433 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;paddi
 <header>
   <span class="tag">WEEK 6 / 8 · MEMORY</span>
   <h1>W6 · 记忆系统与上下文压缩</h1>
-  <p class="lead">本周目标：给 Agent 分层记忆——短期对话历史、长期事实库、摘要压缩。让它跨会话「记得你」，同时不撑爆上下文窗口。</p>
-  <div class="pills"><span class="pill pi">周期：5 天学习 + 2 天实战</span><span class="pill pg">产出：带记忆的助手</span><span class="pill pa">前置：W5 RAG</span></div>
-  <nav><a href="#plan">每日安排</a><a href="#core">核心知识</a><a href="#lab">实战任务</a><a href="#accept">验收标准</a><a href="#next">下周预告</a></nav>
+  <p class="lead">本章要解决的真实问题：用户上周说过「我在学 Agent、偏好 Python、讨厌啰嗦」，这周新开会话问「我在学什么」，助手却一脸茫然——怎样让它跨会话记住该记的，又不把整段聊天史塞进上下文把窗口撑爆？</p>
+  <div class="pills"><span class="pill pi">产出：带分层记忆的个人助手</span><span class="pill pg">前置：W5 检索与 Prompt 组装</span><span class="pill pa">关键词：三层记忆 · 摘要 · 事实 · 预算</span></div>
+  <nav><a href="#problem">一、真实问题</a><a href="#model">二、心智模型</a><a href="#walk">三、从零跑通</a><a href="#debug">四、失败现场</a><a href="#terms">五、名词对照</a><a href="#exercise">六、练习</a><a href="#check">七、自检</a><a href="#next">八、下一章衔接</a></nav>
 </header>
 
-<h2 id="plan">一、每日详细安排</h2>
-<div class="day"><div class="d">Day 1</div><div class="b"><h3>记忆分层模型</h3>
-<p><strong>上午（1.5h）：</strong>理解三层：工作记忆（当前 messages）、情景记忆（历史对话摘要）、语义记忆（抽取的事实/偏好）。</p>
-<p><strong>下午（1h）：</strong>设计一个用户画像 JSON 结构（name / preferences / facts）。</p>
-<p><strong>交付：</strong>记忆分层设计图 + JSON Schema。</p></div></div>
+<h2 id="problem">一、这一章到底解决什么问题</h2>
 
-<div class="day"><div class="d">Day 2</div><div class="b"><h3>对话摘要压缩</h3>
-<p><strong>上午（1h）：</strong>当对话超过 N 轮，用模型把旧消息压缩成一段摘要，替换原始历史。</p>
-<p><strong>下午（1.5h）：</strong>实现 <code>summarize_history()</code>，保留 system + 摘要 + 最近 K 轮。</p>
-<p><strong>交付：</strong>对话再长也不超限的压缩器。</p></div></div>
-
-<div class="day"><div class="d">Day 3</div><div class="b"><h3>事实抽取与写入</h3>
-<p><strong>上午（1.5h）：</strong>让模型从对话中抽取「用户偏好、关键事实」，结构化写入长期存储。</p>
-<p><strong>下午（1h）：</strong>用 JSON 文件（或 SQLite）持久化，按 user_id 隔离。</p>
-<p><strong>交付：</strong>能记住「用户喜欢简洁回答」的抽取器。</p></div></div>
-
-<div class="day"><div class="d">Day 4</div><div class="b"><h3>记忆检索与注入</h3>
-<p><strong>上午（1h）：</strong>新会话开始时，把用户事实 + 相关历史摘要注入 system prompt。</p>
-<p><strong>下午（1.5h）：</strong>结合 W5 的向量库，按语义检索最相关的历史片段。</p>
-<p><strong>交付：</strong>跨会话记住偏好的助手。</p></div></div>
-
-<div class="day"><div class="d">Day 5</div><div class="b"><h3>记忆冲突与遗忘</h3>
-<p><strong>上午（1h）：</strong>处理矛盾信息（用户改主意），用「时间戳 + 覆盖」策略更新事实。</p>
-<p><strong>下午（1.5h）：</strong>加过期与重要性评分，定期清理低价值记忆。</p>
-<p><strong>交付：</strong>支持更新与遗忘的记忆管理器。</p></div></div>
-
-<div class="day"><div class="d">Day 6-7</div><div class="b"><h3>周末实战：长期个人助手</h3>
-<p>实现一个 CLI 助手：第一天告诉它「我在学 Agent、偏好 Python、讨厌啰嗦」，第三天新会话问「我在学什么、用什么语言」，验证它能否准确回忆。打印它检索到的记忆条目。</p></div></div>
-
-<h2 id="core">二、核心知识点精讲</h2>
-<div class="card">
-<h3>1. 上下文组装策略</h3>
-<pre><code>def build_context(user_id, current_messages):
-    profile = load_profile(user_id)              # 长期事实
-    summary = load_summary(user_id)              # 历史摘要
-    system = f"""用户画像：{profile}
-历史摘要：{summary}
-请据此回答，保持简洁。"""
-    recent = trim(current_messages, keep_last=6) # 工作记忆
-    return [{"role": "system", "content": system}] + recent</code></pre>
-</div>
-<div class="card">
-<h3>2. 事实抽取 Prompt</h3>
-<pre><code>EXTRACT = """从对话中抽取关于用户的稳定事实，输出 JSON 数组：
-[{"key":"偏好","value":"喜欢简洁回答","confidence":0.9}]
-只抽取明确的、长期有效的；不确定的不抽。无事实输出 []。"""</code></pre>
-</div>
-<table>
-<tr><th>记忆类型</th><th>存储</th><th>生命周期</th></tr>
-<tr><td>工作记忆</td><td>messages 数组</td><td>当前会话</td></tr>
-<tr><td>情景记忆</td><td>对话摘要 + 向量库</td><td>跨会话，可检索</td></tr>
-<tr><td>语义记忆</td><td>用户画像 JSON</td><td>长期，可更新</td></tr>
-</table>
-<div class="note warn"><strong>常见坑：</strong>① 把全部历史都塞进上下文 → 又贵又慢；② 抽取事实不置信度 → 错误记忆污染；③ 没有冲突处理 → 用户改主意后仍用旧事实；④ 记忆不隔离 user_id → 隐私串台。</div>
-
-<h2 id="lab">三、实战任务：长期个人助手</h2>
-<ol>
-<li>建立 <code>agent-w6/</code>，设计 <code>MemoryStore</code> 类（profile / summary / facts）。</li>
-<li>实现 <code>extract_facts()</code> 从每轮对话抽取并写入。</li>
-<li>实现 <code>build_context()</code> 组装 system + 摘要 + 最近消息。</li>
-<li>实现 <code>summarize_history()</code> 压缩旧对话。</li>
-<li>跨 3 个会话测试记忆的准确性与冲突更新。</li>
-</ol>
-<div class="note ok"><strong>完成标志：</strong>能解释三类记忆的区别，以及为什么「置信度」和「user_id 隔离」很重要。</div>
-
-<h2 id="accept">四、验收标准</h2>
-<ul class="check">
-<li>实现三层记忆：短期 / 摘要 / 长期事实</li>
-<li>Agent 能跨会话记住用户偏好</li>
-<li>对话超长时自动压缩且不丢失关键信息</li>
-<li>事实冲突时能更新而非并存矛盾</li>
-<li>不同 user_id 的记忆互相隔离</li>
+<div class="scene">
+<p>你在做一个个人编程助手。用户第一天说：「我在学 Agent 开发，主要用 Python，别给我长篇大论，答案控制在几句话。」助手当时答得很好。第三天用户新开会话问：「我之前在学什么来着？用什么语言？」助手回答：「不知道，我们第一次聊。」用户很失望。</p>
+<p>你试着把三天的聊天记录全部保存下来，每次请求都把 <code>messages</code> 原样传回去。新问题是解决了，但新麻烦接踵而至——</p>
+<ul>
+<li><strong>越聊越贵、越聊越慢。</strong> 到第 30 轮，请求要带 3 万 token，延迟从 1 秒涨到 8 秒，费用翻了十几倍；再往后直接 <code>context length exceeded</code>。</li>
+<li><strong>塞进去也不一定有用。</strong> 模型对长上下文中间部分的细节不敏感（所谓「lost in the middle」），第 2 轮说的「别啰嗦」被埋在中间，第 30 轮的答案又开始长篇大论。</li>
+<li><strong>用户改了主意，旧事实还阴魂不散。</strong> 用户后来明确说「项目改用 Go 了」，但旧画像里「偏好 Python」的字段还在，助手继续推荐 Python 库。</li>
+<li><strong>内容该记的不该记的混在一起。</strong> 「今天午饭吃了什么」和「我讨厌啰嗦」被同等对待，检索时噪音淹没了真正重要的偏好。</li>
+<li><strong>多用户串台。</strong> 你用一个全局字典做存储，用户 B 的请求里出现了用户 A 的画像，这是不能接受的安全问题。</li>
 </ul>
+</div>
 
-<h2 id="next">五、下周预告</h2>
-<p><strong>W7 · 多 Agent 协作深化</strong>：系统学习 Supervisor / Handoff / 辩论等协作模式，让多个 Agent 像团队一样分工。下周还会讨论什么时候不该用多 Agent。</p>
+<p>根本问题在于：<strong>对话历史不是记忆，它只是日志</strong>。日志会随着时间线性增长，而记忆是有选择、有结构、会更新、会遗忘的。把它们混为一谈，就会出现「记得很多却什么都没记住」的怪现象。上下文窗口是每次请求都要重新付费的稀缺资源，不可能也不应该承载全部历史。</p>
+
+<p>这一章要做的就是给 Agent 建一套真正的记忆系统：哪些内容留在当前对话里随时可用，哪些压成摘要供日后回忆，哪些抽成结构化事实长期保存；什么时候触发压缩，压缩时绝不丢掉哪些约束；新事实和旧事实冲突时谁覆盖谁；记忆如何在新会话开始时被检索并注入 Prompt；以及在上下文预算有限时，按什么优先级取舍。</p>
+
+<div class="note ok">
+<strong>学完本章你能做到：</strong>说清工作记忆、情节记忆、语义记忆各自存什么、什么时候写入、什么时候读取；写出一个 <code>MemoryStore</code>，实现事实抽取与置信度写入、对话摘要压缩、按问题检索历史片段并注入 <code>system</code>；处理用户改主意带来的事实冲突与过期遗忘；用 token 预算函数把「画像 + 摘要 + 最近对话」装进有限窗口；并保证不同 <code>user_id</code> 的记忆彼此隔离。
+</div>
+
+<h2 id="model" class="model">二、心智模型：把记忆想成一张办公桌</h2>
+
+<p>贯穿本章的比喻是<strong>办公桌</strong>。工作记忆是<em>桌面上摊开的文件</em>——正在处理，伸手就能拿到，但桌子就那么大；情节记忆是<em>抽屉里的会议纪要</em>——发生了什么、当时怎么决定的，需要时翻出来查；语义记忆是<em>通讯录和 personal profile</em>——紧凑、结构化、长期有效，比如「这位同事用 Python、偏好简短邮件」。三者不是同一份数据的三种副本，而是三种不同用途、不同生命周期的信息。</p>
+
+<div class="model">
+<pre><code>【对话进行中：写入路径】
+
+   用户新消息
+        │
+        ├──▶ 工作记忆：追加到 messages（最近 4~6 条，原样保留）
+        │
+        ├──▶ 语义记忆：事实抽取器 ─▶ 带 confidence / updated_at 的画像字段
+        │                              └── 冲突时按置信度+时间覆盖，旧值留作审计
+        │
+        └──▶ 达到压缩阈值 ─▶ 摘要器 ─▶ 情节记忆：摘要 + 可检索的历史片段向量
+
+【新会话开始：读取路径】
+
+   user_id + 当前问题
+        │
+        ├──▶ 语义记忆：取相关事实 ─┐
+        ├──▶ 情节记忆：向量检索相关摘要/片段 ─┤
+        └──▶ 工作记忆：本次会话最近的 messages ─┤
+                                               ▼
+                              组装 system + 近期对话（受 token 预算约束）
+                                               ▼
+                                    LLM 生成回答 ──▶ 又回到写入路径</code></pre>
+</div>
+
+<p>这张图里最关键的是<strong>读取和写入是两条不同的路径</strong>。写入发生在对话过程中，是异步的、可以慢一点；读取发生在每次请求前，必须快且可控。很多人做记忆系统只做了「保存全部历史 + 每次全部读出」，那既没有写路径的筛选，也没有读路径的预算，本质上还是日志搬运。</p>
+
+<p>第二个关键是<strong>不同信息有不同的失效方式</strong>。「我在学 Agent」可能几个月后失效；「我讨厌啰嗦」可能几年不变；「昨天下午讨论的部署方案」只在近期有用。因此语义记忆要有时间戳和置信度，情节记忆要有过期清理，工作记忆只要保留最近几轮。用同一套存储策略对待它们，必然要么存太多垃圾，要么丢掉重要约束。</p>
+
+<table>
+<tr><th>记忆层</th><th>存什么</th><th>生命周期</th><th>写入时机</th><th>读取时机</th><th>典型载体</th></tr>
+<tr><td>工作记忆</td><td>当前会话最近几轮的原样消息</td><td>分钟到小时，会话结束即丢弃</td><td>每轮对话立即追加</td><td>每次请求都带上最后 4–6 条</td><td><code>messages</code> 数组</td></tr>
+<tr><td>情节记忆</td><td>旧对话的摘要、可检索的历史片段</td><td>天到月，可过期清理</td><td>累积到阈值时压缩，或每轮归档一条</td><td>新会话开头，按当前问题检索相关部分</td><td>摘要文本 + 向量库</td></tr>
+<tr><td>语义记忆</td><td>用户画像、稳定偏好、关键事实</td><td>长期，直到被新事实覆盖</td><td>从对话中抽取，带置信度写入</td><td>每次请求注入 <code>system</code></td><td>结构化 JSON / SQLite</td></tr>
+</table>
+
+<div class="note warn"><strong>先记住一句话：</strong>上下文窗口是「工作台」，不是「仓库」。仓库里的东西要按问题取用；工作台只放当前真正要处理的那几样。记忆系统的全部工程，就是决定什么进仓库、什么上工作台、以及什么时候把工作台清干净。</div>
+
+<h2 id="walk" class="walk">三、从零跑通：一个完整例子</h2>
+
+<p>下面这段代码用 <code>openai</code>、<code>numpy</code> 和标准库 <code>json</code> 实现一个完整的分层记忆助手。它包含事实抽取、置信度写入与冲突覆盖、摘要压缩、情节向量检索、上下文组装和token 预算裁剪。把密钥配好就能直接跑：第一段对话写入偏好，第二段新会话提问，观察助手能否回忆。</p>
+
+<pre><code>import json
+import os
+import time
+import numpy as np
+from openai import OpenAI
+
+client = OpenAI(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    base_url=os.getenv("OPENAI_BASE_URL"),
+)
+
+STORE = "memory_demo.json"          # 真实项目应换成按 user_id 分库或数据库
+
+# ---------- 记忆仓库：三类记忆放在一个文件里，结构清晰 ----------
+class MemoryStore:
+    def __init__(self, path=STORE):
+        self.path = path
+        self.data = self._load()
+
+    def _load(self):
+        if os.path.exists(self.path):
+            with open(self.path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        return {"facts": {}, "episodes": [], "summary": "", "turn_count": 0}
+
+    def save(self):
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump(self.data, f, ensure_ascii=False, indent=2)
+
+# ---------- 1. 语义记忆：从对话里抽稳定事实 ----------
+EXTRACT_SYS = """从用户的话中抽取关于用户的稳定事实，输出 JSON 数组：
+[{"key":"编程语言偏好","value":"Python","confidence":0.9}]
+规则：只抽明确且长期有效的偏好/身份/约束；一次性请求和临时情绪不抽；
+不确定就降低 confidence 到 0.5 以下；没有事实就输出 []。只输出 JSON。"""
+
+def extract_facts(user_msg):
+    resp = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[
+            {"role": "system", "content": EXTRACT_SYS},
+            {"role": "user", "content": user_msg},
+        ],
+        temperature=0,
+    )
+    try:
+        return json.loads(resp.choices[0].message.content)
+    except json.JSONDecodeError:
+        return []                                   # 模型没吐合法 JSON 就当作没抽到
+
+def write_facts(store, facts, now):
+    for f in facts:
+        key, val = f["key"], f["value"]
+        conf = float(f.get("confidence", 0.5))
+        old = store.data["facts"].get(key)
+        if old is None:
+            store.data["facts"][key] = {
+                "value": val, "confidence": conf, "updated_at": now, "prev": None,
+            }
+        elif conf &gt;= old["confidence"] or now - old["updated_at"] &gt; 7 * 86400:
+            # 新事实更可信，或旧事实已过期一周：覆盖，但保留旧值用于审计
+            store.data["facts"][key] = {
+                "value": val, "confidence": conf,
+                "updated_at": now, "prev": old["value"],
+            }
+    store.save()
+
+# ---------- 2. 情节记忆：摘要压缩 + 向量化归档 ----------
+SUMMARY_SYS = """把对话压缩成 200 字以内的中文摘要。必须保留：用户偏好、
+已确定的决策、明确说过的约束、未完成待办。丢弃寒暄和重复内容。"""
+
+def summarize_history(store, old_messages):
+    text = "\n".join(f"{m['role']}: {m['content']}" for m in old_messages)
+    resp = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[
+            {"role": "system", "content": SUMMARY_SYS},
+            {"role": "user", "content": text},
+        ],
+        temperature=0,
+    )
+    store.data["summary"] = resp.choices[0].message.content
+    store.save()
+
+def embed(texts):
+    resp = client.embeddings.create(model="text-embedding-3-small", input=texts)
+    return np.array([d.embedding for d in resp.data], dtype="float32")
+
+def add_episode(store, text, now):
+    vec = embed([text])[0]
+    store.data["episodes"].append({"text": text, "vec": vec.tolist(), "ts": now})
+    store.save()
+
+def recall_episodes(store, question, top_k=2, min_score=0.35):
+    if not store.data["episodes"]:
+        return []
+    q = embed([question])[0]
+    q = q / np.linalg.norm(q)
+    scored = []
+    for ep in store.data["episodes"]:
+        v = np.array(ep["vec"], dtype="float32")
+        v = v / np.linalg.norm(v)
+        scored.append((ep["text"], float(v @ q)))     # 余弦相似度
+    scored.sort(key=lambda x: -x[1])
+    return [t for t, s in scored[:top_k] if s &gt;= min_score]
+
+# ---------- 3. 上下文组装 + 回答 ----------
+def build_context(store, messages, budget_chars=1800):
+    facts = store.data["facts"]
+    profile = "；".join(f"{k}={v['value']}" for k, v in facts.items())
+    system = "你是个人编程助手，回答简洁。"
+    if profile:
+        system += "\n已知用户事实：" + profile
+    if store.data["summary"]:
+        system += "\n历史摘要：" + store.data["summary"][:budget_chars]
+    recent = messages[-6:]                            # 工作记忆：只带最近 6 条
+    return [{"role": "system", "content": system}] + recent
+
+def ask(store, messages, question):
+    recalled = recall_episodes(store, question)       # 情节记忆按当前问题检索
+    if recalled:
+        messages = [{"role": "system", "content": "相关历史：" + " | ".join(recalled)}] + messages
+    ctx = build_context(store, messages)
+    resp = client.chat.completions.create(
+        model="gpt-4o-mini", messages=ctx, temperature=0.3,
+    )
+    answer = resp.choices[0].message.content
+    now = int(time.time())
+    write_facts(store, extract_facts(question), now)  # 回答完立刻写回语义记忆
+    store.data["turn_count"] += 1
+    store.save()
+    return answer
+
+# ---------- 4. 跑两段会话，验证跨会话记忆 ----------
+if __name__ == "__main__":
+    store = MemoryStore()
+    msg1 = "我在学 Agent 开发，主要用 Python，讨厌啰嗦，回答短一点。"
+    print("会话1：", ask(store, [{"role": "user", "content": msg1}], msg1))
+    print("画像：", store.data["facts"])
+    summarize_history(store, [{"role": "user", "content": msg1},
+                              {"role": "assistant", "content": "好的，以后简洁回答。"}])
+    add_episode(store, "用户在学 Agent 开发，用 Python，希望回答简短", int(time.time()))
+
+    # 新会话：messages 是空的，但记忆仓库还在
+    q2 = "我之前在学什么？用什么语言？"
+    print("会话2：", ask(store, [{"role": "user", "content": q2}], q2))</code></pre>
+
+<p>预期效果：会话 2 里助手能答出「你在学 Agent 开发，主要用 Python」，而且回答简短。注意会话 2 传入的 <code>messages</code> 只有当前这一条，<strong>它之所以记得，是因为记忆仓库而不是对话历史</strong>。把 <code>memory_demo.json</code> 删掉再跑，它就真的不记得了——这正是你想要的、可验证的行为。</p>
+
+<table>
+<tr><th>代码位置</th><th>为什么这么写</th><th>如果偷懒改成别的，会发生什么</th></tr>
+<tr><td><code>{"facts", "episodes", "summary", "turn_count"}</code></td><td>三类记忆用不同字段，读写路径互不干扰；<code>turn_count</code> 用来触发压缩阈值</td><td>把所有东西塞进一个字符串列表，抽取、压缩、检索都没法分别操作</td></tr>
+<tr><td><code>json.dump(..., ensure_ascii=False)</code></td><td>中文原样落盘，便于人工检查和修正；indent=2 方便调试记忆内容</td><td>默认转义成 <code>\u6211</code>，人眼无法核对，出问题难以排查</td></tr>
+<tr><td><code>EXTRACT_SYS</code> 要求输出 JSON 且给出置信度</td><td>结构化才能覆盖、比较、审计；置信度决定新旧冲突时谁赢</td><td>让模型「自由总结偏好」，得到一段散文，无法定位到具体字段也无法更新</td></tr>
+<tr><td><code>except json.JSONDecodeError: return []</code></td><td>模型偶尔会输出带解释文字的伪 JSON；抽取失败应静默降级，不能中断对话</td><td>不捕获异常，一次格式错误就让整个助手崩溃，用户体验极差</td></tr>
+<tr><td><code>conf &gt;= old["confidence"]</code> 才覆盖</td><td>避免一句随口的话覆盖掉用户强调过的事实；低置信度新事实不该污染画像</td><td>每条都无条件覆盖，用户一句玩笑「我其实更喜欢 Rust」就把长期偏好冲掉</td></tr>
+<tr><td><code>or now - old["updated_at"] &gt; 7*86400</code></td><td>旧事实超过一周视为可能过期，即使置信度高也让位给新说法，解决「用户改主意」</td><td>只看置信度，用户三个月前的 Python 偏好永远压着最新的 Go 决定</td></tr>
+<tr><td><code>"prev": old["value"]</code></td><td>保留旧值用于审计与回滚；冲突判断错了还能人工恢复</td><td>直接覆盖不留痕，出现「为什么助手以为我用 Go」时无从追溯</td></tr>
+<tr><td><code>SUMMARY_SYS</code> 明确保留约束与待办</td><td>摘要最容易丢的就是「别啰嗦」这类否定式约束，必须在指令里点名</td><td>只说「总结一下」，模型常写出「用户聊了编程」，关键约束全部消失</td></tr>
+<tr><td><code>old_messages</code> 压成摘要后替换</td><td>摘要是情节记忆的紧凑表示，原文可以归档；上下文里只留摘要，节省大量 token</td><td>把原文和摘要都放进 Prompt，等于没压缩，费用与延迟照旧</td></tr>
+<tr><td><code>vec.tolist()</code> 存进 JSON</td><td>numpy 数组不能直接序列化；存成列表，加载时再还原成数组</td><td>直接 <code>json.dump(np.array)</code> 抛 TypeError，记忆无法持久化</td></tr>
+<tr><td><code>recall_episodes</code> 里归一化后点积</td><td>用余弦相似度按当前问题取回相关历史，避免把全部摘要塞进上下文</td><td>每次都拼接全部摘要，摘要一多又回到「塞满上下文」的老路</td></tr>
+<tr><td><code>min_score=0.35</code> 阈值</td><td>过滤弱相关情节；宁可少带一条，也不要把无关历史注入误导回答</td><td>不过滤，问「学什么」却捞出「午饭吃什么」，回答被噪音带偏</td></tr>
+<tr><td><code>ctx = [system] + recent</code></td><td>system 承载长期事实与摘要，recent 承载当前上下文，层次分明，模型容易区分优先级</td><td>把所有信息平铺成 user 消息，模型分不清哪些是稳定事实、哪些是随口一说</td></tr>
+<tr><td><code>messages[-6:]</code></td><td>工作记忆只保留最近几轮；更早的内容已由摘要和事实承接</td><td>传全部 messages，30 轮后 token 爆炸，且中间信息被模型忽略</td></tr>
+<tr><td><code>ask()</code> 末尾写回事实</td><td>抽取与回答放在同一个请求周期，用户不用额外操作，记忆随对话自然增长</td><td>抽取靠手动触发，用户不说就永远记不住，等于没有记忆系统</td></tr>
+</table>
+
+<p>真实系统还要处理<strong>上下文预算</strong>。上面的 <code>budget_chars</code> 只是字符级粗控，严谨做法是用 <code>tiktoken</code> 数 token，并按优先级裁剪：system 指令与用户事实 &gt; 安全约束 &gt; 最近对话 &gt; 历史摘要 &gt;  retrieved 情节片段。补一小段即可：</p>
+
+<pre><code># 进阶：按 token 预算裁剪，优先保住用户事实和最近对话
+import tiktoken
+
+enc = tiktoken.encoding_for_model("gpt-4o-mini")
+
+def count_tokens(messages):
+    return sum(len(enc.encode(m["content"])) for m in messages)
+
+def fit_budget(system, recent, limit=3000):
+    total = count_tokens([{"content": system}] + recent)
+    if total &lt;= limit:
+        return [{"role": "system", "content": system}] + recent
+    # 先砍检索来的情节段落，再砍摘要，最后才砍较早的对话轮次
+    parts = system.split("\n")
+    keep = [p for p in parts if p.startswith("你是") or p.startswith("已知用户事实")]
+    system = "\n".join(keep)
+    while recent and count_tokens([{"content": system}] + recent) &gt; limit:
+        recent.pop(0)                                  # 从最旧的一轮开始丢
+    return [{"role": "system", "content": system}] + recent</code></pre>
+
+<p>注意裁剪顺序里「已知用户事实」被优先保留，而「相关历史」和长摘要先被丢弃。原因很实际：前者是跨会话的稳定约束，丢了我下次还会错；后者只是锦上添花的背景，丢了最多这次回答少一点上下文。</p>
+
+<h2 id="debug" class="debug">四、三个失败现场</h2>
+
+<h3>现场一：聊到第 30 轮，请求报 context length exceeded</h3>
+<p class="stage">现象</p>
+<p>助手前 20 轮一切正常，之后越来越慢，终于某次请求直接失败。打印请求体发现 <code>messages</code> 已经累积了 60 多条，其中大半是「好的」「明白」这类寒暄和重复的提问。</p>
+<p class="stage">原因</p>
+<p>把 <code>messages</code> 当记忆用了。对话历史是线性增长的，而上下文窗口是固定的；不做压缩，失败只是时间问题。而且即便没超限，长上下文中间的旧消息对模型影响很弱，留着也 benefit 有限。</p>
+<p class="stage">修复代码</p>
+<pre><code>MAX_TURNS = 10                       # 累积 10 轮就压缩一次
+
+def maybe_compress(store, messages):
+    if len(messages) &lt; MAX_TURNS * 2:
+        return messages
+    old, recent = messages[:-6], messages[-6:]
+    summarize_history(store, old)    # 把旧消息压成 200 字摘要存进情节记忆
+    return recent                    # 本次请求只带摘要(由 build_context 注入)+最近 6 条
+
+# 每次请求前调用
+messages = maybe_compress(store, messages)
+ctx = build_context(store, messages)  # system 里已有摘要，不再重复带旧原文</code></pre>
+<p>压缩之后要验证「关键约束没丢」。做法是在摘要指令里点名要保留否定式约束（「不要」「别」「禁止」），并在测试里断言摘要包含这些词。一旦丢了，后面什么策略都救不回来——因为原文已被替换，所以<strong>宁可保留一个约束列表单独存，也不要指望摘要百分百忠实</strong>。</p>
+
+<h3>现场二：用户说「改用 Go 了」，助手还在推荐 Python</h3>
+<p class="stage">现象</p>
+<p>用户第 3 天明确说「项目改用 Go，别再推荐 Python 库」。第 5 天问「推荐个 HTTP 客户端」，助手仍然给出 <code>requests</code>。查看画像发现 <code>编程=Python</code> 和 <code>编程=Go</code> 两条并存，或者旧的 Python 值仍然占据字段。</p>
+<p class="stage">原因</p>
+<p>两种可能：一是事实写入时只会追加，不覆盖同 key 的旧值；二是抽取时把「别再推荐 Python」当成一个新偏好，却没识别出它是对旧事实的否定。此外旧事实置信度若高于新事实，按置信度比较也会挡住更新。</p>
+<p class="stage">修复代码</p>
+<pre><code>NEGATION_SYS = """判断用户这句话是否在否定/替换已有事实。
+输出 JSON：{"is_update": true/false, "key":"编程语言", "value":"Go"}
+例如『别再推荐 Python 了，改用 Go』应判为更新，key=编程语言，value=Go。"""
+
+def write_facts_with_negation(store, user_msg, facts, now):
+    # 1) 先识别显式否定：含「改成/改用/不再/别再/不是 X 了」优先当更新
+    if any(w in user_msg for w in ["改用", "改成", "不再", "别再", "不是"]):
+        resp = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "system", "content": NEGATION_SYS},
+                      {"role": "user", "content": user_msg}],
+            temperature=0,
+        )
+        try:
+            upd = json.loads(resp.choices[0].message.content)
+            if upd.get("is_update") and upd.get("key") in store.data["facts"]:
+                old = store.data["facts"][upd["key"]]
+                store.data["facts"][upd["key"]] = {
+                    "value": upd["value"], "confidence": 0.95,
+                    "updated_at": now, "prev": old["value"],
+                }
+                store.save()
+                return                                # 更新已处理，不再走普通追加
+        except (json.JSONDecodeError, KeyError):
+            pass
+    write_facts(store, facts, now)                    # 2) 普通事实走置信度覆盖逻辑</code></pre>
+<p>关键点是<strong>显式否定优先于置信度比较</strong>。用户亲口说「不再是 X」是关于事实状态的直接陈述，置信度应视为 0.95，不能被三个月前某次高置信推断压住。同时保留 <code>prev</code>，这样助手可以说「你之前用 Python，现在已经换成 Go 了」，而不是装作从来没提过。</p>
+
+<h3>现场三：用户 B 看到了用户 A 的偏好</h3>
+<p class="stage">现象</p>
+<p>你用一个全局 <code>MemoryStore()</code> 服务所有请求。用户 B 第一次使用，助手就说「欢迎回来，你上次在学 Agent」——那其实是用户 A 的信息。这是隐私事故，不是普通 bug。</p>
+<p class="stage">原因</p>
+<p>记忆没有按身份隔离。存储层是单例，且工具调用没有传入用户标识，导致所有人的事实写进同一份画像。用向量库做情节记忆时同理：如果检索不按 <code>user_id</code> 过滤，别人的历史片段也会被召回。</p>
+<p class="stage">修复代码</p>
+<pre><code># 1) 存储按 user_id 分文件（生产环境应换成数据库并按 user_id 建索引）
+def get_store(user_id):
+    safe = re.sub(r"[^A-Za-z0-9_-]", "_", user_id)   # 防止路径穿越
+    return MemoryStore(path=f"memory_{safe}.json")
+
+# 2) 情节检索必须带用户过滤条件
+def recall_episodes_for(store, user_id, question, top_k=2):
+    if not store.data["episodes"]:
+        return []
+    q = embed([question])[0]
+    q = q / np.linalg.norm(q)
+    hits = []
+    for ep in store.data["episodes"]:
+        if ep.get("user_id") != user_id:              # 关键：先过滤身份
+            continue
+        v = np.array(ep["vec"], dtype="float32")
+        v = v / np.linalg.norm(v)
+        hits.append((ep["text"], float(v @ q)))
+    hits.sort(key=lambda x: -x[1])
+    return [t for t, s in hits[:top_k] if s &gt;= 0.35]
+
+# 3) 每个请求都显式绑定身份，绝不使用全局单例
+def handle(user_id, question):
+    store = get_store(user_id)
+    messages = [{"role": "user", "content": question}]
+    return ask(store, messages, question)</code></pre>
+<p><code>re.sub</code> 那一行不能省：如果 <code>user_id</code> 直接拼进文件路径，攻击者传入 <code>../../etc/passwd</code> 就可能读写越界文件。身份隔离要在存储层和检索层同时做，只在 Prompt 里写「不要提别人信息」是完全不够的——模型根本不知道哪些数据属于谁。</p>
+
+<h2 id="terms" class="term">五、名词对照：它到底解决什么问题</h2>
+
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><code>工作记忆</code></td><td>要么全部历史都带着导致超限，要么完全不带导致每轮都像新对话</td><td>始终保留当前会话最近 4–6 条原样消息</td><td>以为它就是「messages 全部」。它是<em>窗口</em>，不是日志</td></tr>
+<tr><td><code>情节记忆</code></td><td>压缩后的历史无处可放，新会话无法回忆「我们之前决定过什么」</td><td>对话超阈值时归档摘要，并按问题检索相关片段</td><td>以为摘要等于原文。摘要会丢细节，精确事实应抽到语义记忆</td></tr>
+<tr><td><code>语义记忆</code></td><td>偏好散落在聊天记录里，每次都要重新检索，且无法判断新旧</td><td>稳定的身份、偏好、长期约束，抽成结构化字段</td><td>以为什么都往里塞。一次性请求和临时情绪不该进画像</td></tr>
+<tr><td><code>摘要压缩</code></td><td>上下文随轮次线性增长，最终失败；中间信息还会被模型忽略</td><td>消息累积到阈值时，把旧消息压成短文本替换原文</td><td>以为摘要越短越好。过短会丢「不要」类否定约束，反而更糟</td></tr>
+<tr><td><code>事实抽取</code></td><td>记忆是散文，无法精确更新、比较或审计</td><td>每轮对话后抽取明确、长期有效的信息</td><td>以为模型「记住了」就算抽取。必须输出结构化 JSON 才算入库</td></tr>
+<tr><td><code>置信度</code></td><td>一句玩笑话和一次郑重声明权重相同，画像被随机污染</td><td>冲突时决定覆盖与否；低置信度事实可在检索时降权</td><td>以为置信度是概率真理。它只是写入时对证据强度的估计</td></tr>
+<tr><td><code>时间戳</code></td><td>无法判断新旧，用户改主意后旧事实继续生效</td><td>每条事实记录 <code>updated_at</code>，配合过期策略</td><td>以为只记创建时间就够。更新时必须刷新时间，否则冲突判断失效</td></tr>
+<tr><td><code>记忆检索</code></td><td>把所有摘要塞进 system，上下文又被撑爆</td><td>新会话开头按当前问题取回最相关的 1–2 条情节</td><td>以为和 W5 的 RAG 完全不同。底层同样是 Embedding + Top-K，只是检索对象是历史片段</td></tr>
+<tr><td><code>注入 system</code></td><td>事实混在 user 消息里，模型分不清稳定约束和当下请求</td><td>把画像与摘要放在 <code>system</code>，当前对话放在后续消息</td><td>以为放哪都一样。位置上越靠前、角色越明确，模型越容易当成长期事实</td></tr>
+<tr><td><code>冲突覆盖</code></td><td>新旧事实并存，助手自相矛盾</td><td>同 key 出现新值时，按否定优先、置信度、时间决定覆盖</td><td>以为「新增一条就好」。并存不是记住，是制造矛盾</td></tr>
+<tr><td><code>遗忘 / 过期</code></td><td>过时信息永久占用上下文和存储空间，还可能误导回答</td><td>对情节记忆设 TTL，对低价值低置信事实定期清理</td><td>以为遗忘是失败。可控的遗忘是记忆系统的正常功能</td></tr>
+<tr><td><code>上下文预算</code></td><td>token 无计划地消耗，费用与延迟失控，最终超限</td><td>组装 Prompt 前按 token 数裁剪，按优先级保留内容</td><td>以为只看字符数。中文与代码 token 比例不同，要用 tokenizer 实测</td></tr>
+<tr><td><code>user_id 隔离</code></td><td>用户之间记忆串台，属于隐私事故</td><td>存储分桶 + 检索过滤 + 请求显式绑定身份</td><td>以为在 Prompt 里说一句「别泄露」就够。模型不知道数据归属</td></tr>
+</table>
+
+<h2 id="exercise">六、练习（附参考答案）</h2>
+
+<div class="exercise">
+<p><strong>题 1 · 分层归属。</strong>一个客服助手需要记住两件事：（A）「用户上次投诉的订单号是 SO-2024-889，问题已解决」；（B）「用户偏好通过邮件沟通，不接电话」。请分别判断它们该放哪一层记忆，说明写入时机、读取时机和元数据字段，并解释为什么不能都放到语义记忆里。</p>
+<div class="answer"><strong>参考答案：</strong>（A）属于情节记忆：它是某一次具体事件，有明确时间点和生命周期，订单问题解决后价值迅速下降。写入时机是会话结束或压缩时归档一条 episode；读取时机是用户再次提到「上次那个问题」时，用向量检索按相似度取回。元数据带 <code>user_id</code>、<code>ts</code>、<code>order_id</code>、<code>status=resolved</code>。（B）属于语义记忆：它是长期稳定的沟通偏好，每次请求都需要。写入时机是用户明确表达偏好后由事实抽取器写入；读取时机是每次组装 <code>system</code> 时注入。元数据带 <code>confidence</code>、<code>updated_at</code>、<code>source</code>。不能都放语义记忆：订单号是瞬时事实，会不断累积，若全写进画像会让 <code>system</code> 越来越长，且新旧订单互相覆盖时无法保留事件经过；反过来若把沟通偏好只放情节记忆，每次都要靠检索碰运气，可能该用邮件时没检索到，用户体验不稳定。<strong>判断标准很简单：这条信息是「发生过的一件事」还是「关于这个人的一条规则」。</strong></div>
+</div>
+
+<div class="exercise">
+<p><strong>题 2 · 摘要丢约束。</strong>用户第 2 轮说「以后都不要给我发邮件」。对话到第 20 轮被压缩成摘要后，助手又开始发邮件。请分析摘要链路可能在哪两步出错，分别给出修复，并说明为什么「约束类信息」值得单独存储。</p>
+<div class="answer"><strong>参考答案：</strong>第一步，摘要指令没点名否定式约束：只写「总结对话」，模型倾向输出主题性概括，把「不要发邮件」当成细节丢掉。修复：在 <code>SUMMARY_SYS</code> 里明确写「必须保留用户说过的否定式约束（不要、别、禁止、不再），逐条列出」。第二步，摘要替换原文后没有校验：即使模型漏了，系统也没发现。修复：压缩后做一次断言，若原文含否定词而摘要不含，则把命中的句子追加到摘要末尾，或者单独写入语义记忆的 <code>constraints</code> 字段。约束值得单独存储，是因为它是<strong>长期生效的硬规则</strong>，而不是事件的描述；把硬规则的命运押在一次有损压缩上，风险过高。工程上常见做法是画像里分 <code>facts</code> 和 <code>constraints</code> 两块，后者每次请求必注入、不参与裁剪，也不参与「旧事实过期覆盖」的逻辑。</div>
+</div>
+
+<div class="exercise">
+<p><strong>题 3 · 冲突与遗忘。</strong>用户两周前说「我用 Python，置信度 0.95」，昨天说「现在改用 Go 了，置信度 0.8」。请设计一个更新策略，使新决定生效、旧值仍可追溯；再设计遗忘策略，说明哪些内容该清、哪些永不自动清。写出关键代码。</p>
+<div class="answer"><strong>参考答案：</strong><pre><code>def resolve_conflict(old, new, user_msg, now):
+    # 1) 显式否定/替换最高优先级，不受置信度大小影响
+    if any(w in user_msg for w in ["改用", "改成", "不再", "别再"]):
+        return {"value": new["value"], "confidence": 0.95,
+                "updated_at": now, "prev": old["value"]}
+    # 2) 新值置信度更高，或旧值已超过 7 天：覆盖
+    if new["confidence"] &gt;= old["confidence"] or now - old["updated_at"] &gt; 7 * 86400:
+        return {"value": new["value"], "confidence": new["confidence"],
+                "updated_at": now, "prev": old["value"]}
+    return old                                       # 否则保留旧值，不写脏数据
+
+def forget(store, now, episode_ttl=30*86400, fact_ttl=180*86400):
+    # 情节记忆：超过 30 天的片段删除，避免检索噪音累积
+    store.data["episodes"] = [ep for ep in store.data["episodes"]
+                              if now - ep["ts"] &lt; episode_ttl]
+    # 语义记忆：低置信且长期未更新的事实才清理；约束类永不自动删
+    store.data["facts"] = {
+        k: v for k, v in store.data["facts"].items()
+        if k in ("constraints",) or
+           (v["confidence"] &gt;= 0.6 and now - v["updated_at"] &lt; fact_ttl)
+    }
+    store.save()</code></pre>冲突策略里，显式否定优先是因为「用户亲口说现在是什么」比系统之前推断的置信度更可靠；这一步让 0.8 的新值也能覆盖 0.95 的旧值。遗忘策略里，情节片段按 30 天 TTL 清理，防止历史噪音淹没当前问题；语义记忆只对低置信且陈旧的事实下手，而 <code>constraints</code>（如「不要发邮件」）永不自动删除——这类规则一旦被误删，用户要重新说一遍，代价远高于多存几个字段。</div>
+</div>
+
+<h2 id="check">七、自检：你能用自己的话解释吗</h2>
+<div class="card">
+<ol class="concept">
+<li>工作记忆、情节记忆、语义记忆分别回答「忘了什么」的问题？为什么只保留一层无论怎么调都做不出好助手？请各举一个具体例子。</li>
+<li>为什么说「把全部历史塞进上下文」不是记忆、只是搬运？请从 token 成本、「lost in the middle」和无法更新三个角度说明。</li>
+<li>事实抽取为什么要带置信度和时间戳？如果用户说了一句玩笑话，你的系统靠什么避免它污染画像？如果用户真的改了主意，又靠什么让新值生效？</li>
+<li>本章的情节检索和 W5 的 RAG 检索有什么相同与不同？检索对象、注入位置、错误代价分别是什么？为什么记忆错误往往比知识问答错误更难被发现？</li>
+<li>上下文预算只剩很少时，你会按什么顺序丢弃内容？为什么「已知用户事实」通常比「相关历史摘要」更该保留？如果一条否定式约束被裁掉了，会发生什么？</li>
+</ol>
+</div>
+<p class="note">检验方法：合上页面，假装你在给同事做代码评审，指着 <code>build_context()</code> 和 <code>write_facts()</code> 解释每一行为什么存在。如果说不出「为什么显式否定要优先于置信度」「为什么约束不参与裁剪」，说明你只记住了三个名词，还没真正理解记忆系统。</p>
+
+<h2 id="next">八、下一章衔接：本章产出如何成为下一章输入</h2>
+<p>本章交付的是一个<strong>能跨会话记住用户、并且会在有限上下文里做取舍的助手</strong>：<code>MemoryStore</code>、事实抽取与冲突覆盖、摘要压缩、情节检索注入、token 预算裁剪、按 <code>user_id</code> 隔离。它和 W5 的 RAG 助手合在一起，构成了一个「既知道外部知识、又记得当前用户」的完整个体。</p>
+<p>下一章 W7「多 Agent 协作深化」要研究多个 Agent 如何分工、交接与互相校验。本章的产出会直接成为那一章的输入：首先，<strong>语义记忆里的用户画像与约束</strong>是所有 Agent 共享的「用户是谁」的单一事实来源——否则研究员 Agent 和用户沟通时说一套，执行 Agent 又按另一套偏好做事。其次，<strong>情节记忆与摘要</strong>变成了 Agent 之间的交接包：一个 Agent 完成调研后，不该把整段对话塞给下一个 Agent，而是要像本章压缩历史那样，把「已确认的事实、待办、失败过的尝试」写成简短交接摘要。再次，<strong>冲突解决与时间优先策略</strong>会升级为多 Agent 的意见仲裁——当两个 Agent 给出矛盾结论时，判断依据同样是谁的证据更新、更明确、置信度更高。最后，<strong>上下文预算意识</strong>会让每个 Agent 学会只接收自己需要的那部分记忆，而不是把全局状态一股脑传下去。</p>
+<p>换句话说：W5 解决了「知道什么」，W6 解决了「记得谁」，而 W7 要问的是——<strong>当多个 Agent 一起工作时，谁记得什么、谁该告诉谁、以及信息在传递中如何不失真</strong>。你在本章写的每一条事实记录、每一次摘要压缩，都会变成下一章协作协议里的一个字段。</p>
 <footer>Agent 开发 8 周学习手册 · W6 · 全栈学习目录</footer>
 </div>
 </body>
