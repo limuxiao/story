@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>26 · API 设计与契约治理｜后端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">BACKEND ARCHITECT · 26</span>
+  <h1>API 设计与契约治理</h1>
+  <p class="lead">API 是后端对外唯一的门面，也是跨团队、跨系统协作的唯一契约。字段命名各写各的、错误码靠「message 里找关键字」、分页三套风格、改个字段就把前端和合作方一起打挂、版本靠 <code>/api/v2</code> 一路堆下去——这些不是代码风格之争，而是<strong>契约治理缺失</strong>带来的系统性成本。架构师要能定义统一、可演进、可自动校验的 API 规范，让「改契约」变成一件有门禁、可回滚的工程事。</p>
+  <div class="pills">
+    <span class="pill pi">前置：01 HTTP/HTTPS · 04 Spring Boot · 09 微服务</span>
+    <span class="pill pg">产出：能设计并治理可演进的 API 契约</span>
+    <span class="pill pa">关键词：RESTful · OpenAPI · 版本演进 · 错误码 · 分页 · GraphQL</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>一次「改字段」引发的三方事故</h4>
+  <p>订单服务把返回里的 <code>amount</code> 从数字改成字符串以保精度，没改路径也没发公告：Web 前端 <code>amount.toFixed(2)</code> 崩、小程序展示 <code>NaN</code>、合作方对账脚本静默算错。事后想核对「到底谁依赖了这个字段」，翻遍代码库也没答案；错误响应五花八门，有返回 <code>{"code":500,"msg":"失败"}</code> 的、有直接 HTTP 500 塞一段 HTML 的，客户端只能靠正则匹配 message 判断错误类型；分页有 <code>page/size</code>、有 <code>offset/limit</code>、有 <code>pageNum/pageSize</code>；版本从 <code>/v1</code> 堆到 <code>/v3</code>，三个版本的代码并行维护，没人敢下线。</p>
+  <p>根因是<strong>API 没有作为一等契约被设计、文档化和自动校验</strong>。这一章把「接口怎么写」上升为「契约怎么治理」。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>用 RESTful 的资源与 HTTP 语义设计一致的接口，规范命名、分页、过滤、排序与幂等。</li>
+  <li>设计统一的错误码与响应结构，让客户端能可靠区分错误类型而非解析文案。</li>
+  <li>以 OpenAPI 为唯一真源，自动生成文档、类型与校验，把契约变更接入 CI 门禁。</li>
+  <li>设计 API 版本演进与兼容策略（加字段、废弃、下线），并判断 REST / GraphQL / gRPC 的适用边界。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：API 是「有版本、有 SLA、不能随便改的公开合同」</h2>
+<div class="model">
+  <p>把 API 想成<strong>签了字的供货合同</strong>：合同里写清楚「供什么（资源与字段）、怎么下单（方法与幂等）、出问题时怎么赔付（错误码）、合同怎么续签（版本与兼容）」。你不能在对方不知情时偷偷改供货规格；要么向后兼容地加新条款（只增不改），要么正式发新版本并给旧版本一个下线时间表。契约治理的目标就是<strong>让「破坏性变更」不可能悄悄发生</strong>。</p>
+  <pre>契约治理闭环
+
+  设计(REST 规范 + 错误码 + 分页 + 命名) ──▶ OpenAPI 唯一真源
+                                              │
+                    ┌─────────────────────────┼─────────────────────────┐
+                    ▼                         ▼                         ▼
+             自动生成文档              生成前端 TS 类型/Mock      服务端请求/响应校验
+                    └─────────────────────────┼─────────────────────────┘
+                                              ▼
+                    CI 契约检查：破坏性变更(删字段/改类型/改必填) → 阻断合并
+                                              │
+                   版本演进：兼容变更直接发；破坏性变更发新版本 + 旧版弃用期 + 下线计划</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>REST 的核心是「资源 + HTTP 语义」</h4><p>URL 指向资源（名词复数），方法表达动作（GET 查、POST 建、PUT/PATCH 改、DELETE 删），状态码表达结果（200/201/204/400/401/403/404/409/429/500）。</p></div>
+  <div class="mini"><h4>OpenAPI 是契约的唯一真源</h4><p>一份 <code>openapi.yaml</code> 同时驱动文档、客户端类型、服务端校验与契约测试，比「人写文档 + 人写类型」可靠得多。</p></div>
+  <div class="mini"><h4>兼容变更 vs 破坏性变更</h4><p>加可选响应字段、加新接口、加可选请求参数＝兼容；删字段、改字段类型、改必填、收紧枚举＝破坏性，需要新版本与迁移期。</p></div>
+  <div class="mini"><h4>错误码是给程序看的</h4><p>机器可读的稳定 code + HTTP 状态码 + 面向人的 message + 可选 traceId；客户端根据 code 分支，绝不解析 message 文案。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.0 从零跑通「契约优先」开发（逐行跟做 + 破坏性变更实测）</h3>
+<p>不写一行业务代码，先写 OpenAPI 契约 → 生成前端类型 → 改一处破坏性字段 → 看 CI 门禁如何拦住。这能让你把「契约治理」从原则变成亲手验证过的机制。</p>
+<pre><code># ① 写契约 openapi.yaml（最小可运行）
+openapi: 3.0.3
+info: { title: Order API, version: 1.0.0 }
+paths:
+  /api/v1/orders/{orderNo}:
+    get:
+      parameters:
+        - { name: orderNo, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderVO' }
+components:
+  schemas:
+    OrderVO:
+      type: object
+      required: [orderNo, amountCents]
+      properties:
+        orderNo:     { type: string }
+        amountCents: { type: integer, format: int64 }
+        status:      { type: string, enum: [UNPAID, PAID] }
+
+# ② 由契约生成前端 TS 类型（前端代码从此与后端契约同源）
+npm i -D openapi-typescript oasdiff
+npx openapi-typescript openapi.yaml -o api.d.ts
+# 生成的 api.d.ts 里含 components['schemas']['OrderVO']，字段与契约严格一致
+
+# ③ 模拟一次「破坏性变更」：把 amountCents 改成 string 并保存为 openapi.new.yaml
+cp openapi.yaml openapi.new.yaml
+# 把 amountCents 的 type: integer 改为 type: string
+npx oasdiff breaking openapi.yaml openapi.new.yaml
+# 输出：1 breaking change
+#   [.] ... amountCents type changed from integer to string
+# 退出码非 0 → CI 阻断合并，破坏性变更进不了主干</code></pre>
+<table>
+<tr><th>动手验证</th><th>亲眼看到什么 / 对应什么机制</th></tr>
+<tr><td>把 <code>amountCents</code> 改成可选（移出 required）</td><td>oasdiff 同样报破坏性（删除必填字段），因为消费者可能依赖它恒存在</td></tr>
+<tr><td>给 OrderVO 新增一个 <code>optional couponId</code></td><td>oasdiff 不报破坏性——「只增不改」可安全直接发布</td></tr>
+<tr><td>改完契约重跑 <code>openapi-typescript</code></td><td>前端类型同步更新；若有代码用旧类型，TS 编译立刻报错</td></tr>
+</table>
+<h4>深入一步：为什么「加字段」安全而「改类型」致命</h4>
+<p>兼容性判定的本质是<strong>Q 给付消费方承诺的集合（Postel 定律的契约版）</strong>：服务端只增可选响应字段，老客户端忽略未知字段即可正常工作（宽松读取）；但删字段、改类型、把可选改必填，都可能让老客户端「读到意外值或读不到必需值」而崩。因此契约门禁不是形式主义，它把「向后兼容」从口头约定变成可计算、可阻断的检查：实测中一次 <code>integer → string</code> 的改动就能让前端 <code>toFixed</code>、小程序展示、合作方对账三处同时失效，而 <code>oasdiff</code> 在合并前 1 秒就拦下了它。</p>
+
+<h3>3.1 RESTful 设计与统一响应/错误码</h3>
+<pre><code># 资源与 HTTP 语义（名词复数，方法表达动作）
+GET    /api/v1/orders?status=PAID&amp;page=1&amp;size=20&amp;sort=-created_at   # 列表：200
+POST   /api/v1/orders                                                # 创建：201 + Location
+GET    /api/v1/orders/{orderNo}                                      # 详情：200 / 404
+PATCH  /api/v1/orders/{orderNo}                                      # 部分更新：200
+DELETE /api/v1/orders/{orderNo}                                      # 删除/取消：204
+POST   /api/v1/orders/{orderNo}/cancel                               # 非 CRUD 动作：子资源 + 动作
+
+# 统一响应包（成功）
+{ "code": "OK", "message": "success", "data": { "orderNo": "ORD1001", "status": "PAID" },
+  "traceId": "9f3a..." }
+
+# 统一错误包（业务失败），HTTP 状态码也用对
+HTTP/1.1 409 Conflict
+{ "code": "ORDER_STOCK_SHORTAGE", "message": "库存不足，请调整数量",
+  "details": { "skuId": 42, "available": 3 }, "traceId": "9f3a..." }</code></pre>
+<table>
+<tr><th>规范项</th><th>推荐做法</th><th>反面教材</th></tr>
+<tr><td>URL</td><td>名词复数、层级表归属，如 <code>/orders/{id}/items</code></td><td><code>/getOrderById</code>、动词混在路径里</td></tr>
+<tr><td>状态码</td><td>200/201/204、400 参数、401 未登录、403 无权限、404 不存在、409 状态冲突、429 限流、500 内部错</td><td>所有情况都返回 200 + <code>success:false</code></td></tr>
+<tr><td>错误码</td><td>稳定枚举 <code>ORDER_STOCK_SHORTAGE</code>，按域分组，客户端可分支</td><td>靠 <code>message</code> 文案判断、code 用裸数字 50001</td></tr>
+<tr><td>分页</td><td>统一 <code>page/size</code> 或游标 <code>cursor/limit</code>，返回 <code>total/nextCursor</code></td><td>各接口 <code>pageNum/pageSize/offset/limit</code> 混用</td></tr>
+<tr><td>幂等</td><td>POST 写操作支持 <code>Idempotency-Key</code> 或业务唯一号（见 10）</td><td>重试就生成重复订单</td></tr>
+<tr><td>时间与金额</td><td>ISO 8601 带时区（如 <code>2026-03-22T10:00:00Z</code>）；金额用整数分或定点字符串并注明单位</td><td>本地时间字符串、浮点金额</td></tr>
+</table>
+
+<h3>3.2 OpenAPI 唯一真源与 CI 契约门禁</h3>
+<pre><code># openapi.yaml（节选）
+openapi: 3.0.3
+info: { title: Order API, version: 1.0.0 }
+paths:
+  /api/v1/orders/{orderNo}:
+    get:
+      summary: 查询订单详情
+      parameters:
+        - { name: orderNo, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderVO' }
+        '404': { description: 订单不存在 }
+components:
+  schemas:
+    OrderVO:
+      type: object
+      required: [orderNo, status, amountCents]      # 必填字段显式声明
+      properties:
+        orderNo:    { type: string }
+        status:     { type: string, enum: [UNPAID, PAID, CANCELLED] }
+        amountCents:{ type: integer, format: int64 } # 整数分，单位明确
+        couponId:   { type: string, nullable: true } # 可选字段，向后兼容地新增</code></pre>
+<pre><code># 由 OpenAPI 生成与校验（示意）
+openapi-typescript openapi.yaml -o src/types/api.d.ts   # 前端类型，后端改契约前端立刻编译报错
+# 服务端可用 springdoc-openapi 从注解生成 OpenAPI，或用 openapi-generator 生成接口骨架与校验
+# CI 中跑契约破坏性检查（如 oasdiff / spectral）：
+oasdiff breaking base-openapi.yaml openapi.yaml          # 删除必填字段/改类型/收紧枚举 → 非零退出，阻断合并</code></pre>
+<p>关键机制：<strong>后端契约一变，前端类型与契约测试自动报错</strong>，把「改字段悄悄打挂客户端」变成 CI 阶段的确定性失败（呼应前端 01、12）。</p>
+
+<h3>3.3 API 版本演进与下线</h3>
+<pre><code>兼容变更（无需新版本，可直接发布）：
+  - 响应新增可选字段；请求新增可选参数；新增接口；放宽枚举取值
+破坏性变更（发新版本 + 旧版弃用期）：
+  - 删除/重命名字段；改字段类型；把可选改为必填；收紧枚举；改语义
+
+版本策略：
+  - URL 路径版本 /api/v1、/api/v2：最直观、易网关路由与灰度，最常用
+  - 请求头版本 Accept: application/vnd.acme.v2+json：URL 稳定，但对调试与缓存不友好
+  - 演进纪律：v1 标注 Deprecation 与 Sunset 响应头，给足迁移期，按调用量监控下线，
+    避免 v1/v2/v3 长期并行维护</code></pre>
+<pre><code># 弃用通知响应头
+Deprecation: true
+Sunset: Wed, 31 Dec 2026 23:59:59 GMT
+Link: &lt;https://docs.example.com/api/v2-migration&gt;; rel="sunset"</code></pre>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：改字段类型，前端与合作方一起崩</h4>
+  <p><span class="stage">现象</span><code>amount</code> 从数字改字符串，Web 报 <code>toFixed is not a function</code>，合作方对账脚本静默算错，且没人能列出所有受影响调用方。</p>
+  <p><span class="stage">原因</span>无 OpenAPI 契约、无破坏性变更检查、无版本与弃用机制，接口变更靠口头通知。</p>
+  <p><span class="stage">修复</span>以 OpenAPI 为唯一真源，CI 用 oasdiff/spectral 阻断破坏性变更；若必须改类型，新增字段（如 <code>amountStr</code>）保持旧字段兼容，或发 <code>/api/v2</code> 并给 v1 设 Sunset 与迁移期；维护调用方清单与契约测试。</p>
+</div>
+<div class="debug">
+  <h4>现场二：错误全靠 message，客户端分支崩坏</h4>
+  <p><span class="stage">现象</span>运营改了一句「库存不足」的提示文案，客户端原本靠 <code>message.includes('库存不足')</code> 判断是否引导换购，结果引导逻辑全失效；有些异常还直接返回 HTML 错误页，JSON 解析崩。</p>
+  <p><span class="stage">原因</span>没有稳定错误码，文案被当成协议；全局异常处理器未覆盖所有异常路径。</p>
+  <p><span class="stage">修复</span>定义按域分组的稳定错误码枚举 + 统一错误响应结构 + 正确 HTTP 状态码；全局异常处理器兜底所有异常（含 Filter 层）都返回 JSON；客户端只按 <code>code</code> 分支，message 仅作展示并可随语言本地化。</p>
+</div>
+<div class="debug">
+  <h4>现场三：v1/v2/v3 长期并行，维护成本失控</h4>
+  <p><span class="stage">现象</span>三年累积三个大版本，每个 bug 要修三遍，旧版还有少量调用方导致无人敢下线。</p>
+  <p><span class="stage">原因</span>每次破坏性变更都「加个新版本号图省事」，没有兼容演进纪律与弃用下线流程。</p>
+  <p><span class="stage">修复</span>优先用「只增不改」的兼容演进延长单版本寿命；把内部复用代码抽到共享应用层、版本层只做协议适配；对每个旧版本标注 Deprecation/Sunset，监控调用方与调用量，逐一下线并给迁移文档与过渡期。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">RESTful</span></td><td>接口风格混乱、语义不清</td><td>大多数业务 CRUD 与查询 API</td><td>以为 REST 就是「用 JSON」；核心是资源与 HTTP 语义</td></tr>
+<tr><td><span class="term">OpenAPI</span></td><td>文档与实现漂移、改契约无门禁</td><td>所有对外与跨团队 API</td><td>当成「生成文档的工具」，忽略其契约校验价值</td></tr>
+<tr><td><span class="term">破坏性变更</span></td><td>无声打挂所有调用方</td><td>CI 契约检查</td><td>以为「加个字段」一定安全；删必填/改类型/收紧枚举都破坏兼容</td></tr>
+<tr><td><span class="term">错误码</span></td><td>客户端解析文案、改文案即事故</td><td>所有错误响应</td><td>用裸数字 code 或把 message 当协议</td></tr>
+<tr><td><span class="term">幂等键</span></td><td>重试产生重复订单/扣款</td><td>所有写接口</td><td>以为「客户端不重试」就够了；超时与 MQ 重投必然带来重复</td></tr>
+<tr><td><span class="term">契约测试 / 消费者驱动</span></td><td>提供者改了契约，消费者上线才发现</td><td>微服务与前后端协作</td><td>只测自己服务，不验证消费方期望</td></tr>
+<tr><td><span class="term">GraphQL</span></td><td>多端字段差异大时 REST 僵化或过度取数</td><td>多客户端、聚合查询复杂、需按需取字段</td><td>当 REST 替代品全量上；带来缓存、复杂度与 N+1 治理成本</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：选型、治理与组织</h2>
+<h3>6.1 REST / GraphQL / gRPC 怎么选</h3>
+<table>
+<tr><th>方案</th><th>优势</th><th>代价</th><th>适用</th></tr>
+<tr><td>REST + OpenAPI</td><td>简单、HTTP 缓存友好、工具链成熟、易调试</td><td>多端字段差异时需多接口或 BFF 聚合</td><td>默认首选，绝大多数对外 API</td></tr>
+<tr><td>GraphQL</td><td>客户端按需取字段、单次聚合、强类型 schema</td><td>缓存与限流复杂、深层查询/N+1 风险、需治理复杂度</td><td>多客户端字段差异大、聚合查询复杂</td></tr>
+<tr><td>gRPC</td><td>高性能、强契约（Protobuf）、流式、代码生成</td><td>浏览器直连不便、调试门槛高</td><td>内部服务间通信（见 09）</td></tr>
+</table>
+<p>常见组合：<strong>对外 REST（或经 BFF 适配多端）+ 内部 gRPC + 复杂聚合场景局部 GraphQL</strong>。不要用一种风格解决所有问题。</p>
+<h3>6.2 契约治理清单</h3>
+<ul>
+  <li><strong>规范先于代码</strong>：团队 API 设计规范（命名、分页、错误码、幂等、时间/金额格式）固化成模板与 lint，评审逐条对照。</li>
+  <li><strong>契约唯一真源 + CI 门禁</strong>：OpenAPI/Protobuf 入 Git，变更自动做兼容性检查、生成多端类型与 Mock，破坏性变更阻断合并。</li>
+  <li><strong>消费者视角</strong>：微服务间引入消费者驱动契约测试（Pact 类），提供者改动前先验证不破坏既有消费者。</li>
+  <li><strong>版本与生命周期</strong>：兼容演进优先，破坏性变更走新版本 + Deprecation/Sunset + 调用量监控 + 下线计划。</li>
+  <li><strong>反模式</strong>：文档手写与实现脱节；HTTP 全 200；message 当协议；无分页/幂等统一规范；版本号无限堆积。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜设计接口</strong><p>为「优惠券」设计一组 RESTful 接口：查询可领券列表（筛选+分页）、领取券、查询我的券、核销券。请给出方法、路径、状态码、错误码与幂等设计。</p></div>
+<div class="answer"><strong>参考答案：</strong>
+<pre><code>GET    /api/v1/coupons?category=full_reduction&amp;page=1&amp;size=20      → 200，返回 items/total
+POST   /api/v1/coupons/{couponId}/claim   (Idempotency-Key 或 userId+couponId 唯一) → 201 已领 / 200 已存在(幂等) / 409 已领完
+GET    /api/v1/me/coupons?status=UNUSED&amp;page=1&amp;size=20            → 200
+POST   /api/v1/me/coupons/{userCouponId}/redeem (幂等键 + 条件状态更新) → 200 / 409 已核销或过期</code></pre>
+错误码按域分组：<code>COUPON_SOLD_OUT</code>(409)、<code>COUPON_EXPIRED</code>(409)、<code>COUPON_ALREADY_CLAIMED</code>(409)、<code>COUPON_NOT_FOUND</code>(404)。领券以 <code>(userId, couponId)</code> 唯一约束兜底防并发重复，核销用条件更新 <code>WHERE status='UNUSED'</code> 看影响行数，重试返回同一结果而非报错。金额用整数分、时间 ISO 8601 带时区。</div>
+<div class="exercise"><strong>题 2｜契约门禁</strong><p>后端把 <code>OrderVO.amountCents</code>（integer，必填）改成 <code>amount</code>（string，必填），如何在合并前拦住？若业务确实必须改，正确演进路径是什么？</p></div>
+<div class="answer"><strong>参考答案：</strong>OpenAPI 是唯一真源，CI 中跑 <code>oasdiff breaking</code> 对旧版与本次变更做破坏性检查：删除必填字段 <code>amountCents</code>、新增必填字段 <code>amount</code>、改类型都属于破坏性变更，返回非零退出码阻断 PR；同时前端由 OpenAPI 生成的类型也会编译失败。正确演进：① 优先兼容——保留 <code>amountCents</code>，新增可选 <code>amount</code> 字段，灰度迁移消费方后再评估下线；② 若必须破坏——发布 <code>/api/v2</code> 契约，v1 保持不动并加 <code>Deprecation</code>/<code>Sunset</code> 头与迁移文档，监控 v1 调用量，给足过渡期后下线 v1。</div>
+<div class="exercise"><strong>题 3｜错误契约</strong><p>为什么「HTTP 一律 200 + <code>success:false</code>」和「客户端解析 message 文案」都是坏设计？给出改进方案。</p></div>
+<div class="answer"><strong>参考答案：</strong>HTTP 全 200 会让网关、监控、熔断、重试、CDN、客户端缓存都看不出真实失败（成功率永远 100%、429/503 无法触发降级），也不符合 HTTP 语义；解析 message 则把展示文案变成协议，改一个字或做多语言就崩。改进：用正确的 HTTP 状态码表达大类（400/401/403/404/409/429/500），响应体给稳定的机器可读 <code>code</code> 枚举 + 面向人的 <code>message</code> + 可选 <code>details</code> 与 <code>traceId</code>；客户端按 <code>code</code> 分支，message 仅展示且可本地化；全局异常处理器兜底所有异常（含 Filter 层）都返回统一 JSON。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>REST 的核心是什么？为什么 URL 用资源名词、方法表达动作、状态码表达结果？</li>
+  <li>什么是破坏性变更？为什么「只增不改」能减少版本堆积？</li>
+  <li>OpenAPI 作为唯一真源，如何同时驱动文档、类型、校验与 CI 门禁？</li>
+  <li>统一错误码与 HTTP 状态码如何配合？为什么不能解析 message 文案？</li>
+  <li>REST、GraphQL、gRPC 各适合什么场景？对外与内部通常怎么组合？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>API 契约定好后，就要保障它在线上「扛得住、坏得小、演进得稳」：<a href="./20-高可用容灾与稳定性工程.html">20 高可用容灾与稳定性工程</a> 与 <a href="./19-安全架构与认证授权.html">19 安全架构与认证授权</a>；契约如何驱动前后端协作见 <a href="../前端架构师/07-前端工程化与构建体系.html">前端 07</a> 与 <a href="../前端架构师/14-Node.js与BFF架构.html">前端 14 BFF</a>；把请求编排成完整业务方案见 <a href="./17-系统架构设计.html">17 系统架构设计</a>。也可回 <a href="./00-后端架构师技能地图.html">技能地图</a>。</p>
+
+<footer>后端架构师学习手册 · 26/26 · API 设计与契约治理</footer>
+</div>
+</body>
+</html>

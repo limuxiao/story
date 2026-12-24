@@ -14,7 +14,7 @@
   <p class="lead">前端工程师把页面做出来，前端架构师要回答的是：几十人协作时代码会不会互相踩踏、页面在弱网和老设备上能不能秒开、流式 AI 输出怎么不卡顿、权限和 XSS 怎么在系统层面挡住、半年后框架升级或拆微前端能不能平滑演进。这份地图用 8 个能力域、13 本独立手册，整理出一条从语言基础到架构判断的完整路径。</p>
   <div class="pills">
     <span class="pill pi">8 大能力域</span>
-    <span class="pill pg">13 本实战手册</span>
+    <span class="pill pg">16 本实战手册</span>
     <span class="pill pa">附 WebGL / Three.js 图形专题</span>
     <span class="pill pi">每本：场景 → 原理 → 实操 → 故障 → 取舍</span>
   </div>
@@ -179,7 +179,7 @@
   <figcaption><strong>图 1 · 前端架构师技能架构图。</strong>纵向是能力依赖，右侧是安全、可观测、性能三项横切验收项；编号对应 13 本手册，模块可点击跳转。</figcaption>
 </figure>
 
-<h2 id="map">三、完整技能体系：8 大能力域、13 项技能</h2>
+<h2 id="map">三、完整技能体系：8 大能力域、16 项技能</h2>
 <p>每项说明「学什么」和「为什么架构师必须会」，并链接到对应手册。</p>
 
 <h3>A. 语言与平台基础</h3>
@@ -227,6 +227,13 @@
   <li><a class="toc-item" href="./13-微前端组件库与前端架构设计.html"><span class="idx">13</span><span><span class="ttl">微前端、组件库与前端架构设计</span><span class="desc">模块化单体与微前端选型、Module Federation / 沙箱隔离、设计系统与组件库治理、技术选型与 ADR、渐进升级。为什么必须会：这是把前 12 项组织成能支撑多团队多年演进方案的总纲。</span></span></a></li>
 </ul>
 
+<h3>I. 服务端协作与交付边界</h3>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./14-Node.js与BFF架构.html"><span class="idx">14</span><span><span class="ttl">Node.js 与 BFF 架构<span class="badge-new">补齐</span></span><span class="desc">BFF 接口聚合与裁剪、鉴权透传、强弱依赖降级、SSR 分工与 Node 事件循环。为什么必须会：前端架构师从「画页面」到「设计前后端边界」的分水岭。</span></span></a></li>
+  <li><a class="toc-item" href="./15-前端部署交付与边缘发布.html"><span class="idx">15</span><span><span class="ttl">前端部署交付与边缘发布<span class="badge-new">补齐</span></span><span class="desc">CDN 缓存、内容哈希、灰度与秒级回滚、SPA 路由回退、运行期配置与发布观测。为什么必须会：对「怎么安全可回滚地把应用交到用户手里」负责。</span></span></a></li>
+  <li><a class="toc-item" href="./16-可访问性与国际化.html"><span class="idx">16</span><span><span class="ttl">可访问性与国际化<span class="badge-new">补齐</span></span><span class="desc">WCAG/ARIA、键盘与焦点管理、文案外置、Intl 本地化、RTL 与逻辑方向、CI 门禁。为什么必须会：政企与出海项目的硬指标，须内建在组件库而非事后补。</span></span></a></li>
+</ul>
+
 <h2 id="level">四、能力分级</h2>
 <div class="table-scroll">
 <table class="compact">
@@ -244,7 +251,7 @@
   <div class="mini"><h4>阶段一 · 地基：能写、能懂</h4><p><strong>01 → 02 → 03 → 04</strong>（或 05 二选一深入）。目标：类型、浏览器、布局与一个主框架都扎实，能独立负责业务模块。</p></div>
   <div class="mini"><h4>阶段二 · 工程：能协作、能交付</h4><p><strong>06 → 07 → 12</strong>。目标：掌握状态流、Monorepo/构建、测试门禁，能参与多人协作与 CI 交付。</p></div>
   <div class="mini"><h4>阶段三 · 体验与底线：能扛、能守</h4><p><strong>08 → 09 → 10 → 11</strong>。目标：性能预算、流式实时、安全权限、可观测与线上排障。</p></div>
-  <div class="mini"><h4>阶段四 · 架构：能取舍、能带人</h4><p><strong>13</strong>，并回读 <code>../后端架构师/25-架构师软技能与技术领导力.html</code>。目标：技术选型、微前端与组件库治理、ADR 与跨团队推动。</p></div>
+  <div class="mini"><h4>阶段四 · 架构：能取舍、能带人</h4><p><strong>13 → 14 → 15 → 16</strong>，并回读 <code>../后端架构师/25-架构师软技能与技术领导力.html</code>。目标：技术选型、微前端与组件库治理、ADR 与跨团队推动。</p></div>
 </div>
 <div class="note ok"><strong>与另外两条主线的衔接：</strong>流式交互（09）配合 <code>../后端架构师/11-SSE与WebSocket.html</code>，智能体问答前端配合 <code>../智能体架构师/</code>，安全与权限配合 <code>../后端架构师/19-安全架构与认证授权.html</code>，交付与部署配合 <code>../运维部署安全等保其他/</code>。</div>
 
@@ -265,11 +272,14 @@
 <tr><td>11</td><td><a href="./11-前端可观测性与错误追踪.html">前端可观测性与错误追踪</a></td><td>可观测性</td><td>错误/RUM/链路与告警</td></tr>
 <tr><td>12</td><td><a href="./12-前端测试与质量门禁.html">前端测试与质量门禁</a></td><td>工程与构建</td><td>测试分层与 CI 门禁</td></tr>
 <tr><td>13</td><td><a href="./13-微前端组件库与前端架构设计.html">微前端、组件库与前端架构设计</a></td><td>架构与演进</td><td>边界、设计系统与演进路线</td></tr>
+<tr><td>14</td><td><a href="./14-Node.js与BFF架构.html">Node.js 与 BFF 架构</a></td><td>服务端协作与交付边界</td><td>设计并实现 BFF 与 SSR 服务端</td></tr>
+<tr><td>15</td><td><a href="./15-前端部署交付与边缘发布.html">前端部署交付与边缘发布</a></td><td>服务端协作与交付边界</td><td>可灰度、可回滚、可观测的发布体系</td></tr>
+<tr><td>16</td><td><a href="./16-可访问性与国际化.html">可访问性与国际化</a></td><td>服务端协作与交付边界</td><td>a11y 与 i18n 的规范、组件与门禁</td></tr>
 </table>
 </div>
 <div class="note"><strong>归档专题：</strong><a href="./WebGL-ThreeJS快速学习手册.html">WebGL-ThreeJS 快速学习手册</a>、<a href="./WebGL-最小代码骨架-demo.html">WebGL 最小代码骨架 Demo</a>、<a href="./webgl.html">WebGL 核心概念笔记</a>（图形与 3D 方向，按需查阅）。<a href="../00-全栈学习总导航.html">← 返回总导航</a></div>
 
-<footer>前端架构师学习手册 · 技能地图 · 8 大能力域 · 13 本专题手册</footer>
+<footer>前端架构师学习手册 · 技能地图 · 8 大能力域 · 16 本专题手册</footer>
 </div>
 </body>
 </html>

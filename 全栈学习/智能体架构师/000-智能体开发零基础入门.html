@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>000 · 智能体开发零基础入门｜从第一个大模型请求到第一个 Agent</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">AGENT ARCHITECT · 000 · 零基础第一课</span>
+  <h1>智能体开发零基础入门</h1>
+  <p class="lead">装好了 Python、申请了 API Key，对着文档却不知道第一行该敲什么；好不容易跑通，换句话模型就答非所问；月底一看账单，不知道钱花在哪。这本是<strong>整个智能体目录的第 0 课</strong>：假设你没写过一行 AI 代码，从「大模型到底是什么、怎么发第一个请求、怎么写提示词、怎么调参数」讲起，最后亲手写一个不依赖任何框架的迷你 Agent，让你先看清智能体的本质，再进入 W1–W8 与后面的架构师专项。</p>
+  <div class="pills">
+    <span class="pill pi">前置：Python 编程语法（可选）</span>
+    <span class="pill pg">产出：跑通第一个请求 + 手写第一个 Agent</span>
+    <span class="pill pa">关键词：API Key · Prompt · Token · 消息角色 · 工具调用</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">成长路线</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>一个新手的第一天</h4>
+  <p>小林想做一个「能查订单、能回答问题」的智能助手。他照着教程装了 Python，去平台申请了 API Key，然后把示例代码复制下来一跑：报 <code>401 Invalid API Key</code>；改对了 Key，模型却回了一句和提问无关的话；想让它「记住上一句」，于是把整段聊天史每次都发过去，几轮之后报 <code>context length exceeded</code>；以为「智能体」要上 LangGraph、向量库、一堆框架，越看越懵。</p>
+  <p>这些问题都不是「天赋不够」，而是缺了最底下一层直觉：<strong>大模型本质上是一个「输入文本、按概率续写文本」的函数</strong>，所谓对话、提示词、工具调用、Agent，都是围着这个函数搭起来的。这一章就把这层地基补齐。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>说清大模型、Token、上下文窗口、Prompt、消息角色分别是什么，知道模型能做什么、不能做什么。</li>
+  <li>独立搭好 Python 环境、安全管理 API Key、跑通人生第一个大模型请求并看懂返回结果。</li>
+  <li>写清楚 system / user 提示词，会调 temperature、max_tokens 等常用参数，实现多轮对话与流式输出。</li>
+  <li>不用任何框架，手写「模型决定调工具 → 执行工具 → 把结果喂回模型」的最小 Agent 循环，理解后面所有框架在替你做什么。</li>
+  <li>看懂常见报错、估算 Token 成本，并知道从入门到架构师接下来该按什么顺序学。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：一个「按概率续写文字的函数」，外加一个循环</h2>
+<div class="model">
+  <p>把大模型想成<strong>一位读过海量文本、极擅长「接下一句话」的自动续写员</strong>。你给它一段文字（提示词），它根据统计规律预测最合理的后续文字，一个字一个字往外吐。它<strong>不查数据库、不联网、不会自己算精确账目</strong>，除非你把信息放进提示词，或让它调用外部工具。它「看起来懂」，是因为语言模式学得好，不代表它知道事实——所以会<strong>一本正经地编造（幻觉）</strong>。</p>
+  <ul>
+    <li><strong>Token</strong>：模型读写的文字会被切成小块，叫 token（中文大致一个字到一两个字一块，英文一个词或半个词一块）。模型按输入 + 输出的 token 数计费，也有「上下文窗口」上限（一次能看进去的总 token）。</li>
+    <li><strong>消息角色</strong>：对话不是一句纯文本，而是带角色的数组——<code>system</code>（全局规则，只放一次）、<code>user</code>（用户输入）、<code>assistant</code>（模型回答）。模型每次看到的是<strong>整个数组</strong>，这就是「记忆」的来源。</li>
+    <li><strong>Prompt 工程</strong>：你给的规则、例子、背景越清楚，续写得越靠谱。它不是「魔法咒语」，而是「把任务说清楚 + 给约束 + 给示例」。</li>
+    <li><strong>Agent 是什么</strong>：普通调用是「问一句、答一句」；<strong>Agent 是让模型在答案里输出「我要调用某个工具、参数是这些」，程序执行工具后再把结果喂回模型，反复几轮直到它给出最终答案</strong>。这个「模型决策 → 执行 → 反馈」的循环，就是 Agent 的全部本质。</li>
+  </ul>
+  <pre>从「一次调用」到「一个 Agent」
+
+  ① 普通对话（一次函数调用）
+     [system 规则 + user 问题] ──▶ 大模型 ──▶ 文本回答
+
+  ② 带工具调用的 Agent（一个循环）
+     ┌──────────────────────────────────────────────────────────┐
+     │ [对话历史 + 工具清单] ──▶ 大模型                          │
+     │                              │                          │
+     │              ┌───────────────┴───────────────┐          │
+     │              ▼                               ▼          │
+     │        「直接回答」                  「调用工具: 查订单(ORD1)」│
+     │              │                               │          │
+     │           结束返回                     程序执行真实函数   │
+     │                                              │          │
+     │                              把工具结果追加进对话 ◀──────┘
+     │                              回到循环顶部，让模型继续 ──┐  │
+     └──────────────────────────────────────────────────────┼──┘
+                                                          └──（限最大轮数防死循环）</pre>
+  <p>看懂这张图，你就已经理解了 LangChain、LangGraph、OpenAI Agents SDK 等所有框架的共同内核：<strong>它们只是把这个循环、工具注册、状态保存、错误处理做得更规范</strong>。先手写一遍，再学框架会事半功倍。</p>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>模型 ≠ 数据库，也 ≠ 计算器</h4><p>问它「今天余额多少」它不知道；问「12345×6789」它可能算错。精确数据与计算要交给工具（数据库、代码），模型负责理解和编排。</p></div>
+  <div class="mini"><h4>上下文窗口是硬上限</h4><p>一次请求里 system + 历史 + 问题 + 工具结果 + 输出，全部加起来不能超过模型上限。对话越长越贵、越容易超限，所以要压缩与裁剪（见 W6）。</p></div>
+  <div class="mini"><h4>同一个模型，不同参数不同表现</h4><p>temperature 低更稳定确定，高更有创意；max_tokens 限制输出长度。关键是「按任务调参」，不是记默认值。</p></div>
+  <div class="mini"><h4>OpenAI 兼容协议是通行证</h4><p>DeepSeek、通义、Kimi、本地 Ollama 等大多兼容 OpenAI 的调用格式：只换 <code>base_url</code>、<code>api_key</code>、<code>model</code>，代码几乎不改。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<div class="note ok"><strong>动手顺序：</strong>0.1 装环境 → 0.2 配 Key → 0.3 发第一个请求 → 0.4 写提示词 → 0.5 调参数 → 0.6 多轮对话 → 0.7 流式输出 → 0.8 手写第一个 Agent → 0.9 估算成本 → 0.10 报错速查。每一步都能单独跑通，不要跳步。</div>
+
+<h3>0.1 环境搭建：Python 与虚拟环境</h3>
+<p>用 <strong>Python 3.10 及以上</strong>（终端执行 <code>python3 --version</code> 确认）。为每个项目建一个独立虚拟环境，避免把不同项目的依赖装混：</p>
+<pre><code># 1) 建项目目录并进入
+mkdir my-agent &amp;&amp; cd my-agent
+
+# 2) 创建虚拟环境（Windows 用 python -m venv .venv）
+python3 -m venv .venv
+
+# 3) 激活（macOS/Linux）
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+# 激活后命令行前面会出现 (.venv)，安装的包只进这个目录
+
+# 4) 安装两个核心库
+pip install openai python-dotenv
+
+# 5) 确认安装成功
+python3 -c "import openai; print(openai.__version__)"</code></pre>
+<table>
+<tr><th>概念</th><th>为什么需要</th><th>不做会怎样</th></tr>
+<tr><td>虚拟环境 <code>.venv</code></td><td>每个项目一套依赖，互不污染</td><td>全局 pip 越装越乱，A 项目升级了库把 B 项目弄挂</td></tr>
+<tr><td><code>openai</code> SDK</td><td>封装 HTTP 请求、鉴权、重试、流式解析</td><td>自己拼 JSON、处理 SSE 分片，容易出错</td></tr>
+<tr><td><code>python-dotenv</code></td><td>从 <code>.env</code> 文件读配置，密钥不写进代码</td><td>把 Key 硬编码进 py 文件，一提交 Git 就泄露</td></tr>
+</table>
+
+<h3>0.2 拿到 API Key 并安全保存</h3>
+<ol>
+  <li><strong>申请密钥</strong>：去模型服务商控制台（OpenAI、DeepSeek、阿里通义、月之暗面 Kimi 等，按可用的服务选一个）注册并创建 API Key，通常形如 <code>sk-...</code>；创建后一般只显示一次，立刻保存。也可以先用 <strong>Ollama</strong> 在本地跑开源模型，完全不用 Key、不花钱（见下方）。</li>
+  <li><strong>放进 <code>.env</code> 文件</strong>（和代码同目录，但绝不提交到 Git）：</li>
+</ol>
+<pre><code># .env —— 只放本机/部署环境的配置，加入 .gitignore
+OPENAI_API_KEY=sk-你的真实密钥
+# 用国内兼容服务或本地 Ollama 时，改 base_url 和 model 即可
+OPENAI_BASE_URL=https://api.deepseek.com/v1
+OPENAI_MODEL=deepseek-chat
+# 用 OpenAI 官方时，可删掉上面两行（默认官方地址、默认模型名自行指定）</code></pre>
+<pre><code># .gitignore —— 保证密钥永远不会被提交
+.env
+.venv/
+__pycache__/</code></pre>
+<p><strong>更安全的做法是用环境变量</strong>：<code>export OPENAI_API_KEY="sk-..."</code>（Windows PowerShell 用 <code>$env:OPENAI_API_KEY="sk-..."</code>），代码里用 <code>os.environ</code> 读取，<code>.env</code> 只是本地开发省事的载体。密钥泄露的第一大来源就是「随手截图」和「提交到仓库」，务必小心。</p>
+<div class="note warn"><strong>没有 Key 也能学：</strong>用 <a href="https://ollama.com">Ollama</a> 在本地跑 <code>ollama run qwen2.5:7b</code>，再把 <code>OPENAI_BASE_URL=http://localhost:11434/v1</code>、<code>OPENAI_API_KEY=ollama</code>、<code>OPENAI_MODEL=qwen2.5:7b</code> 填进 <code>.env</code>，下面所有代码一字不改就能跑（首次会下载模型，需要一点时间和磁盘）。</div>
+
+<h3>0.3 第一个程序：三行代码发出请求</h3>
+<p>建 <code>hello_llm.py</code>，先跑通最朴素的一次问答：</p>
+<pre><code>from openai import OpenAI
+from dotenv import load_dotenv
+
+load_dotenv()                      # 把 .env 里的变量加载进环境变量
+client = OpenAI()                  # 自动读 OPENAI_API_KEY 和可选的 OPENAI_BASE_URL
+
+resp = client.chat.completions.create(
+    model="gpt-4o-mini",           # 换成你 .env 里服务商支持的模型名，如 deepseek-chat / qwen2.5:7b
+    messages=[{"role": "user", "content": "用一句话解释什么是人工智能"}],
+)
+print(resp.choices[0].message.content)   # 打印模型回答
+print("本次消耗 token：", resp.usage.total_tokens)  # 输入+输出总数，用于算钱</code></pre>
+<pre><code>python3 hello_llm.py
+# 人工智能是让机器模拟人类学习、推理与决策能力的技术。
+# 本次消耗 token： 38</code></pre>
+<table>
+<tr><th>这一行</th><th>在做什么</th><th>写错会怎样</th></tr>
+<tr><td><code>load_dotenv()</code></td><td>把 <code>.env</code> 读进环境变量，<code>OpenAI()</code> 才能找到 Key</td><td>报 <code>OpenAIError: The api_key client option must be set</code></td></tr>
+<tr><td><code>OpenAI()</code></td><td>创建客户端，自动读 <code>OPENAI_API_KEY</code> / <code>OPENAI_BASE_URL</code></td><td>Key 错报 401，地址错报连接失败</td></tr>
+<tr><td><code>model=...</code></td><td>指定调用哪个模型</td><td>模型名不存在报 404 <code>model not found</code></td></tr>
+<tr><td><code>messages=[...]</code></td><td>发给模型的消息数组，此处只有一条 <code>user</code></td><td>role 拼错或不是数组报 400</td></tr>
+<tr><td><code>resp.choices[0].message.content</code></td><td>从响应里取第一条候选答案的文本</td><td>写成 <code>resp.content</code> 得到 None 或 AttributeError</td></tr>
+</table>
+<p>一次问答就是一个 HTTP 请求：请求体是 <code>model</code> + <code>messages</code> + 若干参数，响应体里 <code>choices[0].message.content</code> 是答案、<code>usage</code> 是计费 token。把它打印出来看看，你就已经「接入大模型」了。</p>
+
+<h3>0.4 写好提示词：system 定规矩，user 提要求</h3>
+<p>只把问题丢给模型，它往往啰嗦、格式乱、语气飘。加一条 <code>system</code> 消息定义全局角色和规则，效果立刻不同：</p>
+<pre><code>messages = [
+    {"role": "system", "content": "你是严谨的技术助手。回答控制在两句话内，先给结论再给理由；不确定就说不知道，不要编造。"},
+    {"role": "user", "content": "HTTP 状态码 429 是什么意思？"},
+]
+resp = client.chat.completions.create(model="gpt-4o-mini", messages=messages)
+print(resp.choices[0].message.content)</code></pre>
+<p><strong>写提示词的四条实用原则</strong>（不用背「提示词工程」的黑话）：</p>
+<ul>
+  <li><strong>给角色与任务</strong>：「你是 XX，负责做 XX」，比「帮我弄一下」清楚得多；</li>
+  <li><strong>给约束</strong>：长度、格式、语气、不能做什么（「不超过 100 字」「只输出 JSON」「不确定就说不知道」）；</li>
+  <li><strong>给示例（few-shot）</strong>：尤其要稳定格式时，给 1~2 组「输入 → 期望输出」，比描述规则更有效；</li>
+  <li><strong>要结构化就用 JSON</strong>：需要程序解析模型输出时，明确要求「只输出符合以下字段的 JSON」，并用代码校验（详见 04）。</li>
+</ul>
+<div class="note"><strong>system 只放一次。</strong>它不是「每轮都要重申的咒语」，而是在会话开头设定规则；多轮对话时把 system 留在 <code>messages[0]</code>，后面不断追加 user / assistant 即可。</div>
+
+<h3>0.5 常用参数：temperature、max_tokens 到底调什么</h3>
+<pre><code>resp = client.chat.completions.create(
+    model="gpt-4o-mini",
+    messages=messages,
+    temperature=0.2,     # 0~2：越低越稳定确定，越高越发散有创意
+    max_tokens=300,      # 最多生成多少输出 token，防长篇大论和账单失控
+    top_p=0.9,           # 核采样，一般与 temperature 调一个即可，不必都动
+    # stream=True,       # 打开流式，见 0.7
+)</code></pre>
+<table>
+<tr><th>参数</th><th>作用</th><th>怎么选 / 调错会怎样</th></tr>
+<tr><td><code>model</code></td><td>选哪个模型</td><td>难任务用强模型、简单分类用便宜模型；名字写错 404</td></tr>
+<tr><td><code>temperature</code></td><td>随机性</td><td>抽取、分类、代码、客服用 0~0.3；头脑风暴、创意写作用 0.7~1；太高会胡说</td></tr>
+<tr><td><code>max_tokens</code></td><td>输出长度上限</td><td>按业务需要设；太小回答被截断（<code>finish_reason="length"</code>），太大成本高</td></tr>
+<tr><td><code>top_p</code></td><td>候选词概率阈值</td><td>通常与 temperature 二选一调节，别两个一起乱拧</td></tr>
+<tr><td><code>stream</code></td><td>是否逐块返回</td><td>聊天/AI 问答设 True 让用户边看边出；批量离线处理设 False 更简单</td></tr>
+</table>
+
+<h3>0.6 多轮对话：把历史装进 messages</h3>
+<p>模型本身<strong>没有记忆</strong>。「记住上一句」的真相是：每轮请求都把之前的对话一起发过去。手写一个小循环：</p>
+<pre><code>SYSTEM = "你是简洁的 Python 助手，回答不超过两句话。"
+messages = [{"role": "system", "content": SYSTEM}]
+
+while True:
+    user_text = input("你：").strip()
+    if not user_text or user_text == "退出":
+        break
+    messages.append({"role": "user", "content": user_text})         # 1) 追加本轮提问
+    resp = client.chat.completions.create(
+        model="gpt-4o-mini", messages=messages, temperature=0.2, max_tokens=200)
+    answer = resp.choices[0].message.content
+    messages.append({"role": "assistant", "content": answer})       # 2) 追加模型回答
+    print("助手：", answer)
+    # 3) 注意：历史会越来越长，真实项目要裁剪/摘要，见 W6</code></pre>
+<p>试一轮：「我叫小林」→「我叫什么？」模型能答出「小林」，不是因为它记住了，而是因为第二条请求里带着第一轮的 user 和 assistant。 膨胀的 token 数随轮次增长，所以长对话必须做<strong>历史裁剪或摘要压缩</strong>（W6 专讲）。</p>
+
+<h3>0.7 流式输出：让回答一个字一个字出现</h3>
+<p>非流式要等整段生成完才返回，长回答像「卡住」。设 <code>stream=True</code>，服务端逐块推送增量：</p>
+<pre><code>stream = client.chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[{"role": "user", "content": "用三句话介绍 RAG"}],
+    stream=True,
+)
+for chunk in stream:
+    if not chunk.choices:              # 末块可能只带 usage，没有 choices
+        continue
+    delta = chunk.choices[0].delta     # 流式是增量 delta，不是非流式的 message
+    if delta.content:
+        print(delta.content, end="", flush=True)
+print()</code></pre>
+<p>记住两个区别：流式取 <code>chunk.choices[0].delta.content</code>，非流式取 <code>resp.choices[0].message.content</code>；流式返回的是<strong>片段</strong>，要自己拼接。前端怎么接收这种流，见 <code>../前端架构师/09-流式交互与实时前端.html</code> 和 W8。</p>
+
+<h3>0.8 第一个真正的 Agent：不用框架，手写工具调用循环</h3>
+<p>现在把「大模型 + 一个真实函数」组合起来，做出你的第一个 Agent。给它一个查订单的工具，让它自己决定什么时候调：</p>
+<pre><code>import json
+from openai import OpenAI
+from dotenv import load_dotenv
+load_dotenv()
+client = OpenAI()
+
+# ① 一个真实的业务函数（这里用假数据代替数据库）
+def query_order(order_no: str) -&gt; dict:
+    fake_db = {"ORD1001": {"status": "已支付", "amount": 199.0},
+               "ORD1002": {"status": "待支付", "amount": 88.5}}
+    return fake_db.get(order_no, {"error": "订单不存在"})
+
+# ② 用 JSON Schema 告诉模型「有哪些工具、参数长什么样」
+TOOLS = [{
+    "type": "function",
+    "function": {
+        "name": "query_order",
+        "description": "根据订单号查询订单状态和金额",
+        "parameters": {
+            "type": "object",
+            "properties": {"order_no": {"type": "string", "description": "订单号，如 ORD1001"}},
+            "required": ["order_no"],
+        },
+    },
+}]
+
+def run_agent(question: str, max_rounds: int = 5) -&gt; str:
+    messages = [
+        {"role": "system", "content": "你是订单助手。需要订单信息时调用 query_order 工具，不要凭空编造。"},
+        {"role": "user", "content": question},
+    ]
+    for _ in range(max_rounds):                     # 限制轮数，防死循环烧钱
+        resp = client.chat.completions.create(
+            model="gpt-4o-mini", messages=messages, tools=TOOLS, temperature=0)
+        msg = resp.choices[0].message
+        messages.append(msg)                        # 把模型的这一轮输出记进历史
+        if not msg.tool_calls:                      # 模型不再要工具 → 给出最终答案
+            return msg.content
+        for call in msg.tool_calls:                 # 模型要求调用工具
+            args = json.loads(call.function.arguments)
+            print(f"[调用工具] {call.function.name}({args})")
+            result = query_order(**args)            # ③ 程序执行真实函数
+            messages.append({                       # ④ 把工具结果作为 tool 消息喂回模型
+                "role": "tool",
+                "tool_call_id": call.id,
+                "content": json.dumps(result, ensure_ascii=False),
+            })
+    return "超出最大轮次，请重试"
+
+print(run_agent("帮我查一下 ORD1001 的状态和金额"))
+# [调用工具] query_order({'order_no': 'ORD1001'})
+# 订单 ORD1001 的状态是已支付，金额为 199.0 元。
+</code></pre>
+<table>
+<tr><th>步骤</th><th>发生了什么</th><th>为什么必须这样</th></tr>
+<tr><td>① 定义真实函数</td><td><code>query_order</code> 查数据库/接口</td><td>模型不碰数据库，精确数据只能由代码取</td></tr>
+<tr><td>② 声明工具 schema</td><td><code>tools=TOOLS</code> 告诉模型工具名、用途、参数</td><td>模型靠 description 和参数说明决定调不调、怎么传参</td></tr>
+<tr><td>③ 执行 <code>tool_calls</code></td><td>模型输出「要调 query_order，参数 ORD1001」，程序执行</td><td>模型只提出意图，真正执行由可信代码完成（安全边界）</td></tr>
+<tr><td>④ 结果回填</td><td>以 <code>role: "tool"</code> + <code>tool_call_id</code> 追加</td><td>id 对不上会报错；模型靠它把结果和那次调用对应起来</td></tr>
+<tr><td>⑤ 循环 + 上限</td><td>反复直到没有 <code>tool_calls</code> 或到 <code>max_rounds</code></td><td>多轮工具协作需要循环；上限防止模型反复调用烧光账单</td></tr>
+</table>
+<p><strong>恭喜，你已经写出了一个 Agent。</strong>后面的 W2（工具调用）、W3（手写 ReAct 循环）、W4（LangGraph 编排）无非是把上面这段循环做得更健壮：多工具注册、错误纠正、并行、状态持久化、流式与审批。带着这段手写代码去读它们，会非常顺。</p>
+
+<h3>0.9 Token 与成本：心里有本账</h3>
+<ul>
+  <li><strong>计费 = 输入 token × 输入单价 + 输出 token × 输出单价</strong>，通常输出比输入贵；每次请求把 <code>resp.usage</code> 记下来就能算钱。</li>
+  <li><strong>粗略直觉</strong>：中文约 1~1.5 字 ≈ 1 token，英文约 4 个字符 ≈ 1 token；一段 1000 字中文提示约 700~1000 token。详费用以服务商单价为准。</li>
+  <li><strong>省钱的四个抓手</strong>：system 和提示词别啰嗦；对话历史做裁剪/摘要（W6）；简单任务路由到便宜模型（04）；缓存高频且不变的结果。</li>
+  <li><strong>防意外</strong>：设 <code>max_tokens</code>、循环设 <code>max_rounds</code>、账户设消费上限与告警（见 07）。新手最常踩的「一晚上烧光额度」，几乎都是无上限循环或死循环重试。</li>
+</ul>
+
+<h3>0.10 新人常见报错速查</h3>
+<table>
+<tr><th>报错 / 现象</th><th>最可能的原因与处理</th></tr>
+<tr><td><code>401 Invalid API Key</code></td><td>Key 错、没生效、或用兼容 Key 配了官方地址；核对 <code>OPENAI_API_KEY</code> 与 <code>OPENAI_BASE_URL</code></td></tr>
+<tr><td><code>404 model not found</code></td><td><code>model</code> 名字不是该服务商支持的；列出可用模型名改正</td></tr>
+<tr><td><code>429 rate limit exceeded</code></td><td>触发限流；退避重试、降并发、检查账户额度（见 W1、04）</td></tr>
+<tr><td><code>APIConnectionError</code> / 超时</td><td>网络/代理/DNS 问题，或 <code>base_url</code> 写错；设置 <code>timeout</code> 并重试</td></tr>
+<tr><td><code>context length exceeded</code></td><td>输入历史 + 输出超过窗口；裁剪历史、摘要压缩、减小 max_tokens（见 W6）</td></tr>
+<tr><td>回答被截断</td><td><code>max_tokens</code> 太小，<code>finish_reason="length"</code>；调大或让模型精简</td></tr>
+<tr><td>取到 <code>None</code> / <code>AttributeError</code></td><td>流式用了 <code>message.content</code>（应为 <code>delta.content</code>），或没判断 <code>chunk.choices</code> 为空</td></tr>
+<tr><td>模型答非所问 / 编造事实</td><td>提示词不清或缺约束；补 system 规则、给示例、把事实放进提示词或改成工具查询</td></tr>
+<tr><td>工具调用报 <code>tool_call_id</code> 相关错误</td><td>回填工具结果的 <code>role:"tool"</code> 消息缺 <code>tool_call_id</code> 或没和 <code>msg.tool_calls</code> 一一对应</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+<h4>现场一：把 API Key 写进代码，提交到仓库后被吊销</h4>
+<p><span class="stage">现象</span>新手把 <code>client = OpenAI(api_key="sk-...")</code> 直接写在 <code>hello_llm.py</code> 里，推到 GitHub 后几分钟密钥就被平台扫描吊销，账户还产生了异常调用。</p>
+<p><span class="stage">原因</span>密钥属于环境配置，不属于源码；公开仓库有自动化扫描器专门盯 <code>sk-</code> 这类特征，泄露几乎立刻被利用。</p>
+<p><span class="stage">修复</span>密钥只放环境变量或 <code>.env</code>（且 <code>.env</code> 加入 <code>.gitignore</code>），代码用 <code>OpenAI()</code> 自动读取；CI/服务器用密钥管理服务注入（见 03、07）；一旦泄露，<strong>立刻在控制台吊销并重新生成</strong>，并核对账单。</p>
+</div>
+<div class="debug">
+<h4>现场二：每轮都把全部历史塞进去，几轮后超限又烧钱</h4>
+<p><span class="stage">现象</span>多轮对话跑到第 20 轮报 <code>context length exceeded</code>，账单也远超预期。</p>
+<p><span class="stage">原因</span>每次请求都把完整历史重发一遍：token 消耗随轮次呈平方级增长（第 n 轮要发前 n 轮的全部内容），既撞窗口上限又成倍计费。</p>
+<p><span class="stage">修复</span>只保留最近 N 轮 + system；更早的对话做摘要压缩成一条 system/assistant 消息；超过阈值开新会话或滑动窗口裁剪；每次打印 <code>usage.total_tokens</code> 监控增长（详见 W6）。</p>
+</div>
+<div class="debug">
+<h4>现场三：Agent 反复调用工具停不下来</h4>
+<p><span class="stage">现象</span>手写 Agent 跑起来后不停调用 <code>query_order</code>，一轮接一轮，直到报错或账单飙升。</p>
+<p><span class="stage">原因</span>工具返回的是「订单不存在」时，模型反复尝试不同订单号或重复调用；循环没有最大轮数上限，也没有「相同调用直接终止」的判断。</p>
+<p><span class="stage">修复</span>循环强制 <code>max_rounds</code> 上限并记录每一轮日志；给工具返回明确的结构化错误；对重复的工具调用去重；必要时让模型在失败 N 次后转人工/拒答（见 01 的循环终止性与 07 的成本预算）。</p>
+</div>
+
+<h2 id="terms">五、名词对照：它到底解决什么问题</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">大模型 LLM</span></td><td>以为它能自己查数据、算账，结果幻觉连篇</td><td>理解、生成、分类、编排决策</td><td>当成数据库或计算器；精确能力必须交给工具</td></tr>
+<tr><td><span class="term">Token</span></td><td>无法估算成本和窗口占用</td><td>计费、上下文预算、限流</td><td>以为 1 token = 1 汉字；实际中文约 1~1.5 字/token</td></tr>
+<tr><td><span class="term">上下文窗口</span></td><td>长对话突然超限</td><td>设计历史裁剪与摘要</td><td>以为模型「记在心里」，其实每次都要把历史传进去</td></tr>
+<tr><td><span class="term">Prompt / system / user / assistant</span></td><td>模型回答飘、格式乱、失忆</td><td>所有调用</td><td>把 system 每轮重复发；或只发 user 丢掉历史</td></tr>
+<tr><td><span class="term">temperature / max_tokens</span></td><td>输出忽长忽短、要稳定时不稳、账单失控</td><td>按任务调参与限长</td><td>把 temperature 当「准确度」旋钮</td></tr>
+<tr><td><span class="term">API Key / Base URL</span></td><td>401、接错服务商或密钥泄露</td><td>接入任意 OpenAI 兼容服务</td><td>把 Key 写进源码；换服务商以为要重写代码</td></tr>
+<tr><td><span class="term">流式 stream / delta</span></td><td>长回答像卡死，或解析流时崩溃</td><td>聊天、AI 逐字输出</td><td>流式还去读 <code>message.content</code> 而非 <code>delta.content</code></td></tr>
+<tr><td><span class="term">Tool Calling / Function Calling</span></td><td>模型无法接触真实数据与系统</td><td>查库、下单、调外部 API</td><td>以为模型真的执行了函数；执行永远由我们的代码完成</td></tr>
+<tr><td><span class="term">Agent</span></td><td>把「多轮聊天」误当智能体</td><td>需要自主决策、多步调用工具的任务</td><td>以为必须上框架；本质就是「模型决策 + 工具执行」的循环</td></tr>
+<tr><td><span class="term">幻觉 Hallucination</span></td><td>把编造的答案当事实用于业务</td><td>要求准确性的场景必须核验</td><td>以为加一句「别编造」就根治；要靠工具与引用 + 评测</td></tr>
+</table>
+
+<h2 id="architect">六、从新手到智能体架构师：路线与取舍</h2>
+<h3>6.1 把这本第 0 课放进完整路线</h3>
+<pre><code>第 0 层 · 能跑起来（你现在在这里）
+  Python 语法(可选) → 000 本课：第一个请求 + 手写第一个 Agent
+
+第 1 层 · 打基础（Agent W1–W8 + 基础手册）
+  W1 对话协议/流式/重试 → W2 工具调用 → W3 手写 Agent 循环 → W4 框架与 LangGraph
+  → W5 向量库与 RAG → W6 记忆与上下文压缩 → W7 多 Agent → W8 工程化落地
+  并行参考：Python 编程语法 / Python 常用库 / LangChain 与 Embedding
+
+第 2 层 · 工程化专项（01–09，向架构师进阶）
+  01/02 LangGraph 编排与恢复 → 03 FastAPI 生产服务 → 04 模型与工具工程化
+  → 05 RAG 知识库工程 → 06 效果评测 → 07 安全审计与成本 → 08 MCP → 09 平台架构
+
+第 3 层 · 横向支撑（另两条主线与运维目录）
+  后端 19 安全 / 21 DDD / 25 领导力；前端 09 流式交互；运维部署安全等保其他</code></pre>
+<h3>6.2 几个从第一天就该建立的架构直觉</h3>
+<ul>
+  <li><strong>信任边界</strong>：模型输出和用户输入一样「不可信」，精确计算、权限判断、写操作必须由确定性代码裁决（见 04、07）。</li>
+  <li><strong>成本是一等约束</strong>：每个循环有上限、每次调用记 usage、按任务路由模型，别等账单出来才管。</li>
+  <li><strong>可评测才可迭代</strong>：改提示词/换模型要靠固定评测集对比，而不是「感觉更好」（见 06）。</li>
+  <li><strong>先手写、再上框架</strong>：理解 0.8 的循环后，LangGraph 的「图、状态、检查点」才不会变成黑盒。</li>
+</ul>
+<h3>6.3 模型与部署方式的取舍</h3>
+<table>
+<tr><th>方案</th><th>适用</th><th>代价</th></tr>
+<tr><td>云端 API（OpenAI / DeepSeek / 通义等）</td><td>快速起步、效果强、免运维</td><td>按 token 付费、数据出域需合规评估、依赖网络</td></tr>
+<tr><td>本地 Ollama 开源模型</td><td>零成本学习、数据不出内网、离线</td><td>需显卡/算力，小模型效果弱于顶级云端模型</td></tr>
+<tr><td>云端 + 本地混合路由</td><td>简单任务本地、难任务云端，兼顾成本与效果</td><td>需要路由与评测体系（见 04、06）</td></tr>
+</table>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜写一个有规矩的翻译助手</strong> 要求：把中文翻成英文，只输出译文、不加解释，术语表固定（「订单」→ order，「库存」→ inventory）。请写出 system 消息与调用代码，并说明为什么术语表放 system 比每次塞进 user 好。</div>
+<div class="answer"><strong>参考答案：</strong>
+<pre><code>SYSTEM = """你是专业翻译。把用户的中文翻成英文，只输出译文，不要解释、不要加引号。
+术语必须固定：订单=order，库存=inventory。"""
+resp = client.chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[{"role": "system", "content": SYSTEM},
+              {"role": "user", "content": "订单创建后要扣减库存"}],
+    temperature=0, max_tokens=100)
+print(resp.choices[0].message.content)
+# 预期：Inventory is deducted after the order is created.</code></pre>
+system 只放一次、对所有轮次生效，且和用户输入隔离，不会被用户一句话冲掉；放 user 里则每轮都要重复、还会混入待翻译文本造成干扰。temperature=0 让输出更稳定确定。</div>
+
+<div class="exercise"><strong>题 2｜给多轮对话加历史裁剪</strong> 在 0.6 的循环里，如何保证对话历史不超过最近 6 条消息（含 system）且 token 不失控？</div>
+<div class="answer"><strong>参考答案：</strong>每轮追加 user / assistant 后做滑动窗口裁剪：<code>messages = [messages[0]] + messages[-5:]</code>（保留 system + 最近 5 条对话消息），这样数组长度恒不超过 6；同时设 <code>max_tokens</code> 限制输出、每轮打印 <code>usage.total_tokens</code> 观察趋势。更精细的做法是「保留 system + 最近 N 轮 + 更早内容的摘要」（见 W6）。注意裁剪要保留 user/assistant 成对出现，避免把一条 assistant 回应单独留下造成上下文断裂，也别在工具调用场景中把 tool 消息和对应的 assistant 拆散（否则报 tool_call_id 错误）。</div>
+
+<div class="exercise"><strong>题 3｜给 0.8 的 Agent 加第二个工具并加防护</strong> 增加「查询库存」工具 <code>query_stock(sku_id)</code>，并说明至少两处防护，防止 Agent 异常烧钱或越权。</div>
+<div class="answer"><strong>参考答案：</strong>在 <code>TOOLS</code> 里追加 <code>query_stock</code> 的 schema（name/description/parameters），在循环里按 <code>call.function.name</code> 分发到 <code>query_order</code> 或 <code>query_stock</code>，把结果同样以 <code>role:"tool"</code> + <code>tool_call_id</code> 回填。防护：① <code>max_rounds</code> 上限 + 记录每轮 token，超限终止并告警（防循环烧钱）；② 工具执行层做参数校验与权限检查（如只能查当前租户的订单、写操作需审批），模型只提意图、不握权限（见 07）；③ 对相同「工具+参数」的重复调用去重；④ 单次 <code>max_tokens</code> 与账户消费上限兜底。这些正是后续 04、07 会系统化展开的工程能力。</div>
+
+<h2 id="check">八、自检：你能用自己的话解释吗</h2>
+<ul>
+  <li>为什么 <code>system</code> 消息只放一次？多轮对话「记住上一句」的本质是什么？</li>
+  <li>Token 和上下文窗口分别是什么？为什么长对话会既超限又变贵？</li>
+  <li>temperature 和 max_tokens 各控制什么？为什么抽取类任务要把 temperature 调低？</li>
+  <li>流式和非流式取模型答案的代码有什么不同？为什么会读到 <code>None</code>？</li>
+  <li>用一句话说清「Agent 和普通大模型调用的区别」，并指出 0.8 代码里哪几行体现了「模型只决策、代码才执行」。</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>你已经能发请求、写提示词、调参数、手写 Agent 循环了。接下来按这条线继续：<a href="./Agent-W1-学习手册.html">W1 · 大模型 API 与对话协议</a> 把流式、重试、错误分类做得更工程化；<a href="./Agent-W2-学习手册.html">W2 · 工具调用</a> 与 <a href="./Agent-W3-学习手册.html">W3 · 手写 Agent 循环</a> 深化你 0.8 写的那个循环；想补 Python 基础看 <a href="./Python编程语法学习手册.html">Python 编程语法</a>，想系统学框架看 <a href="./LangChain与Embedding学习手册.html">LangChain 与 Embedding</a>；全部路径见 <a href="./00-智能体架构师技能地图.html">智能体架构师技能地图</a>。等跑通几个小项目后，再进入 <a href="./01-LangGraph图编排与状态管理.html">01 LangGraph 工程化专项</a>，逐步走向架构师。</p>
+
+<footer>智能体架构师学习手册 · 000/零基础第一课 · 智能体开发零基础入门</footer>
+</div>
+</body>
+</html>

@@ -11,8 +11,9 @@
 <header>
 <span class="tag">BACKEND ARCHITECT · 03</span>
 <h1>Java 并发与 JVM</h1>
-<p class="lead">晚高峰订单服务 CPU 只有 35%，接口却大面积超时，日志里刷着 RejectedExecutionException；另一台实例每 30 秒停顿 1.8 秒——根因在线程池和堆里，不在 MySQL。</p>
+<p class="lead">晚高峰订单服务 CPU 只有 35%，接口却大面积超时，日志里刷着 RejectedExecutionException；另一台实例每 30 秒停顿 1.8 秒——根因在线程池和堆里，不在 MySQL。如果你是刚入行的 Java 程序员，别急：<strong>「三、从零跑通」的 0 节从「怎么创建一个线程、synchronized 怎么写、堆和栈是什么」讲起</strong>，先用能跑通的最小代码建立直觉，再进入 1~3 节的实战和后面的 AQS、JMM、GC 与容量预算。</p>
 <div class="pills">
+<span class="pill pi">零基础起步 · 线程/锁/线程池/JVM 内存</span>
 <span class="pill pi">线程池 · 队列 · 拒绝策略</span>
 <span class="pill pi">JMM · 锁 · CAS · AQS</span>
 <span class="pill pi">ThreadLocal · CompletableFuture</span>
@@ -96,7 +97,255 @@
 <p><code>ThreadLocal</code> 的前提是「线程用完会结束」。Tomcat 的线程被反复复用，<code>ThreadLocalMap</code> 的 Entry 是「key 弱引用、value 强引用」：key 被 GC 后 Entry 变成 key=null，value 却仍被线程强引用，直到线程结束或有人 <code>remove()</code>——这就是「看起来没人引用它，堆却降不下来」。规则只有一条：<strong><code>set()</code> 之后必须在 <code>finally</code> 里 <code>remove()</code></strong>，也不要往里放大对象。<code>CompletableFuture.supplyAsync(task)</code> 不传线程池时用 <code>ForkJoinPool.commonPool()</code>，并行度只有 CPU 核数减一；在里面做阻塞 IO，几个慢调用就能把整个 JVM 的并行流卡死。<strong>阻塞调用一律显式传业务线程池</strong>；组合远程调用用 <code>orTimeout</code> / <code>completeOnTimeout</code>，总耗时从「串行之和」变成「最慢那个」。</p>
 
 <h2 id="walk">三、从零跑通</h2>
-<h3>一个有界线程池、有超时编排、有上下文清理的聚合服务</h3>
+<div class="note ok"><strong>阅读路线：</strong>刚入行请从 <strong>0. 新人起步</strong> 开始，把「建线程 → 复现并发 bug → 加锁 → 用线程池 → 认识堆和栈」亲手跑一遍；有基础后直接看 1~3 节的聚合服务实战与线上取证，再回头读「二、心智模型」理解 JMM、AQS 与 GC 的原理。</div>
+
+<h3>0. 新人起步：从第一个线程到 JVM 内存</h3>
+<p>这一节不讲架构取舍，只做一件事：<strong>用最短、能直接运行的代码，把「并发」和「JVM」这两个词变成你亲眼见过的现象</strong>。所有示例基于 JDK 17，用一个普通 <code>main</code> 方法就能跑，不需要 Spring、不需要数据库。</p>
+
+<h4>0.1 线程是什么：进程、线程与三种创建方式</h4>
+<ul>
+  <li><strong>进程</strong>是一次程序运行的实例，有独立的内存空间；一个进程里可以跑多个线程，<strong>线程共享进程的内存，但各自有独立的栈和程序计数器</strong>。Java 程序从 <code>main</code> 线程开始，Tomcat 收到请求也是分配线程来处理。</li>
+  <li><strong>为什么要多线程</strong>：等网络、等磁盘时，线程可以挂起让 CPU 去干别的，提高吞吐；代价是多个线程同时读写同一份数据会打架，且线程太多会耗内存、抢 CPU。</li>
+</ul>
+<p>创建线程有三种方式，代码都能直接跑：</p>
+<pre><code>public class ThreadCreateDemo {
+    // 方式一：继承 Thread 类
+    static class MyThread extends Thread {
+        @Override public void run() {
+            System.out.println("方式一：" + Thread.currentThread().getName());
+        }
+    }
+    // 方式二：实现 Runnable 接口（推荐：任务与线程解耦，还能继续继承别的类）
+    static class MyTask implements Runnable {
+        @Override public void run() {
+            System.out.println("方式二：" + Thread.currentThread().getName());
+        }
+    }
+    public static void main(String[] args) throws Exception {
+        new MyThread().start();                                   // 方式一
+        new Thread(new MyTask(), "worker-1").start();             // 方式二
+        new Thread(() -&gt; System.out.println("方式二 lambda：" + Thread.currentThread().getName())).start();
+
+        // 方式三：Callable + Future —— 有返回值、能抛异常
+        var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+        java.util.concurrent.Future&lt;Integer&gt; future = executor.submit(() -&gt; {
+            int sum = 0;
+            for (int i = 1; i &lt;= 100; i++) sum += i;
+            return sum;
+        });
+        System.out.println("方式三结果：" + future.get());          // get() 阻塞等待结果 → 5050
+        executor.shutdown();
+    }
+}</code></pre>
+<table>
+<tr><th>要点</th><th>说明</th><th>新手常踩的坑</th></tr>
+<tr><td><code>start()</code> vs <code>run()</code></td><td><code>start()</code> 会新建一个线程再执行 <code>run()</code>；直接调 <code>run()</code> 只是普通方法调用，仍在当前线程同步执行</td><td>写了 <code>t.run()</code> 却奇怪「怎么没有并发效果」</td></tr>
+<tr><td>Runnable vs Callable</td><td>Runnable 的 <code>run()</code> 无返回值、不能抛受检异常；Callable 的 <code>call()</code> 有返回值、可抛异常，配合 Future 拿结果</td><td>需要返回结果却用 Runnable，只能靠共享变量往外传</td></tr>
+<tr><td>线程状态</td><td>NEW（新建）→ RUNNABLE（可运行）→ BLOCKED（等锁）/ WAITING / TIMED_WAITING（等待）→ TERMINATED（结束）</td><td>把「等 I/O」误认为线程状态；Java 线程等 socket 仍显示为 RUNNABLE</td></tr>
+<tr><td>常用方法</td><td><code>sleep(ms)</code> 睡一会儿（不释放锁）；<code>join()</code> 等目标线程结束；<code>interrupt()</code> 协作式请求中断，配合 <code>isInterrupted()</code> 或 InterruptedException 退出循环</td><td>以为 <code>interrupt()</code> 能强行杀线程；它只是发信号，线程得自己配合退出</td></tr>
+<tr><td>守护线程</td><td><code>setDaemon(true)</code>，所有非守护线程结束时 JVM 直接退出，不等它</td><td>把核心业务放守护线程，主线程一结束任务就被腰斩</td></tr>
+</table>
+
+<h4>0.2 第一个并发 Bug：亲眼看见 i++ 丢更新</h4>
+<p>并发最经典的问题不是「语法错」，而是「单线程对、多线程错」。把下面代码跑起来，期望结果是 100000，实际几乎每次都偏小：</p>
+<pre><code>public class RaceDemo {
+    static class Counter {
+        int count = 0;
+        void inc() { count++; }        // 看起来是一行，其实是三步：读 count → 加 1 → 写回
+    }
+    public static void main(String[] args) throws Exception {
+        Counter c = new Counter();
+        int threads = 10, perThread = 10_000;
+        Thread[] ts = new Thread[threads];
+        for (int i = 0; i &lt; threads; i++) {
+            ts[i] = new Thread(() -&gt; { for (int j = 0; j &lt; perThread; j++) c.inc(); });
+            ts[i].start();
+        }
+        for (Thread t : ts) t.join();  // 等 10 个线程全部跑完再读
+        System.out.println("期望 100000，实际 " + c.count);   // 往往是 6xxxx ~ 9xxxx
+    }
+}</code></pre>
+<p><strong>为什么会少？</strong><code>count++</code> 不是原子操作：线程 A 读到 100，线程 B 也读到 100，各自加 1 写回 101——两次加法只增加了一次。这就是<strong>原子性</strong>问题。此外，一个线程改了 <code>count</code> 还没写回主内存，另一个线程可能一直读到旧值，这是<strong>可见性</strong>问题；编译器和 CPU 还可能重排指令，带来<strong>有序性</strong>问题。后面所有的锁、volatile、CAS 都是围绕这三件事展开的。</p>
+<p>最小修复：给 <code>inc()</code> 加 <code>synchronized</code>，或用 <code>AtomicInteger</code>：</p>
+<pre><code>// 修复一：synchronized 保证同一时刻只有一个线程进入，且退出时把修改刷回主内存
+synchronized void inc() { count++; }
+
+// 修复二：AtomicInteger 用 CAS 无锁实现原子自增（高并发下通常比 synchronized 更快）
+java.util.concurrent.atomic.AtomicInteger atomic = new AtomicInteger();
+void inc() { atomic.incrementAndGet(); }</code></pre>
+
+<h4>0.3 synchronized 与 volatile：最基础的两把锁与一个关键字</h4>
+<p><strong>synchronized 的三种用法</strong>（锁的是「对象」，不是代码本身）：</p>
+<pre><code>public class SyncDemo {
+    private int a, b;
+
+    // 1) 修饰实例方法：锁住当前对象 this
+    public synchronized void inc() { a++; b++; }
+
+    // 2) 修饰代码块：锁住指定对象，粒度更小、性能更好
+    public void add() {
+        // ... 不需要同步的准备工作
+        synchronized (this) { a++; b++; }
+    }
+
+    // 3) 修饰静态方法：锁住这个类本身（SyncDemo.class），对所有实例生效
+    public static synchronized void staticInc() { /* ... */ }
+}</code></pre>
+<ul>
+  <li><strong>互斥</strong>：同一个锁，同一时刻只能有一个线程进入同步块；</li>
+  <li><strong>可见性</strong>：进入时读主内存最新值，退出时把修改刷新回主内存；</li>
+  <li><strong>可重入</strong>：一个线程拿到锁后，可以再次进入同一把锁的其他同步方法（不会因为自己持有就死锁）；</li>
+  <li><strong>注意锁对象</strong>：不要锁 <code>String</code> 字面量、包装类常量或可能被外部访问的对象，否则别人也锁它就会互相阻塞甚至死锁；实践中常锁 <code>private final Object lock = new Object();</code>。</li>
+</ul>
+<p><strong>volatile 只做两件事，且不做第三件</strong>：保证<strong>可见性</strong>（写入立刻刷到主内存，读取前先从主内存拿）、禁止<strong>指令重排</strong>；<strong>它不保证原子性</strong>，所以 <code>volatile int count; count++;</code> 依然会丢更新。它最适合「一个线程改状态、其他线程读状态」的标志位：</p>
+<pre><code>class Worker implements Runnable {
+    private volatile boolean running = true;     // .stop() 后，工作线程能立刻看到最新值
+    public void stop() { running = false; }
+    @Override public void run() {
+        while (running) { /* 干活 */ }
+    }
+}</code></pre>
+<div class="note"><strong>初学者判断口诀：</strong>只是「一个写、多个读」的状态开关 → <code>volatile</code>；「读-改-写」或要保护多个字段的一致性（如 <code>a++</code> 且 <code>b++</code> 必须一起变）→ <code>synchronized</code> 或锁；需要超时抢锁、可中断、公平性 → <code>ReentrantLock</code>。</div>
+
+<h4>0.4 ReentrantLock、原子类与 CAS：更灵活的工具</h4>
+<pre><code>// ReentrantLock：功能比 synchronized 多（tryLock 超时、可中断、公平锁、多个 Condition）
+// 必须手动加锁/解锁，且 unlock 一定放 finally，否则异常时锁永远不释放
+private final java.util.concurrent.locks.ReentrantLock lock =
+        new java.util.concurrent.locks.ReentrantLock();
+public void transfer() {
+    lock.lock();
+    try {
+        // 临界区：同一时刻只有一个线程能执行
+    } finally {
+        lock.unlock();
+    }
+}
+// 尝试 1 秒内抢锁，抢不到就放弃，不一直阻塞
+if (lock.tryLock(1, TimeUnit.SECONDS)) {
+    try { /* ... */ } finally { lock.unlock(); }
+}
+
+// 原子类：无锁的原子操作，适合单纯计数
+AtomicInteger n = new AtomicInteger();
+n.incrementAndGet();            // 原子 +1
+n.compareAndSet(5, 6);          // CAS：如果当前是 5 就改成 6，否则返回 false
+// 高并发计数（如 QPS 统计）优先 LongAdder：分段累加，竞争比 AtomicInteger 小得多
+LongAdder adder = new LongAdder();
+adder.increment();
+long total = adder.sum();</code></pre>
+<p><strong>CAS（Compare And Swap）</strong> 可以理解成「乐观锁」：改值前先看一眼「现在是不是我以为的旧值 A」，是就改成 B，不是就重读重试，全程不加锁。原子类底层就是它。它的代价是竞争激烈时反复重试吃 CPU，以及经典的 <strong>ABA 问题</strong>（值从 A 变 B 又变回 A，CAS 误以为没变过，需要版本号或 <code>AtomicStampedReference</code> 解决）。</p>
+
+<h4>0.5 线程池从零：为什么用、参数怎么填、坑在哪</h4>
+<p>每来一个请求就 <code>new Thread()</code>，线程创建销毁有开销、数量还会随流量无限涨把机器拖垮。线程池<strong>复用固定数量的线程、把任务排队、超量时可控拒绝</strong>。核心是 <code>ThreadPoolExecutor</code> 的 7 个参数，先逐个认识：</p>
+<table>
+<tr><th>参数</th><th>大白话</th><th>新手怎么设</th></tr>
+<tr><td><code>corePoolSize</code></td><td>常驻员工数</td><td>按「每秒任务数 × 单任务耗时」估（Little's Law）</td></tr>
+<tr><td><code>maximumPoolSize</code></td><td>队列满了才招的临时工上限</td><td>给下游变慢留余量，注意<strong>先入队、后扩容</strong></td></tr>
+<tr><td><code>keepAliveTime</code></td><td>临时工闲多久被回收</td><td>几十秒即可</td></tr>
+<tr><td><code>workQueue</code></td><td>等位区（任务队列）</td><td><strong>一定要有界</strong>，如 <code>new ArrayBlockingQueue&lt;&gt;(200)</code></td></tr>
+<tr><td><code>threadFactory</code></td><td>给线程起名字</td><td>带业务前缀，排查时 <code>jstack</code> 才能数清是谁的线程</td></tr>
+<tr><td><code>handler</code></td><td>人满、队列也满时的拒绝策略</td><td>抛异常让调用方降级，或 <code>CallerRunsPolicy</code> 做背压</td></tr>
+<tr><td>（单位 <code>unit</code>）</td><td>keepAliveTime 的时间单位</td><td><code>TimeUnit.SECONDS</code></td></tr>
+</table>
+<pre><code>// 一个最简的、可直接运行的有界线程池
+ThreadPoolExecutor pool = new ThreadPoolExecutor(
+        4, 8, 60, TimeUnit.SECONDS,
+        new ArrayBlockingQueue&lt;&gt;(100),                 // 有界队列：最多排 100 个任务
+        r -&gt; new Thread(r, "biz-" + n.incrementAndGet()),
+        new ThreadPoolExecutor.AbortPolicy());          // 满了直接抛 RejectedExecutionException
+
+// execute 提交无返回值的任务；submit 返回 Future，可以拿结果或异常
+pool.execute(() -&gt; System.out.println("干活：" + Thread.currentThread().getName()));
+Future&lt;Integer&gt; f = pool.submit(() -&gt; 1 + 1);
+System.out.println(f.get());                            // 2
+
+pool.shutdown();                                        // 用完必须关闭，否则 JVM 不会退出</code></pre>
+<div class="note warn"><strong>新手最容易踩的坑：<code>Executors</code> 工厂方法。</strong><code>Executors.newFixedThreadPool(n)</code> 内部用<strong>无界</strong> <code>LinkedBlockingQueue</code>，任务会无限堆积直至 OOM，<code>maximumPoolSize</code> 和拒绝策略永远不生效；<code>Executors.newCachedThreadPool()</code> 线程数无上限，突发流量能瞬间创建几万个线程。<strong>生产一律显式 <code>new ThreadPoolExecutor(...)</code> 并配好有界队列与拒绝策略</strong>（详见「四、失败现场 1」）。</div>
+
+<h4>0.6 CompletableFuture 与 ThreadLocal：异步编排与请求上下文</h4>
+<p><strong>CompletableFuture</strong> 让多个互不依赖的异步任务并行执行、组合结果，比手写 <code>Future</code> 顺手得多：</p>
+<pre><code>// 并行查用户与订单，再组合；显式传自定义线程池，不要用默认 commonPool
+CompletableFuture&lt;String&gt; userF = CompletableFuture.supplyAsync(() -&gt; queryUser(1L), pool);
+CompletableFuture&lt;String&gt; orderF = CompletableFuture.supplyAsync(() -&gt; queryOrder(1L), pool);
+CompletableFuture&lt;String&gt; combined = userF.thenCombine(orderF, (u, o) -&gt; u + " / " + o);
+System.out.println(combined.get(2, TimeUnit.SECONDS));   // 超时 2 秒，get 会抛异常，join 不抛受检异常
+
+// 某个下游可选：超时给默认值，失败降级，不拖垮整条链路
+CompletableFuture&lt;String&gt; safe = couponF
+        .completeOnTimeout("无优惠", 300, TimeUnit.MILLISECONDS)
+        .exceptionally(ex -&gt; "无优惠");</code></pre>
+<p><strong>ThreadLocal</strong> 给每个线程存一份独立变量，常用于在一次请求里传递「用户 ID / traceId」，不用层层作为参数传：</p>
+<pre><code>private static final ThreadLocal&lt;String&gt; USER = new ThreadLocal&lt;&gt;();
+public void handle(String userId) {
+    USER.set(userId);                 // 存到当前线程
+    try {
+        doBusiness(USER.get());        // 同一线程任意深处都能取到
+    } finally {
+        USER.remove();                // 用完必须删！线程池的线程是复用的
+    }
+}</code></pre>
+<p>为什么必须 <code>remove()</code>：线程池里的线程不会销毁，不删就会<strong>内存泄漏</strong>，而且下一个请求落到同一线程时会<strong>读到上一个用户的数据</strong>（串号）。详见「四、失败现场 2」。</p>
+
+<h4>0.7 JVM 内存区域与 GC：对象住哪、怎么被回收</h4>
+<p>Java 代码编译成字节码跑在 JVM 上，JVM 把管理的内存分成几块，新人先记住「哪些共享、哪些线程私有、哪些会被 GC」：</p>
+<pre><code>┌──────────────────── 线程私有（每个线程一份）────────────────────┐
+│ 程序计数器：记录当前执行到哪一行字节码                            │
+│ 虚拟机栈：每调一个方法压一个「栈帧」(局部变量表 + 操作数栈)         │
+│ 本地方法栈：给 native 方法用                                     │
+└──────────────────────────────────────────────────────────────────┘
+┌──────────────────── 线程共享（GC 主要管这里）────────────────────┐
+│ 堆：-Xmx 管它；分「新生代(Eden + Survivor)」和「老年代」          │
+│ 方法区 / 元空间(Metaspace)：类信息、常量池、静态变量（在堆外）     │
+└──────────────────────────────────────────────────────────────────┘
+堆外还有：直接内存(DirectByteBuffer) · 线程栈实际占用 · CodeCache · JVM 自身</code></pre>
+<ul>
+  <li><strong>一个对象的一生：</strong><code>new User()</code> 通常在堆的 <strong>Eden</strong> 区分配；Eden 满了触发 <strong>Minor GC</strong>，活着的对象搬到 Survivor，反复存活若干次或 Survivor 放不下就晋升到<strong>老年代</strong>；老年代满了触发 <strong>Full GC</strong>，停顿更久。</li>
+  <li><strong>怎么判断对象是「垃圾」：</strong>可达性分析——从 <strong>GC Roots</strong>（栈帧里的局部变量、静态变量、常量、native 引用等）出发能找到的对象是活的，找不到的可回收。<strong>内存泄漏</strong>就是「逻辑上已经不用，但仍被 GC Roots 强引用着」，比如没删的 ThreadLocal、忘了清理的静态 Map。</li>
+  <li><strong>常见 GC 收集器：</strong>Serial（单线程，小应用）、Parallel（多线程吞吐优先）、CMS（老年代低停顿，已废弃）、<strong>G1（JDK 9+ 默认，堆 4G+、追求可控停顿）</strong>、ZGC（超大堆、亚毫秒停顿，代价是 CPU 与吞吐）。</li>
+  <li><strong>两个常见错误：</strong><code>StackOverflowError</code>（栈溢出，常见原因是无限递归）；<code>OutOfMemoryError: Java heap space</code>（堆不够或内存泄漏）。注意还有 <code>OutOfMemoryError: Metaspace</code>、<code>Direct buffer memory</code> 等堆外 OOM。</li>
+</ul>
+<p>用一个小程序直观感受堆与栈：</p>
+<pre><code>public class MemoryDemo {
+    static int depth = 0;
+    static void recurse() { depth++; recurse(); }        // 无限递归 → StackOverflowError（栈）
+    public static void main(String[] args) {
+        java.util.List&lt;byte[]&gt; leak = new java.util.ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; 100_000; i++) leak.add(new byte[1024 * 1024]); // 一直持有 → OOM: Java heap space（堆）
+        // 换成 recurse(); 单独运行观察栈溢出
+    }
+}
+// 用 -Xmx64m 运行更容易复现：javac MemoryDemo.java &amp;&amp; java -Xmx64m MemoryDemo</code></pre>
+
+<h4>0.8 JVM 参数与排障命令：最小可用集</h4>
+<p>先记住最常用的几个参数（更完整的容器内存预算见 1、2、3 节）：</p>
+<table>
+<tr><th>参数</th><th>作用</th></tr>
+<tr><td><code>-Xms</code> / <code>-Xmx</code></td><td>堆初始 / 最大值，通常设成一样避免反复扩缩；容器内更推荐 <code>-XX:MaxRAMPercentage=65</code></td></tr>
+<tr><td><code>-Xss</code></td><td>单个线程栈大小（默认约 1MB），线程多时可设 512k</td></tr>
+<tr><td><code>-XX:MaxMetaspaceSize</code></td><td>元空间上限，给堆外封顶</td></tr>
+<tr><td><code>-XX:+UseG1GC</code> / <code>-XX:MaxGCPauseMillis=200</code></td><td>选 G1 收集器、期望停顿目标</td></tr>
+<tr><td><code>-Xlog:gc*:file=gc.log</code></td><td>开启 GC 日志，出事能回溯（JDK 9+ 语法）</td></tr>
+</table>
+<pre><code># 四条最基础的排障命令，按顺序用
+jps -lv                          # 1) 找到 Java 进程的 PID
+jstat -gcutil &lt;PID&gt; 1000 3       # 2) 每秒看一次 GC：O(老年代%)、YGC/FGC 次数，判断是不是 GC 问题
+jstack &lt;PID&gt; | head -60          # 3) 看线程栈：线程卡在哪、有没有死锁（BLOCKED / waiting to lock）
+jmap -histo:live &lt;PID&gt; | head -10 # 4) 存活对象直方图：谁占了内存（会触发 Full GC，低峰执行）</code></pre>
+
+<h4>0.9 新人常见误区速查</h4>
+<table>
+<tr><th>现象 / 想法</th><th>真相与排查</th></tr>
+<tr><td>调了 <code>run()</code> 却没并发</td><td>应该用 <code>start()</code>；<code>run()</code> 只是普通方法调用</td></tr>
+<tr><td><code>i++</code> 加了 <code>volatile</code> 仍然少算</td><td>volatile 不保证原子性；用 <code>synchronized</code> 或 <code>AtomicInteger</code></td></tr>
+<tr><td><code>synchronized</code> 锁了却没互斥</td><td>检查两处是不是同一把锁对象；锁不同实例或不同 Class 不会互斥</td></tr>
+<tr><td>线程池越跑越慢、最后 OOM</td><td>多半用了 <code>Executors</code> 的无界队列；改有界队列 + 拒绝策略</td></tr>
+<tr><td>异步任务里拿不到登录用户</td><td>ThreadLocal 不会自动跨线程传递；用 <code>TaskDecorator</code> 或显式传参</td></tr>
+<tr><td><code>CompletableFuture</code> 一慢，别的异步全卡</td><td>没传线程池，用了默认 <code>commonPool</code>；阻塞调用务必传业务池</td></tr>
+<tr><td>堆没满，容器却被杀（137）</td><td>堆外内存（Metaspace / 直接内存 / 线程栈 / JVM 自身）也占 limit；见现场三</td></tr>
+<tr><td>CPU 高，不知道哪个线程</td><td><code>top -Hp &lt;PID&gt;</code> 找高 CPU 线程号 → <code>printf '0x%x'</code> 转十六进制 → <code>jstack | grep nid</code></td></tr>
+</table>
+
+<h3>1. 完整实战：一个有界线程池、有超时编排、有上下文清理的聚合服务</h3>
 <pre><code>// OrderAggregateService.java（JDK 17 + Spring Boot 3）
 @Service
 public class OrderAggregateService {
@@ -137,7 +386,7 @@ public class OrderAggregateService {
         if (!pool.awaitTermination(20, TimeUnit.SECONDS)) pool.shutdownNow();   // 超时：中断并丢弃队列
     }
 }</code></pre>
-<h3>容器内 JVM 参数：先做内存预算，再写参数</h3>
+<h3>2. 容器内 JVM 参数：先做内存预算，再写参数</h3>
 <pre><code># 容器 limit 4Gi（完整预算见“现场三”）
 java -XX:MaxRAMPercentage=65 -XX:InitialRAMPercentage=65 \
      -XX:MaxMetaspaceSize=256m -XX:MaxDirectMemorySize=256m -Xss512k \
@@ -148,7 +397,7 @@ java -XX:MaxRAMPercentage=65 -XX:InitialRAMPercentage=65 \
 # 读 GC 日志：Young 回收 1024M-&gt;312M 是正常“扔掉死对象”；Full 回收 3890M-&gt;3880M、2.3s 说明存活对象太多
 # [12.345s][info][gc] GC(142) Pause Young (Normal) (G1 Evacuation Pause) 1024M-&gt;312M(4096M) 18.452ms
 # [45.678s][info][gc] GC(150) Pause Full (G1 Compaction Pause) 3890M-&gt;3880M(4096M) 2310.771ms</code></pre>
-<h3>线上取证：jps / jstat / jmap / jstack / Arthas</h3>
+<h3>3. 线上取证：jps / jstat / jmap / jstack / Arthas</h3>
 <pre><code># ① 找到 Java 进程（容器里通常就是 PID 1）
 jps -lv
 # 18342 /opt/order-api/app.jar -Xms2g -Xmx2g -XX:+UseG1GC
@@ -363,6 +612,9 @@ jmap -histo:live 18342 | head -10
 
 <h2 id="check">八、自检：你能用自己的话解释吗</h2>
 <ul>
+<li><code>start()</code> 和 <code>run()</code> 有什么区别？实现 Runnable 和 Callable 各适合什么场景？</li>
+<li><code>i++</code> 为什么在多线程下会丢更新？为什么加了 <code>volatile</code> 仍不安全，而 <code>synchronized</code> 或 <code>AtomicInteger</code> 可以？</li>
+<li><code>synchronized</code> 锁的到底是什么？为什么锁不同的对象起不到互斥作用？</li>
 <li>线程池的「先排队、后扩容」意味着什么？为什么 <code>Executors.newFixedThreadPool</code> 永远不会触发拒绝策略？</li>
 <li><code>volatile</code>、<code>synchronized</code>、<code>CAS</code> 分别保证了可见性、原子性、有序性中的哪几个？<code>i++</code> 为什么用 volatile 修饰仍不安全？</li>
 <li>ThreadLocalMap 的 key 是弱引用，为什么还会内存泄漏、还会串数据？线程池场景下正确的写法是什么？</li>

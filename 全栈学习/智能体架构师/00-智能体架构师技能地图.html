@@ -14,7 +14,7 @@
   <p class="lead">智能体架构师要回答的不是「怎么调一次大模型」，而是：一个能在生产环境持续运行的智能体，如何编排复杂任务、断了能恢复、关键动作要人工确认、答案有据可查、效果可评测、花钱可控、权限与审计合规、工具与业务系统可靠集成。本目录把已有的 <strong>Agent W1–W8 周度实战</strong> 与补齐的 <strong>9 本工程化专项</strong> 组织成一套完整能力体系。</p>
   <div class="pills">
     <span class="pill pi">8 大能力域</span>
-    <span class="pill pg">W1–W8 基础实战 + 9 本工程化专项</span>
+    <span class="pill pg">W1–W8 基础实战 + 10 本工程化专项</span>
     <span class="pill pa">含 LangGraph / FastAPI / RAG / 评测 / MCP</span>
     <span class="pill pi">每本：场景 → 原理 → 实操 → 故障 → 取舍</span>
   </div>
@@ -151,8 +151,9 @@
 </figure>
 
 <h2 id="map">三、完整技能体系</h2>
-<h3>A. 基础实战（已有，保留归档）</h3>
+<h3>A. 零基础入口与基础实战</h3>
 <ul class="toc-list">
+  <li><a class="toc-item" href="./000-智能体开发零基础入门.html"><span class="idx">000</span><span><span class="ttl">智能体开发零基础入门<span class="badge-new">新手先读</span></span><span class="desc">从装环境、配 API Key、发出第一个请求，到写提示词、调参数、多轮对话、流式输出，最后不用框架手写第一个 Agent 循环。零基础完成入门。</span></span></a></li>
   <li><a class="toc-item" href="./Agent-W1-学习手册.html"><span class="idx">W1</span><span><span class="ttl">大模型 API 与对话协议</span><span class="desc">模型调用、消息协议、上下文、流式输出与 token 计数。</span></span></a></li>
   <li><a class="toc-item" href="./Agent-W2-学习手册.html"><span class="idx">W2</span><span><span class="ttl">工具调用与 Function Calling</span><span class="desc">让模型提出工具调用并安全准确带回结果。</span></span></a></li>
   <li><a class="toc-item" href="./Agent-W3-学习手册.html"><span class="idx">W3</span><span><span class="ttl">手写 Agent 循环与 ReAct</span><span class="desc">多步推理、终止条件、上下文与账单控制。</span></span></a></li>
@@ -174,11 +175,13 @@
   <li><a class="toc-item" href="./07-智能体安全审计与成本控制.html"><span class="idx">07</span><span><span class="ttl">智能体安全审计与成本控制</span><span class="desc">提示注入、工具越权、操作审计、敏感数据、Token 预算/配额/熔断与账单归因。</span></span></a></li>
   <li><a class="toc-item" href="./08-MCP与工具服务集成.html"><span class="idx">08</span><span><span class="ttl">MCP 与工具服务集成</span><span class="desc">MCP 协议、工具服务注册与治理、与业务接口/数据库/知识库的集成模式。</span></span></a></li>
   <li><a class="toc-item" href="./09-智能体平台架构与质量保障.html"><span class="idx">09</span><span><span class="ttl">智能体平台架构与质量保障</span><span class="desc">DeerFlow 类平台二次开发、自动化测试（含 Mock LLM）、AI 辅助编程质量验证与演进路线。</span></span></a></li>
+  <li><a class="toc-item" href="./10-提示词工程与结构化输出.html"><span class="idx">10</span><span><span class="ttl">提示词工程与结构化输出<span class="badge-new">补齐</span></span><span class="desc">System/Few-shot/CoT、JSON Schema 结构化输出与校验重试、提示词版本化与评测回归、防注入隔离。为什么必须会：提示词是智能体的「代码」，结构化输出是它与程序的「接口契约」。</span></span></a></li>
 </ul>
 
 <h2 id="order">四、推荐学习顺序</h2>
+<div class="note ok"><strong>零基础入口：<a href="./000-智能体开发零基础入门.html">000 · 智能体开发零基础入门</a>。</strong>如果你还没独立调过一次大模型 API，请从这里开始：装环境、配 Key、发第一个请求、写提示词、手写第一个 Agent 循环；有基础后再按下面四阶段推进。</div>
 <div class="grid2">
-  <div class="mini"><h4>阶段一 · 打基础</h4><p><code>W1 → W2 → W3 → W4 → W5</code>（配合 Python 语法与常用库手册、LangChain 与 Embedding 手册）。目标：理解模型、工具、循环与 RAG 的基本原理。</p></div>
+  <div class="mini"><h4>阶段一 · 打基础</h4><p><code>000 → W1 → W2 → W3 → W4 → W5</code>（配合 Python 语法与常用库手册、LangChain 与 Embedding 手册）。目标：理解模型、工具、循环与 RAG 的基本原理。</p></div>
   <div class="mini"><h4>阶段二 · 硬门槛</h4><p><code>01 → 02 → 03 → 04</code>。目标：能用 LangGraph 编排可恢复、可人工确认的图，并用 FastAPI 把智能体做成生产服务。</p></div>
   <div class="mini"><h4>阶段三 · 知识与控制</h4><p><code>05 → 06 → 07</code>（配合 W6/W7/W8）。目标：知识库工程化、效果评测可量化、安全审计与成本可控。</p></div>
   <div class="mini"><h4>阶段四 · 平台与质量</h4><p><code>08 → 09</code>。目标：工具服务集成、平台化二次开发、自动化测试与 AI 辅助编程质量保障，形成架构判断。</p></div>
@@ -189,6 +192,7 @@
 <div class="table-scroll">
 <table class="compact">
 <tr><th>编号</th><th>手册</th><th>定位</th></tr>
+<tr><td>000</td><td><a href="./000-智能体开发零基础入门.html">智能体开发零基础入门</a></td><td>零基础第一课（从这里开始）</td></tr>
 <tr><td>W1–W8</td><td>Agent 周度实战系列</td><td>基础实战（已有）</td></tr>
 <tr><td>01</td><td><a href="./01-LangGraph图编排与状态管理.html">LangGraph 图编排与状态管理</a></td><td>工程化专项</td></tr>
 <tr><td>02</td><td><a href="./02-LangGraph持久化恢复与人工确认.html">LangGraph 持久化恢复与人工确认</a></td><td>工程化专项</td></tr>
@@ -199,6 +203,7 @@
 <tr><td>07</td><td><a href="./07-智能体安全审计与成本控制.html">智能体安全审计与成本控制</a></td><td>工程化专项</td></tr>
 <tr><td>08</td><td><a href="./08-MCP与工具服务集成.html">MCP 与工具服务集成</a></td><td>工程化专项</td></tr>
 <tr><td>09</td><td><a href="./09-智能体平台架构与质量保障.html">智能体平台架构与质量保障</a></td><td>工程化专项</td></tr>
+<tr><td>10</td><td><a href="./10-提示词工程与结构化输出.html">提示词工程与结构化输出</a></td><td>工程化专项</td></tr>
 </table>
 </div>
 <div class="note"><strong>其余归档：</strong><a href="./Agent开发学习手册.html">Agent 开发学习手册（总纲）</a>、<a href="./LangChain与Embedding学习手册.html">LangChain 与 Embedding</a>、<a href="./Python编程语法学习手册.html">Python 编程语法</a>、<a href="./Python-Agent开发常用库手册.html">Python Agent 常用库</a>；Demo：<code>astro-agent-demo/</code>、<code>langchain-embedding-demo/</code>。<a href="../00-全栈学习总导航.html">← 返回总导航</a></div>

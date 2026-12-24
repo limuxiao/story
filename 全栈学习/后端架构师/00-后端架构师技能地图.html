@@ -14,7 +14,7 @@
   <p class="lead">后端架构师不是“会更多中间件的高级后端”，而是对系统结果负责的人：既能看懂业务目标与技术约束，把它翻译成容量、边界和取舍；也能让安全、稳定、交付与团队协作成为每个方案的一部分。这张地图用 8 个能力域、25 本独立手册，重建一套不依赖零散经验的后端架构师能力体系。</p>
   <div class="pills">
     <span class="pill pi">8 大能力域</span>
-    <span class="pill pg">25 本实战手册</span>
+    <span class="pill pg">26 本实战手册</span>
     <span class="pill pa">4 个成长阶段</span>
     <span class="pill pi">每本：场景 → 原理 → 实操 → 故障 → 取舍</span>
   </div>
@@ -302,7 +302,7 @@
   <div class="legend-item"><strong>为什么顶部不是技术</strong>架构师的第一产出是“决定做什么、不做什么、为什么”，而不是组件图。技术判断与跨团队推动共同决定方案能否真正落地。</div>
 </div>
 
-<h2 id="map">三、完整技能体系：8 大能力域、25 项技能</h2>
+<h2 id="map">三、完整技能体系：8 大能力域、26 项技能</h2>
 <p>下面按能力域展开。每一项都说明“学什么”和“为什么架构师必须会”，并链接到对应手册；带 <span class="badge-new">新增</span> 的 8 项是原清单遗漏、但架构师工作中绕不开的能力。</p>
 
 <h3>A. 架构判断与工程领导力</h3>
@@ -327,6 +327,7 @@
   <li><a class="toc-item" href="./04-Spring-Boot架构.html"><span class="idx">04</span><span><span class="ttl">Spring Boot 与分层架构</span><span class="desc">请求生命周期、IoC/DI、自动配置、分层职责、事务传播、全局异常、配置管理。为什么必须会：框架是团队协作的边界，事务与依赖设计错了，后续演进都会被拖垮。</span></span></a></li>
   <li><a class="toc-item" href="./21-设计模式与DDD代码架构.html"><span class="idx">21</span><span><span class="ttl">设计模式、DDD 与代码架构<span class="badge-new">新增</span></span><span class="desc">SOLID、策略/工厂/适配器/仓储、领域驱动设计、限界上下文、聚合、六边形架构、模块化单体、ArchUnit 与重构。为什么必须会：架构师要能设计“改一处只影响一处”的代码边界，而不是堆设计模式。</span></span></a></li>
   <li><a class="toc-item" href="./06-MyBatis与动态SQL.html"><span class="idx">06</span><span><span class="ttl">MyBatis 与动态 SQL</span><span class="desc">Mapper 映射、#{} 与 ${}、where/if/foreach/choose/trim、批量操作、注入防护与排序白名单。为什么必须会：后台系统大量复杂查询都在动态 SQL 里，写不好不是慢就是有注入漏洞。</span></span></a></li>
+  <li><a class="toc-item" href="./26-API设计与契约治理.html"><span class="idx">26</span><span><span class="ttl">API 设计与契约治理<span class="badge-new">补齐</span></span><span class="desc">RESTful 规范、OpenAPI 唯一真源、错误码与统一响应、分页与幂等契约、版本演进、契约 CI 门禁与 REST/GraphQL/gRPC 选型。为什么必须会：API 是后端对外唯一合同，契约失控会让所有客户端与合作方一起崩。</span></span></a></li>
 </ul>
 
 <h3>D. 数据、搜索与数据工程</h3>
@@ -407,7 +408,7 @@
   <li><strong>九、下一步</strong>：指出关联手册和回到真实项目的练习方式。</li>
 </ol>
 
-<h2 id="list">七、25 本手册总索引</h2>
+<h2 id="list">七、26 本手册总索引</h2>
 <div class="table-scroll">
 <table class="compact">
 <tr><th>编号</th><th>手册</th><th>能力域</th><th>核心产出</th></tr>
@@ -436,12 +437,13 @@
 <tr><td>23</td><td><a href="./23-数据工程与实时计算.html">数据工程与实时计算</a></td><td>数据、搜索与数据工程</td><td>设计批流数据链路、口径与数据质量</td></tr>
 <tr><td>24</td><td><a href="./24-基础设施即代码与配置管理.html">基础设施即代码与配置管理</a></td><td>交付与云原生</td><td>用 Terraform/Ansible/GitOps 管理环境与漂移</td></tr>
 <tr><td>25</td><td><a href="./25-架构师软技能与技术领导力.html">架构师软技能与技术领导力</a></td><td>架构判断与工程领导力</td><td>用 ADR、评审、沟通与复盘推动方案落地</td></tr>
+<tr><td>26</td><td><a href="./26-API设计与契约治理.html">API 设计与契约治理</a></td><td>应用架构与代码工程</td><td>可演进、可自动校验的 API 契约</td></tr>
 </table>
 </div>
 
 <div class="note"><strong>配套手册：</strong>数据库选型可配合 <code>./配套/常用数据库介绍与选型比较手册.html</code>，SQL 细节可配合 <code>./配套/SQL语句学习与优化手册.html</code>，缓存命令可配合 <code>./配套/Redis使用学习手册.html</code>，RPC 可配合 <code>./配套/RPC-tRPC与gRPC学习手册.html</code>。这些是工具层补充，本目录的 25 本负责建立架构师的完整能力结构。</div>
 
-<footer>后端架构师学习手册 · 技能地图 · 8 大能力域 · 25 本专题手册</footer>
+<footer>后端架构师学习手册 · 技能地图 · 8 大能力域 · 26 本专题手册</footer>
 </div>
 </body>
 </html>

@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>15 · 前端部署交付与边缘发布｜前端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">FRONTEND ARCHITECT · 15</span>
+  <h1>前端部署交付与边缘发布</h1>
+  <p class="lead">构建产物明明更新了，老用户却还看到旧页面甚至白屏；发版后首页报错，只能全量回滚，把所有正常功能一起退掉；SPA 路由刷新一下就 404；静态资源没走 CDN，跨省用户首屏 3 秒。前端架构师要对「怎么安全、快速、可回滚地把应用交到用户手里」负责——这涉及 CDN 缓存、内容哈希、灰度与回滚、多环境、边缘与发布可观测，是前端和运维的交界必修课。</p>
+  <div class="pills">
+    <span class="pill pi">前置：02 浏览器网络 · 07 工程化 · 11 可观测</span>
+    <span class="pill pg">产出：能设计可灰度、可回滚、可观测的前端发布体系</span>
+    <span class="pill pa">关键词：CDN · 内容哈希 · 灰度 · 回滚 · SPA 路由 · 边缘</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>一次「发版即事故」</h4>
+  <p>运营后台更新后，部分员工反馈页面白屏、控制台报 <code>ChunkLoadError</code>；开发查了半天发现：CDN 缓存了旧的 <code>index.html</code>，它引用的旧 chunk 已被新发布删除。紧急回滚时因为只保留了最新一版产物，只能重新构建旧 commit 再发，耗时 20 分钟；另一边，官网直接把构建产物丢到静态服务器，SPA 的 <code>/orders/123</code> 刷新就 404，图片和 JS 没上 CDN，外地用户首屏很慢，而且发布后没有任何错误率与性能指标可看，全靠用户报障。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>设计「带哈希资源长缓存 + HTML 不缓存 + 新旧版本并存」的 CDN 缓存策略，避免发版白屏。</li>
+  <li>实现灰度/金丝雀发布、按版本快速回滚，并配置 SPA 路由回退与边缘发布。</li>
+  <li>搭建发布后的可观测与门禁（错误率、Core Web Vitals、ChunkLoadError 兜底），异常自动暂停或回滚。</li>
+  <li>规划多环境与配置注入，做到「一次构建、多环境部署」。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：发布是「换一本目录，不是拆掉整座仓库」</h2>
+<div class="model">
+  <p>把前端产物想成<strong>一座仓库 + 一本目录</strong>：带内容哈希的 JS/CSS/图片是<strong>货物</strong>（内容一变名字就变，可以放心在 CDN 长缓存）；<code>index.html</code> 是<strong>目录</strong>（列出这一版要哪些货，必须每次拿最新，绝不能长缓存）。发版就是「先把新货物上架、新旧货物并存，再把目录原子地换成新的」——老用户手里还是旧目录，仍能拿到旧货物，不会白屏；观察一段时间没问题，再清理旧货物。</p>
+  <pre>发布链路
+
+  提交 ──▶ CI 构建(带内容哈希) ──▶ 上传对象存储/CDN（新旧版本并存）
+                                      │
+         ┌────────────────────────────┴────────────────────────────┐
+         ▼                                                         ▼
+  灰度(5% 用户先拿新 index.html)  ──观察错误率/性能──▶ 全量切目录
+         │ 异常                                               │ 异常
+         └────────────────▶ 把目录指回上一版(秒级回滚) ◀────────┘
+
+  缓存规则：/assets/app.8f3a.js → max-age=31536000, immutable
+            /index.html         → no-cache（每次协商，及时指向新目录）
+            SPA 未知路径         → 回退 index.html（404 才交给服务端）</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>内容哈希是缓存的地基</h4><p>文件名含内容哈希，内容变则 URL 变，可安全长缓存；HTML 作为清单不缓存，保证用户及时拿到新清单。</p></div>
+  <div class="mini"><h4>灰度不是「全量之后看运气」</h4><p>先让小比例用户（按账号、地域、Cookie 分桶）用新版本，对比错误率与性能指标，达标再放量，异常秒级切回。</p></div>
+  <div class="mini"><h4>回滚要「换目录」不是「重新构建」</h4><p>保留最近若干版产物，回滚只是把发布指针/路由指回旧版 HTML，秒级完成；重新构建旧代码慢且可能已被依赖漂移污染。</p></div>
+  <div class="mini"><h4>边缘把资源推到用户附近</h4><p>CDN 边缘节点缓存静态资源，配合 HTTP/2、压缩、预连接，把首屏从「跨省回源」变成「就近命中」。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.0 从零跑通一次「带哈希构建 + 灰度 + 回滚」（逐行跟做）</h3>
+<p>用 Vite + 本地静态服务器，亲手验证「内容哈希 → 缓存分层 → 换目录回滚」这条链路，理解后面所有策略的来历。</p>
+<pre><code># ① 建一个最小 Vite 项目
+mkdir deploy-demo &amp;&amp; cd deploy-demo &amp;&amp; npm init -y
+npm i -D vite
+# vite.config.js：输出带内容哈希的文件名
+export default { build: { rollupOptions: { output: {
+  entryFileNames: 'assets/[name].[hash].js',
+  chunkFileNames: 'assets/[name].[hash].js',
+  assetFileNames: 'assets/[name].[hash][extname]'
+}}}};
+
+# index.html
+# &lt;!doctype html&gt;&lt;html&gt;&lt;body&gt;&lt;div id="app"&gt;v1&lt;/div&gt;&lt;script type="module" src="/main.js"&gt;&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;
+# main.js：document.getElementById('app').textContent = 'Version 1';
+
+npx vite build
+# 产物：dist/index.html + dist/assets/main.a1b2c3.js
+# 打开 dist/index.html 可见它引用的是 main.a1b2c3.js —— 这就是内容哈希
+
+# ② 模拟「一次发布」：把产物按版本目录存放，current 指向当前版本
+mkdir -p releases &amp;&amp; cp -r dist releases/v1
+ln -sfn v1 releases/current            # current -&gt; v1，静态服务器根目录指向 releases/current
+
+# ③ 发 v2：把文案改成 'Version 2' 再 build
+npx vite build &amp;&amp; cp -r dist releases/v2
+ln -sfn v2 releases/current            # 原子切换：一条命令，用户拿到新 index.html + 新哈希 JS
+
+# ④ 发现 v2 有问题，秒级回滚（不重新构建！）
+ln -sfn v1 releases/current
+# current 指回 v1，v1 的哈希 JS 还在，老用户与新用户都能正常加载</code></pre>
+<table>
+<tr><th>动手验证</th><th>你会亲眼看到</th></tr>
+<tr><td>对比两次 <code>assets/main.*.js</code> 文件名</td><td>内容一变哈希就变，所以这个文件可以放心设 <code>max-age=31536000</code></td></tr>
+<tr><td>查看 <code>dist/index.html</code> 的引用</td><td>清单随构建更新，因此它必须 <code>no-cache</code>，否则用户拿不到新哈希</td></tr>
+<tr><td>把 <code>current</code> 从 v2 切回 v1</td><td>切换是原子的、秒级的，且不需要重新构建旧代码</td></tr>
+<tr><td>故意删掉 v1 目录再切回</td><td>复现「老用户 ChunkLoadError 白屏」——这就是"新旧版本并存"的意义</td></tr>
+</table>
+<h4>深入一步：灰度分桶与缓存命中率算账</h4>
+<p><strong>灰度怎么稳定分桶</strong>：不要用随机数（用户每次刷新可能命中不同版本），用 <code>hash(userId) % 100 &lt; 5</code> 或下发 <code>gray=1</code> Cookie，保证同一用户稳定落在同一版本，观察窗口内对比两组的错误率与 LCP。<strong>缓存算账</strong>：设入口 HTML 每天 100 万 PV、平均 200KB、资源命中率 95%，若 HTML 误设长缓存导致 5% 用户拿到旧清单并重新拉全量资源，回源带宽 = 100 万 × 5% × 200KB ≈ 10GB/天；而哈希资源命中率从 90% 提到 98%，源站带宽可下降约 80%。这就是为什么「哈希长缓存 + 清单不缓存」不是风格偏好，而是实打实的带宽与可用性账。</p>
+
+<h3>3.1 CDN 缓存策略与 SPA 路由回退</h3>
+<pre><code># Nginx / CDN 规则示意
+location /assets/ {                       # 带内容哈希的静态资源
+  add_header Cache-Control "public, max-age=31536000, immutable";
+  try_files $uri =404;                    # 哈希文件找不到就是真丢了，别回退 HTML
+}
+location = /index.html {                  # 入口清单
+  add_header Cache-Control "no-cache, no-store, must-revalidate";
+}
+location /api/ {                          # 接口不缓存（或按业务单独定）
+  proxy_pass http://bff;
+  add_header Cache-Control "no-store";
+}
+location / {                              # SPA 前端路由：未知路径回退 index.html
+  try_files $uri $uri/ /index.html;
+}</code></pre>
+<table>
+<tr><th>路径</th><th>缓存策略</th><th>为什么</th></tr>
+<tr><td><code>/assets/*.&lt;hash&gt;.js</code></td><td>强缓存 1 年 + immutable</td><td>内容变文件名变，可放心长缓存</td></tr>
+<tr><td><code>/index.html</code></td><td>no-cache / no-store</td><td>资源清单必须及时指向新哈希</td></tr>
+<tr><td><code>/api/*</code></td><td>默认 no-store</td><td>用户私有数据绝不进共享 CDN</td></tr>
+<tr><td>SPA 业务路由</td><td>回退 <code>index.html</code></td><td>刷新 <code>/orders/123</code> 不 404，由前端路由接管</td></tr>
+</table>
+
+<h3>3.2 灰度发布与秒级回滚</h3>
+<pre><code># 发布指针模型（示意）：版本产物不可变，只切换「当前目录指向哪个版本」
+deployments/
+  v20260320-a1b2/     # 上一稳定版，保留
+  v20260324-c3d4/     # 新版本，刚上传
+  current -&gt; v20260324-c3d4   # 原子切换符号链接 / 更新 CDN 源站配置
+
+# 灰度：边缘按 Cookie(gray=1) 或用户分桶把 5% 流量导向新版本 index.html
+# 观察窗口 15~30 分钟：JS 错误率、ChunkLoadError、LCP/INP、关键转化率
+# 达标 → 放量 5%→50%→100%；异常 → current 指回 v20260320-a1b2（秒级，无需重新构建）</code></pre>
+<p>前端捕获 chunk 加载失败的兜底，避免老 HTML 引用已删 chunk 时用户卡死：</p>
+<pre><code>// 入口处监听动态 chunk 加载失败，提示并自动重载一次（带防循环）
+window.addEventListener('error', (e) =&gt; {
+  if (e.message?.includes('Loading chunk') &amp;&amp; !sessionStorage.getItem('chunk-retried')) {
+    sessionStorage.setItem('chunk-retried', '1');
+    location.reload();     // 重新拿最新 index.html 与对应 chunk
+  }
+});</code></pre>
+
+<h3>3.3 一次构建、多环境部署</h3>
+<p>把环境差异从「构建期」移到「运行期」：构建一次产物，部署到 dev/staging/prod 时由服务端或容器注入 <code>window.__CONFIG__</code>（API 地址、功能开关等），避免为三个环境打三个包、也避免把测试地址固化进生产包。</p>
+<pre><code>&lt;!-- index.html 里预留运行期配置注入点 --&gt;
+&lt;script&gt;window.__CONFIG__ = window.__CONFIG__ || {};&lt;/script&gt;
+&lt;!-- 部署时由容器/网关在返回 index.html 前注入： --&gt;
+&lt;script&gt;window.__CONFIG__ = {"apiBase":"/api","env":"prod","flags":{"newUI":true}};&lt;/script&gt;</code></pre>
+<p>只有真正影响构建产物的东西（如 base 路径、是否启用某打包插件）才留在构建期环境变量；其余配置运行期注入。密钥永远不进前端产物（见 10）。</p>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：发版后老用户白屏，ChunkLoadError</h4>
+  <p><span class="stage">现象</span>发版后部分用户打不开页面，控制台报 <code>Loading chunk xxx failed</code>，刷新后恢复。</p>
+  <p><span class="stage">原因</span>HTML 被 CDN 缓存了旧版，旧 HTML 引用的 chunk 文件名在新发布中被删除；或新旧版本切换不是原子的，存在 HTML 已更新而资源未就绪的窗口。</p>
+  <p><span class="stage">修复</span>index.html 设 no-cache；先上传新资源、确认全 CDN 就绪，再原子切换目录；新旧版本产物并存至少保留 1~2 个版本再清理；加 chunk 加载失败自动重载兜底。</p>
+</div>
+<div class="debug">
+  <h4>现场二：SPA 路由一刷新就 404</h4>
+  <p><span class="stage">现象</span>从首页点进 <code>/orders/123</code> 正常，直接刷新或分享链接却 404。</p>
+  <p><span class="stage">原因</span>静态服务器/CND 去找 <code>/orders/123</code> 这个文件，当然不存在；没配置 SPA 回退；或回退规则把 <code>/api/*</code> 也回退成了 HTML，导致接口返回 HTML 而非 JSON。</p>
+  <p><span class="stage">修复</span>配置 <code>try_files $uri $uri/ /index.html</code>，但先精确匹配 <code>/api/</code> 与 <code>/assets/</code>（哈希资源找不到应 404 而非回退 HTML），只对未知前端路由回退 index.html。</p>
+</div>
+<div class="debug">
+  <h4>现场三：发布后没观测，客服先发现事故</h4>
+  <p><span class="stage">现象</span>新版本某机型上 JS 报错导致页面 blank，20 分钟后才由用户反馈得知，回滚又找不到上一版产物。</p>
+  <p><span class="stage">原因</span>发布不带 release 版本、没有发布后观察窗口与错误率/性能告警；构建产物被覆盖，没有保留历史版本。</p>
+  <p><span class="stage">修复</span>每条错误与 RUM 指标带 release（见 11）；灰度发布 + 观察窗口自动对比新旧版本错误率与 Core Web Vitals，超阈值暂停放量或回滚；产物按版本目录保留、发布指针原子切换，保证随时秒级回滚。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">内容哈希</span></td><td>缓存与发版冲突，要么不缓存要么白屏</td><td>所有静态资源命名</td><td>文件名不带哈希却设长缓存</td></tr>
+<tr><td><span class="term">CDN / 边缘节点</span></td><td>跨省回源慢、源站压力大</td><td>静态资源与全球分发</td><td>把私有 API 响应也缓存进共享 CDN</td></tr>
+<tr><td><span class="term">灰度 / 金丝雀发布</span></td><td>全量发布一次影响所有用户</td><td>有风险的发版</td><td>只按时间放量、不看指标</td></tr>
+<tr><td><span class="term">原子切换与回滚</span></td><td>切换瞬间新旧混杂、回滚要重新构建</td><td>每次发布</td><td>先删旧版本再传新版本</td></tr>
+<tr><td><span class="term">SPA 路由回退</span></td><td>刷新/分享深链 404</td><td>单页应用部署</td><td>把所有路径包括 /api 都回退 index.html</td></tr>
+<tr><td><span class="term">运行期配置注入</span></td><td>每个环境打一个包、测试地址进生产</td><td>多环境部署</td><td>把所有配置都用构建期环境变量写死</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：把交付做成制度</h2>
+<ul>
+  <li><strong>发布即门禁</strong>：CI 产出不可变版本产物 → 灰度 → 观察窗口（错误率、ChunkLoadError、LCP/INP、转化率）→ 放量或自动回滚，把 11 的可观测与 12 的测试门禁接入发布流水线。</li>
+  <li><strong>缓存分层标准化</strong>：把「哈希资源长缓存 + HTML 不缓存 + API no-store + SPA 回退」做成部署模板，所有新项目复用，避免每个项目各配一套出错。</li>
+  <li><strong>边缘与 SSR 的取舍</strong>：纯静态/SPA 用 CDN 边缘分发成本最低；首屏与 SEO 强需求可上边缘 SSR / Next.js（见 05、14），但要评估边缘运行时限制与数据来源；静态资源一律上 CDN。</li>
+  <li><strong>反模式</strong>：直接覆盖线上目录、不留历史版本；HTML 长缓存；API 走共享 CDN 缓存；全量发布无灰度无观测；把环境地址写死在构建产物里。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜缓存策略</strong><p>为一个带哈希的 Vite 构建产物设计 Nginx/CDN 缓存规则，并说明为什么 <code>/index.html</code> 与 <code>/assets/</code> 策略相反。</p></div>
+<div class="answer"><strong>参考答案：</strong><code>/assets/*</code>（文件名带内容哈希）设 <code>Cache-Control: public, max-age=31536000, immutable</code>，因为内容变则 URL 变，可放心长缓存、命中率最高；<code>/index.html</code> 设 <code>no-cache</code>（或 no-store），因为它是资源清单，必须每次协商拿到最新，才能及时指向新哈希；<code>/api/*</code> 设 no-store 且不让共享 CDN 缓存用户私有数据；未知前端路由回退 index.html，而 <code>/assets/</code> 中缺失的哈希文件应返回 404 而非回退 HTML（否则报 MIME 类型错误）。二者策略相反正是「货物可长存、目录须常新」。</div>
+<div class="exercise"><strong>题 2｜灰度与回滚</strong><p>如何做到「发版异常时 10 秒内回滚，且不重新构建」？需要哪些前置条件？</p></div>
+<div class="answer"><strong>参考答案：</strong>前置条件：① 每次构建产出带版本号的不可变目录（如 <code>releases/v20260324-c3d4/</code>），保留最近 N 个版本；② 发布指针（符号链接 / CDN 源站配置 / 路由规则）原子切换，指向当前生效版本；③ 灰度按用户分桶/Cookie 路由到新版本 index.html；④ 发布后观察窗口对比新旧 release 的错误率、ChunkLoadError、LCP/INP 与关键转化率。异常时只需把发布指针指回上一稳定版本目录，无需重新构建，秒级完成；再配合前端 chunk 加载失败自动重载兜底。</div>
+<div class="exercise"><strong>题 3｜多环境</strong><p>为什么要「一次构建、多环境部署」？哪些配置该构建期注入、哪些该运行期注入？</p></div>
+<div class="answer"><strong>参考答案：</strong>一次构建保证测试过的产物与上线产物字节一致，避免「每个环境打一个包」带来的构建差异、测试地址混入生产与重复耗时。运行期注入：API 地址、功能开关、CDN 域名、环境标识等非敏感配置，由部署时注入 <code>window.__CONFIG__</code> 或服务端渲染填充；构建期注入：只有真正影响打包结果的配置（base 路径、是否启用某打包插件、source map 开关）。密钥永远不进前端产物，需要保密的能力走 BFF（见 14）。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>为什么带哈希资源可以长缓存而 index.html 不能？发版白屏通常和这两者有什么关系？</li>
+  <li>SPA 路由回退规则如何写才能既支持刷新深链、又不把 /api 和缺失的哈希资源错误回退？</li>
+  <li>灰度发布观察哪些指标？为什么回滚应该是「换目录」而不是「重新构建旧代码」？</li>
+  <li>运行期配置注入与构建期环境变量有什么区别？密钥应该放哪一层？</li>
+  <li>CDN、BFF、SSR 各自解决什么问题，如何组合？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>交付上线后，还要保证不同用户、不同设备都能无障碍、无地域障碍地使用：<a href="./16-可访问性与国际化.html">16 · 可访问性与国际化</a>。发布与观测的配合见 <a href="./11-前端可观测性与错误追踪.html">11 可观测性</a>；服务端部署与容器见 <code>../后端架构师/13-Docker容器化.html</code>、<a href="./14-Node.js与BFF架构.html">14 BFF</a>。也可回 <a href="./00-前端架构师技能地图.html">技能地图</a>。</p>
+
+<footer>前端架构师学习手册 · 15/16 · 前端部署交付与边缘发布</footer>
+</div>
+</body>
+</html>

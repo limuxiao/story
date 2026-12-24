@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>14 · Node.js 与 BFF 架构｜前端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">FRONTEND ARCHITECT · 14</span>
+  <h1>Node.js 与 BFF 架构</h1>
+  <p class="lead">前端要在一个页面里拼 6 个后端接口、处理鉴权与字段裁剪、还得给小程序和 App 各做一套适配；后端不愿为展示层改接口，前端又没法直接在浏览器里安全调用需要密钥的第三方服务。BFF（Backend For Frontend）与 Node.js 服务端正是前端架构师从「画页面」迈向「设计前后端边界」的分水岭：让前端团队拥有自己的一层服务端，把聚合、裁剪、鉴权透传与 SSR 收口在一处。</p>
+  <div class="pills">
+    <span class="pill pi">前置：01 JS/TS · 02 浏览器网络 · 04/05 框架</span>
+    <span class="pill pg">产出：能设计并实现 BFF 与 SSR 服务端</span>
+    <span class="pill pa">关键词：BFF · Node.js · 接口聚合 · 鉴权透传 · SSR · 容错</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>一个页面背后的「接口泥潭」</h4>
+  <p>订单详情页需要调用户、商品、库存、优惠、物流、评价 6 个后端接口，其中一个还带密钥、不能暴露给浏览器。前端在页面里写了 6 次 <code>fetch</code>，串行瀑布让首屏 2.8 秒；Web、小程序、App 三端各写一遍聚合逻辑，字段含义慢慢漂移；登录态要透传给 6 个服务，CORS 配了一堆；后端想合并接口，却不愿为「展示层」改动领域服务。客服还反馈「页面偶尔一半数据空白」，因为某个非核心接口失败直接把整页渲染打挂了。</p>
+  <p>根因是<strong>缺少一层属于前端团队自己的服务端</strong>。BFF 把「面向展示的聚合、裁剪、鉴权、容错」从各个客户端搬到一处，让领域后端保持干净、让三端共享同一套视图契约。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>说清 BFF 解决什么问题、什么时候该上、什么时候不该上，以及它与网关、领域后端的边界。</li>
+  <li>用 Node.js + TypeScript 搭一个最小 BFF：接口并行聚合、字段裁剪、鉴权透传、超时与降级。</li>
+  <li>理解 SSR / 流式渲染的服务端职责，以及 BFF 的缓存、并发、错误处理与部署。</li>
+  <li>能评估 Node.js 运行时特性（事件循环、单线程、无阻塞）对 BFF 容量与容错的影响。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：BFF 是「前台的专属传菜主管」</h2>
+<div class="model">
+  <p>把系统想成一家大餐厅：<strong>领域后端是各司其职的后厨</strong>（用户、订单、库存各管一摊，提供稳定、通用的「原料」）；<strong>BFF 是前台专属的传菜主管</strong>——它知道「订单详情页」这道菜要哪些原料、怎么拼盘、缺了配菜怎么先上主菜，也负责核对客人的身份牌（鉴权）；<strong>Web / 小程序 / App 是不同的餐桌</strong>，可以有各自略不同的摆盘（BFF per client），但不用每张桌都亲自跑遍后厨。</p>
+  <pre>没有 BFF                           有 BFF
+
+  Web  ──6 次 fetch──▶ 6 个后端       Web/小程序/App ──1 次请求──▶ BFF(Node/TS)
+  小程序──6 次 fetch──▶ 6 个后端                                      │ 并行调用 + 裁剪
+  App  ──6 次 fetch──▶ 6 个后端                                      ├─▶ 用户/商品/库存/优惠…
+                                                                     │ 聚合为「详情页 DTO」
+  问题：重复聚合、CORS/鉴权散落、                                     ▼
+        串行瀑布、密钥暴露、三端漂移                         返回一页所需的数据 + 降级兜底</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>BFF 不是万能网关</h4><p>网关管横切（路由、限流、TLS、统一鉴权入口），BFF 管「某个客户端的视图聚合与裁剪」。BFF 由前端团队维护，贴近展示需求，变化频繁；领域后端保持稳定。</p></div>
+  <div class="mini"><h4>一个客户端一个 BFF？</h4><p>按差异程度决定：Web 与 App 视图接近可共用一个 BFF；小程序/App 差异大或发布节奏不同，可拆 per-client BFF。别为「规范」拆出一堆重复服务。</p></div>
+  <div class="mini"><h4>Node.js 适合 I/O 聚合</h4><p>BFF 主要是并行调多个下游、等待 I/O、拼 JSON，正是 Node.js 事件循环的强项；但 CPU 密集计算（图片处理、大报表）会阻塞单线程，应交给独立服务。</p></div>
+  <div class="mini"><h4>容错是 BFF 的核心价值</h4><p>强依赖失败才让页面失败，弱依赖超时就降级返回空/默认值；BFF 让「部分数据可用」成为可控设计，而不是浏览器里的一堆未捕获异常。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.0 从零搭一个能跑起来的最小 BFF（逐行跟做）</h3>
+<p>先不接真实后端，用两个本地假接口模拟「订单服务」和「商品服务」，亲手把 BFF 跑起来、用 <code>curl</code> 验证，再理解 3.1 的正式写法。全程只需 Node.js 20+，无需数据库、无需框架。</p>
+<pre><code># ① 建工程
+mkdir bff-demo &amp;&amp; cd bff-demo &amp;&amp; npm init -y
+npm i fastify                      # Web 框架（也可只用原生 http，这里用 fastify 少写样板）
+# package.json 加 "type": "module"，并写 "start": "node server.js"
+
+# ② 写 server.js —— 一份能直接 node server.js 跑起来的完整文件
+import Fastify from 'fastify';
+const app = Fastify({ logger: true });
+
+// 两个「假下游」：真实项目里换成 fetch 调订单/商品服务
+const orderSvc = { get: async (id) =&gt; ({ orderNo: id, status: 'PAID', amountCents: 19900,
+                                          costPrice: 8000 }) };          // costPrice 是内部字段
+const skuSvc   = { get: async () =&gt; ({ title: '降噪耳机', cover: '/img/a.png', skuId: 42 }) };
+
+const withTimeout = (p, ms, fallback) =&gt;
+  Promise.race([p, new Promise(r =&gt; setTimeout(() =&gt; r(fallback), ms))]);
+
+app.get('/api/view/order-detail/:id', async (req, reply) =&gt; {
+  const { id } = req.params;
+  const token = req.headers.authorization ?? '';
+  // 强依赖并行；这里故意用 withTimeout 演示降级边界
+  const [order, sku] = await Promise.all([
+    withTimeout(orderSvc.get(id), 500, null),
+    withTimeout(skuSvc.get(id), 500, null),
+  ]);
+  if (!order || !sku) return reply.code(503).send({ code: 'UPSTREAM_TIMEOUT', message: '服务暂不可用' });
+  // 只拼出页面需要的字段：costPrice 被裁掉，不透传
+  return { orderNo: order.orderNo, status: order.status,
+           payAmount: (order.amountCents / 100).toFixed(2), title: sku.title,
+           degraded: false };
+});
+
+app.listen({ port: 3001, host: '127.0.0.1' });</code></pre>
+<pre><code># ③ 启动并验证
+node server.js
+curl http://127.0.0.1:3001/api/view/order-detail/ORD1001
+# {"orderNo":"ORD1001","status":"PAID","payAmount":"199.00","title":"降噪耳机","degraded":false}
+# 注意：响应里没有 costPrice —— 这就是 BFF 的「字段裁剪」</code></pre>
+<table>
+<tr><th>逐行要点</th><th>为什么这么写 / 怎么验证</th></tr>
+<tr><td><code>Promise.all([...])</code></td><td>两个下游并行发出；把 <code>orderSvc.get</code> 临时改成 <code>await new Promise(r =&gt; setTimeout(r, 300))</code> 再跑，对比串行与并行的总耗时差异。</td></tr>
+<tr><td><code>withTimeout(p, 500, null)</code></td><td>用 <code>Promise.race</code> 给每个下游设上限；把超时改成 1ms，观察返回 503 与 <code>UPSTREAM_TIMEOUT</code>。</td></tr>
+<tr><td>手动组装返回对象</td><td>不写 <code>return {...order, ...sku}</code>，否则内部字段 <code>costPrice</code> 会泄露给前端。</td></tr>
+<tr><td><code>token</code> 读取但不下发</td><td>真实项目里用它调下游并在服务端校验；绝不放进响应体。</td></tr>
+</table>
+<h4>深入一步：超时预算与并发容量怎么算</h4>
+<p>BFF 不是「无限并发」的：假设单实例 Node 进程可维持约 1000 个在途请求，详情页并行调 4 个下游、平均每个 80ms，则单实例视图吞吐上限 ≈ 1000 ÷ 0.08 = <strong>12500 QPS</strong>（理论值，实际按 50%~70% 打折）。但真正的墙在下游：若其中商品服务只有 2000 QPS 容量，BFF 再快也会把它打满——所以 BFF 必须给下游配<strong>超时 + 并发上限 + 熔断</strong>。超时预算要逐层递减：网关 1000ms ＞ BFF 总预算 800ms ＞ 单个下游 250ms（含重试），否则外层已经放弃、BFF 还在空等，白占连接与下游容量。</p>
+
+<h3>3.1 一个最小 BFF：并行聚合 + 裁剪 + 鉴权透传 + 降级</h3>
+<pre><code>// bff/src/routes/orderDetail.ts（Node.js 20 + TypeScript + Fastify 风格）
+import type { FastifyInstance } from 'fastify';
+
+const withTimeout = &lt;T&gt;(p: Promise&lt;T&gt;, ms: number, fallback: T): Promise&lt;T&gt; =&gt;
+  Promise.race([p, new Promise&lt;T&gt;(r =&gt; setTimeout(() =&gt; r(fallback), ms))]);
+
+export default async function (app: FastifyInstance) {
+  app.get('/api/view/order-detail/:id', async (req, reply) =&gt; {
+    const { id } = req.params as { id: string };
+    const token = req.headers.authorization ?? '';         // 从网关验签后的请求透传
+    const auth = { headers: { authorization: token } };    // 密钥/凭证留在服务端，不下发浏览器
+
+    // 强依赖：订单、商品，并行发出，任一失败整体失败
+    const [order, sku] = await Promise.all([
+      fetch(`${ORDER_SVC}/orders/${id}`, auth).then(r =&gt; {
+        if (!r.ok) throw new Error('order unavailable');
+        return r.json();
+      }),
+      fetch(`${SKU_SVC}/skus/${id}`, auth).then(r =&gt; r.json()),
+    ]);
+
+    // 弱依赖：优惠、物流，独立超时 + 降级，不拖垮整页
+    const [coupon, shipping] = await Promise.all([
+      withTimeout(fetch(`${PROMO_SVC}/best`, auth).then(r =&gt; r.json()), 300, null),
+      withTimeout(fetch(`${LOGISTICS_SVC}/track/${id}`, auth).then(r =&gt; r.json()), 300, null),
+    ]);
+
+    // 字段裁剪：只返回这一页需要的字段，隐藏成本价等内部信息
+    return {
+      orderNo: order.orderNo,
+      status: order.status,
+      payAmount: order.payAmount,
+      title: sku.title,
+      image: sku.cover,
+      coupon: coupon ?? { available: false },
+      shipping: shipping ?? { state: '暂未更新' },
+      degraded: !coupon || !shipping,                      // 告诉前端哪些模块是降级数据
+    };
+  });
+}</code></pre>
+<table>
+  <tr><th>设计点</th><th>为什么</th><th>不做会怎样</th></tr>
+  <tr><td><code>Promise.all</code> 并行</td><td>总耗时从「各接口之和」降为「最慢那个」</td><td>浏览器串行 6 次请求，首屏瀑布 2s+</td></tr>
+  <tr><td>强/弱依赖分级 + 独立超时</td><td>非核心接口超时降级，页面始终可用</td><td>一个评价接口慢，整页白屏</td></tr>
+  <tr><td>凭证留在服务端透传</td><td>第三方密钥、内部 token 不下发浏览器</td><td>密钥写进前端，XSS 即泄露</td></tr>
+  <tr><td>字段裁剪 + <code>degraded</code> 标志</td><td>视图契约稳定、不泄露内部字段、前端可提示降级</td><td>直接透传后端实体，改字段前端崩、暴露成本价</td></tr>
+</table>
+
+<h3>3.2 BFF 的鉴权、缓存与并发预算</h3>
+<pre><code>// 1) 鉴权透传：BFF 不重复实现登录，信任网关验签后的用户上下文，并做对象归属校验
+//    （原则同后端 19：网关剥离外部伪造头，注入带签名的可信头；BFF 只用可信头）
+const userId = req.headers['x-verified-user-id'];
+
+// 2) 短缓存：对只读、可容忍秒级陈旧的数据加内存/Redis 缓存，键含用户与租户
+//    cache.set(`view:${userId}:${id}`, dto, 5);   // 5s TTL，显著降下游 QPS
+
+// 3) 并发与超时预算：BFF 是 I/O 密集，单实例可撑较高并发，但必须给下游设超时上限
+//    fetch(url, { signal: AbortSignal.timeout(500) })  // 单次下游 500ms
+//    入口总预算 &lt; 网关超时，避免外层已放弃、内层还在等</code></pre>
+<p>容量直觉：单实例 Node.js 处理纯 I/O 聚合，主要受限于事件循环与下游容量。假设详情页 1 次视图请求并行发 4 个下游、平均 80ms，单实例 1000 并发连接可支撑约 1000 ÷ 0.08 ≈ 12500 视图 QPS（理论值，实际压测打折）；真正的瓶颈通常在下游服务而非 Node 本身。<strong>任何一段 CPU 密集代码（大 JSON 解析、同步加密、图像处理）都会卡住事件循环</strong>，要移出 BFF 或放到 Worker Threads / 独立服务。</p>
+
+<h3>3.3 与 SSR / Next.js 的分工</h3>
+<p>当首屏 SEO 与 LCP 要求高时，<a href="./05-React与Next.js架构.html">05 的 Next.js Server Component</a> 本身就能在服务端取数并渲染——那还要不要独立 BFF？判断标准：<strong>视图数据是否要被多个客户端复用、是否需要聚合多个异构后端、是否承载第三方密钥</strong>。若只是单一 Web 应用的 SSR，Server Component 里直接取数更简单；若 Web/小程序/App 共用聚合逻辑或要隔离密钥，独立 BFF 的价值才显现。两者也可以共存：BFF 提供视图 API，Next.js SSR 消费 BFF。</p>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：BFF 里一个同步加密把事件循环卡死</h4>
+  <p><span class="stage">现象</span>BFF 上线后，平时 30ms 的详情页偶发 2~3 秒，且是「所有请求一起变慢」，下游监控却完全正常。</p>
+  <p><span class="stage">原因</span>有人在 BFF 里对大响应体做同步 <code>crypto</code> 解密与 JSON.parse，单次耗时 200ms；Node.js 单线程事件循环被这段同步代码占住，期间所有其他请求都无法被处理，形成队头阻塞。</p>
+  <p><span class="stage">修复</span>CPU 密集操作改用异步 API 或移到 Worker Threads / 独立服务；加事件循环延迟监控（定时测量回调实际间隔，超过阈值告警）；压测时关注 P99 而非平均；把大对象解析与签名计算从请求热路径挪走。</p>
+</div>
+<div class="debug">
+  <h4>现场二：BFF 串行调用下游，比不用 BFF 还慢</h4>
+  <p><span class="stage">现象</span>引入 BFF 后首屏从 1.8 秒变成 2.4 秒，多了一跳反而更慢。</p>
+  <p><span class="stage">原因</span>BFF 里图省事写成 <code>await getOrder(); await getSku(); await getCoupon();</code> 串行调用，总耗时是各下游之和，还多了一次浏览器→BFF 的网络往返。</p>
+  <p><span class="stage">修复</span>无依赖的下游一律 <code>Promise.all</code> 并行；BFF 与浏览器同域部署减少一跳；对只读视图数据加短缓存；用链路追踪对比「浏览器→BFF」与「BFF→各下游」耗时，确认聚合收益。</p>
+</div>
+<div class="debug">
+  <h4>现场三：BFF 变成新的「大泥球」，逻辑越堆越重</h4>
+  <p><span class="stage">现象</span>半年后 BFF 里塞进了业务校验、数据写入、权限计算、消息发送，发布频率比领域后端还高，一处改动牵动所有页面。</p>
+  <p><span class="stage">原因</span>把 BFF 当成了「什么都能加」的万能层，混淆了「视图聚合」与「领域业务规则」，导致视图层承载了不该承载的职责。</p>
+  <p><span class="stage">修复</span>划清边界：BFF 只做「聚合、裁剪、协议适配、鉴权透传、容错」，不写领域规则、不直接写业务主数据（写操作走领域后端，BFF 只转发）；按客户端/业务域拆分文件与模块并设依赖规则；把稳定能力回沉到领域服务或共享 SDK。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">BFF</span></td><td>客户端重复聚合、串行瀑布、密钥暴露、多端漂移</td><td>多客户端、多后端聚合、展示层差异大</td><td>以为 BFF 是网关替代品，或把领域业务写进 BFF</td></tr>
+<tr><td><span class="term">接口聚合与裁剪</span></td><td>页面发多次请求、返回冗余与敏感字段</td><td>面向视图的读接口</td><td>直接透传后端实体，契约随表结构漂移</td></tr>
+<tr><td><span class="term">鉴权透传</span></td><td>各端重复实现登录、CORS 混乱或凭证泄露</td><td>网关验签后的可信上下文</td><td>信任客户端自报的用户头；BFF 自己另造一套登录</td></tr>
+<tr><td><span class="term">强弱依赖与降级</span></td><td>一个非核心接口慢/挂导致整页失败</td><td>聚合多个下游时</td><td>所有依赖一视同仁、无独立超时</td></tr>
+<tr><td><span class="term">Node.js 事件循环</span></td><td>一段同步计算拖慢全部请求</td><td>评估 BFF 容量与阻塞风险</td><td>以为 Node 多线程并行；它单线程跑 JS、靠 I/O 异步</td></tr>
+<tr><td><span class="term">SSR / Server Component</span></td><td>首屏慢、SEO 差</td><td>内容与首屏体验优先的 Web 应用</td><td>以为 SSR 与 BFF 二选一；两者可分工共存</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：边界、取舍与演进</h2>
+<ul>
+  <li><strong>该不该上 BFF</strong>：单客户端、后端接口已贴合页面、团队小 → 先用后端 API + 前端直连，避免多一跳与多一套运维；多客户端、聚合复杂、需隔离密钥或做 SSR → 上 BFF。判断依据是「聚合与适配的复杂度」，不是「别家都有」。</li>
+  <li><strong>与网关、领域后端的职责表</strong>：网关＝TLS/路由/限流/统一鉴权入口；BFF＝视图聚合/裁剪/降级/客户端适配；领域后端＝业务规则/事务/数据所有权。三层各管一段，避免职责重叠。</li>
+  <li><strong>团队与运维</strong>：BFF 由前端（或全栈）团队 Own，独立仓库、独立部署、独立监控（错误率、P99、降级率、下游耗时）；配链路 traceId 与后端打通（见 11、后端 16）；容器化部署见后端 13/15。</li>
+  <li><strong>反模式</strong>：BFF 里写领域事务；串行调用下游；同步 CPU 密集阻塞事件循环；把密钥下发前端；不设降级与超时；不分客户端把差异全塞进一堆 if。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜设计 BFF 契约</strong><p>一个「商品详情页」要聚合商品、价格、库存、评价、推荐 5 个服务，其中价格服务 P99 600ms、推荐服务常超时，评价与商品强相关。请划分强弱依赖、设计超时与降级，并说明返回给前端的契约如何表达降级。</p></div>
+<div class="answer"><strong>参考答案：</strong>强依赖：商品、价格（缺了页面核心无意义），并行调用、单次超时如 800ms，任一失败返回 5xx/503 让前端展示错误页；库存可弱依赖（超时显示「库存待确认」并禁用加购按钮）；评价、推荐为弱依赖，独立 250~300ms 超时，超时降级为空列表/热门兜底。返回契约加 <code>degraded: string[]</code>（如 <code>["recommend","reviews"]</code>）与各部分是否可用标志，前端据此提示「部分内容暂不可用」而非静默空白，并支持局部重试。所有下游并行发出，总耗时≈最慢强依赖而非之和。</div>
+<div class="exercise"><strong>题 2｜鉴权与密钥</strong><p>为什么 BFF 可以把第三方支付/地图密钥放在服务端，却不能直接把内部用户 token 透传给任意前端？</p></div>
+<div class="answer"><strong>参考答案：</strong>第三方密钥只应在服务端用于调用外部服务，绝不下发浏览器（XSS/抓包即泄露）；BFF 持有密钥、对前端只暴露自己的受控接口。用户 token 方面，登录态由网关验签、BFF 用 HttpOnly Cookie 或可信头维持，不应把能直接访问内部微服务的长期 token 交到前端任由拼接，否则前端可绕过 BFF 直接调内部接口越权；网关需剥离外部伪造头、限制内部服务仅网关/BFF 可达，BFF 再做对象级归属校验（见 10、后端 19）。</div>
+<div class="exercise"><strong>题 3｜BFF 还是 SSR</strong><p>一个纯 Web 的内容站，只有一个客户端、后端接口已贴合页面、强调 SEO 与首屏，需要独立 BFF 吗？</p></div>
+<div class="answer"><strong>参考答案：</strong>不需要独立 BFF。用 Next.js Server Component / SSR 在服务端直接取数渲染即可，更少的部署单元与网络跳数，兼顾 SEO 与 LCP。只有当出现「多客户端复用聚合、聚合多个异构后端、需隔离第三方密钥、Web/App 视图差异大」等条件时，独立 BFF 的收益才超过成本。架构师应避免为追求层数而多加一层。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>BFF 与 API 网关各管什么？为什么 BFF 通常由前端团队维护？</li>
+  <li>为什么 <code>Promise.all</code> 并行 + 强弱依赖降级是 BFF 的核心？</li>
+  <li>Node.js 事件循环为什么会被同步 CPU 代码阻塞？对 BFF 容量意味着什么？</li>
+  <li>BFF 如何处理鉴权透传与第三方密钥，既不重复造登录又不泄露凭证？</li>
+  <li>什么条件下该上 BFF，什么条件下 Next.js SSR 直接取数更合适？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>BFF 写好后要解决「怎么安全、快速、可回滚地把它和前端一起交付上线」：<a href="./15-前端部署交付与边缘发布.html">15 · 前端部署交付与边缘发布</a>；服务端接口契约的规范见 <code>../后端架构师/26-API设计与契约治理.html</code>，鉴权与密钥见 <code>../后端架构师/19-安全架构与认证授权.html</code>。也可回 <a href="./00-前端架构师技能地图.html">技能地图</a>。</p>
+
+<footer>前端架构师学习手册 · 14/16 · Node.js 与 BFF 架构</footer>
+</div>
+</body>
+</html>

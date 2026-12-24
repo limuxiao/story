@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>16 · 可访问性与国际化｜前端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">FRONTEND ARCHITECT · 16</span>
+  <h1>可访问性与国际化</h1>
+  <p class="lead">页面全用 <code>div</code> 造按钮，键盘用户和读屏器完全用不了；换个语言，文案写死在组件里要改几百处，日期和货币格式还是错的，阿拉伯语界面布局整个镜像错乱。可访问性（a11y）与国际化（i18n）不是「上线前补一补」的细节，而是<strong>要在组件库、路由、设计令牌与 CI 门禁里提前铺好的架构能力</strong>，尤其对政企、金融、出海产品是硬指标。</p>
+  <div class="pills">
+    <span class="pill pi">前置：03 HTML/CSS · 13 组件库 · 12 测试门禁</span>
+    <span class="pill pg">产出：能建立 a11y 与 i18n 的规范、组件与门禁</span>
+    <span class="pill pa">关键词：WCAG · ARIA · 键盘导航 · 文案外置 · 本地化 · RTL</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>两条「上线后才被发现」的硬伤</h4>
+  <p>① 一个政务后台做无障碍验收，发现所有下拉、弹窗、标签页都是 <code>div + onclick</code>，Tab 键进不去、Enter 触发不了、读屏器读不出「展开/收起」状态，整站需要大改。② 一个产品出海，中英文靠在组件里写 <code>isEn ? 'Submit' : '提交'</code>，加第三种语言时改了 200 个文件；金额在英文站显示 <code>1,000.50</code> 在德文站却该是 <code>1.000,50</code>，日期顺序相反，接入阿拉伯语后图标和布局没有镜像，按钮还把文字挤出了边界。</p>
+  <p>两者共同点：<strong>把「面向所有人与所有地区」当成事后补丁，而不是设计期的约束</strong>。架构师要在组件库、令牌、构建与测试里把它们内建进去。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>理解 WCAG 与 POUR 四原则，能写出语义化、键盘可达、读屏友好的组件。</li>
+  <li>正确运用 ARIA 角色、状态与标签，知道「原生标签优先于 ARIA」。</li>
+  <li>把文案外置为多语言资源，处理复数、插值、日期/数字/货币本地化与语言切换。</li>
+  <li>设计 RTL 镜像、字体与样式适配，并把 a11y/i18n 检查接入 CI 门禁。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：a11y 是「给所有人留入口」，i18n 是「把内容与外壳分离」</h2>
+<div class="model">
+  <p><strong>可访问性（a11y）</strong>的目标是让键盘用户、屏幕阅读器用户、色弱用户、低网速/老设备用户都能用。它的地基是<strong>语义化 HTML</strong>：浏览器和读屏器天生知道 <code>&lt;button&gt;</code> 可聚焦、可回车触发、有「按钮」角色，而你用 <code>&lt;div&gt;</code> 造的按钮这些全是零，得自己一条条补 ARIA 和键盘事件（还常常补不全）。</p>
+  <p><strong>国际化（i18n）</strong>的核心是<strong>把「内容」从「组件外壳」里抽出来</strong>：组件只引用 key（如 <code>t('order.submit')</code>），具体文案按当前语言从资源包取；再把日期、数字、货币、复数、排序交给标准本地化 API（<code>Intl</code>），不要手写格式。进一步本地化（l10n）还要处理 RTL 布局、字体、图标方向与文化适配。</p>
+  <pre>两套能力都内建在组件库与设计系统里
+
+  a11y：语义标签 + 键盘可达 + ARIA 状态 + 对比度令牌 + 自动化检查
+        └──▶ 基础组件(Button/Modal/Tabs/Table) 一次性做对，所有页面继承
+  i18n：文案 key + 资源包(by locale) + Intl 本地化 + 语言切换 + RTL 令牌
+        └──▶ 组件只认 key 与逻辑方向(start/end)，不认具体语言与左右</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>WCAG 与 POUR</h4><p>可感知（Perceivable，如文字对比度、图片替代文本）、可操作（Operable，如键盘可达、足够操作时间）、可理解（Understandable，如清晰报错）、健壮（Robust，如合法语义与 ARIA）。</p></div>
+  <div class="mini"><h4>原生语义 &gt; ARIA</h4><p>「第一条 ARIA 规则」：能用原生 HTML 元素就别用 ARIA 模拟。ARIA 是用来补充原生语义不足的，不是拿来把 <code>div</code> 变按钮的万能胶。</p></div>
+  <div class="mini"><h4>i18n ≠ 翻译</h4><p>翻译只换文字；国际化还包括复数规则、插值、日期/数字/货币格式、排序、时区、RTL 与文化差异。</p></div>
+  <div class="mini"><h4>逻辑方向而非物理方向</h4><p>用 <code>margin-inline-start</code> 代替 <code>margin-left</code>，用「start/end」表达方位，RTL 下 CSS 自动镜像，无需为每种语言写样式。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.0 从零跑通一个「无障碍 + 双语」小页面（逐行跟做 + 自动扫描）</h3>
+<p>不用框架，一个 HTML 文件就能把 a11y 与 i18n 的最小闭环跑通，并用 <code>axe-core</code> 自动扫出违规，亲眼看到「div 造按钮」和「原生 button」的差别。</p>
+<pre><code># ① 建目录与文件
+mkdir a11y-i18n-demo &amp;&amp; cd a11y-i18n-demo &amp;&amp; npm init -y
+npm i -D axe-core playwright &amp;&amp; npx playwright install chromium
+
+# ② index.html —— 完整可运行
+&lt;!doctype html&gt;&lt;html lang="zh-CN"&gt;&lt;head&gt;&lt;meta charset="utf-8"&gt;
+&lt;title&gt;demo&lt;/title&gt;&lt;/head&gt;&lt;body&gt;
+  &lt;label for="phone" id="lbl-phone"&gt;手机号&lt;/label&gt;
+  &lt;input id="phone" type="tel" aria-invalid="true" aria-describedby="err-phone"&gt;
+  &lt;span id="err-phone" role="alert"&gt;请输入 11 位手机号&lt;/span&gt;
+  &lt;div id="bad-btn" onclick="alert('x')"&gt;div 假按钮&lt;/div&gt;        &lt;!-- 故意留一个反例给 axe 扫 --&gt;
+  &lt;button type="button" id="ok-btn"&gt;真按钮&lt;/button&gt;
+  &lt;p id="msg"&gt;&lt;/p&gt;
+  &lt;script&gt;
+    const dict = {
+      zh: { submit: '提交订单', items: '共 {count} 件商品', money: '合计 {amount}' },
+      en: { submit: 'Place order', items: '{count} items', money: 'Total {amount}' },
+    };
+    let locale = 'zh';
+    function render() {
+      const t = dict[locale];
+      document.getElementById('ok-btn').textContent = t.submit;
+      document.getElementById('msg').textContent =
+        t.items.replace('{count}', 3) + ' / ' +
+        t.money.replace('{amount}', new Intl.NumberFormat(locale,
+          { style: 'currency', currency: locale === 'zh' ? 'CNY' : 'USD' }).format(1000.5));
+      document.documentElement.lang = locale;
+    }
+    document.getElementById('ok-btn').onclick = () =&gt; { locale = locale === 'zh' ? 'en' : 'zh'; render(); };
+    render();
+  &lt;/script&gt;
+&lt;/body&gt;&lt;/html&gt;</code></pre>
+<pre><code># ③ 用 axe-core 自动扫描无障碍违规（Node 脚本）
+node -e '
+const { chromium } = require("playwright");
+const fs = require("fs");
+(async () =&gt; {
+  const b = await chromium.launch(); const p = await b.newPage();
+  await p.goto("file://" + process.cwd() + "/index.html");
+  await p.addScriptTag({ path: require.resolve("axe-core/axe.min.js") });
+  const r = await p.evaluate(() =&gt; axe.run());
+  console.log("违规数:", r.violations.length);
+  r.violations.forEach(v =&gt; console.log(" -", v.id, v.impact, v.nodes.length, "处"));
+  await b.close();
+})();
+'
+# 你会看到 axe 报出 div 假按钮的 click-events-have-key-events / interactive-supports-focus 等违规；
+# 把 div 换成原生 &lt;button&gt; 后重跑，违规数下降 —— 这就是「原生语义优先」的实证。
+# 点击「提交订单」切换语言，观察按钮文案与 Intl 货币从 ¥1,000.50 变为 $1,000.50。</code></pre>
+<h4>深入一步：对比度不是「看起来差不多」</h4>
+<p>WCAG AA 要求正文文字与背景对比度 ≥ <strong>4.5:1</strong>（大号文字 ≥ 3:1）。对比度由相对亮度算出 <code>(L1 + 0.05) / (L2 + 0.05)</code>，例如 <code>#767676</code> 配白底恰好约 4.54:1，而常见的浅灰 <code>#999999</code> 配白底只有约 2.85:1——设计师凭肉眼觉得「清楚」，无障碍验收却不通过。所以对比度应在<strong>设计令牌定义阶段</strong>用工具校验，并作为 CI 门禁，而不是上线前逐页抽查。</p>
+
+<h3>3.1 可访问组件：语义、键盘与 ARIA</h3>
+<pre><code>&lt;!-- 反例：div 造按钮，键盘、读屏器、表单提交全失效 --&gt;
+&lt;div class="btn" onclick="submit()"&gt;提交&lt;/div&gt;
+
+&lt;!-- 正例：原生 button + 清晰标签 + 状态 --&gt;
+&lt;button type="submit" class="btn-primary" aria-busy="loading"&gt;提交&lt;/button&gt;
+
+&lt;!-- 表单：label 关联、错误通过 aria-describedby 与 role="alert" 播报 --&gt;
+&lt;label for="phone"&gt;手机号&lt;/label&gt;
+&lt;input id="phone" type="tel" aria-invalid="true" aria-describedby="phone-err" /&gt;
+&lt;span id="phone-err" role="alert"&gt;请输入 11 位手机号&lt;/span&gt;
+
+&lt;!-- 折叠面板：用原生 button 控制，aria-expanded 表达展开状态，aria-controls 指向内容 --&gt;
+&lt;button type="button" aria-expanded="false" aria-controls="panel-1"&gt;查看详情&lt;/button&gt;
+&lt;div id="panel-1" hidden&gt;…&lt;/div&gt;</code></pre>
+<pre><code>// 弹窗/模态框的键盘与焦点管理（组件库应统一实现）
+// 1) 打开时焦点移入弹窗，记录触发元素；2) Tab 在弹窗内循环（focus trap）；
+// 3) Esc 关闭；4) 关闭后焦点还给触发元素；5) role="dialog" aria-modal="true" + 标题 aria-labelledby
+// 用现成无障碍原语库（如 Radix UI / React Aria / Headless UI）比手写更可靠</code></pre>
+<table>
+<tr><th>要点</th><th>解决什么</th><th>常见错误</th></tr>
+<tr><td>原生 <code>button/a/input</code></td><td>自带焦点、键盘、角色与语义</td><td>全用 <code>div/span</code> + onclick</td></tr>
+<tr><td><code>label for</code> 关联输入框</td><td>点击标签聚焦，读屏器读出字段名</td><td>只用 placeholder 当标签（输入后消失）</td></tr>
+<tr><td><code>aria-expanded/checked/selected</code></td><td>把组件状态告诉读屏器</td><td>只改 CSS 类，状态对辅助技术不可见</td></tr>
+<tr><td>焦点可见 + 焦点管理</td><td>键盘用户知道当前在哪、弹窗不「丢焦点」</td><td><code>outline: none</code> 且不给替代焦点样式</td></tr>
+<tr><td>对比度 ≥ 4.5:1（正文）</td><td>色弱与强光下可读</td><td>浅灰小字配白底，设计令牌阶段未校验</td></tr>
+</table>
+
+<h3>3.2 国际化：文案外置与本地化格式</h3>
+<pre><code>// locales/zh-CN.json
+{ "order.submit": "提交订单", "order.items": "共 {count} 件商品", "order.total": "合计 {amount}" }
+// locales/de-DE.json
+{ "order.submit": "Bestellung absenden", "order.items": "{count} Artikel", "order.total": "Gesamt {amount}" }
+
+// 组件只引用 key，不写死文案（i18next / vue-i18n / FormatJS 同理）
+&lt;button type="submit"&gt;{ t('order.submit') }&lt;/button&gt;
+&lt;p&gt;{ t('order.items', { count }) }&lt;/p&gt;
+
+// 数字、货币、日期一律用 Intl，不手写拼接
+const money = new Intl.NumberFormat(locale, { style: 'currency', currency: 'CNY' }).format(1000.5);
+// zh-CN → ¥1,000.50；de-DE → 1.000,50 €（本地化与货币需匹配）
+const date = new Intl.DateTimeFormat(locale, { dateStyle: 'long' }).format(new Date());</code></pre>
+<table>
+<tr><th>维度</th><th>正确做法</th><th>不做会怎样</th></tr>
+<tr><td>文案外置</td><td>key + 资源包，按 locale 加载</td><td>组件里写死，加语言翻遍所有文件</td></tr>
+<tr><td>复数与插值</td><td>用 i18n 库的 plural（如 <code>{count}</code> 与单复数形式）</td><td>英文 "1 item" / "2 items" 靠手写 if</td></tr>
+<tr><td>数字/货币/日期</td><td><code>Intl.NumberFormat</code> / <code>DateTimeFormat</code>，含时区</td><td>小数点与千分位错、时区错乱</td></tr>
+<tr><td>语言切换与回退</td><td>URL/Cookie 存 locale，缺 key 回退默认语言并记录</td><td>刷新丢失语言、缺翻译显示 key 原文</td></tr>
+<tr><td>语言包按需加载</td><td>按路由/语言动态 import，避免全量打包</td><td>几十种语言全塞进首屏包</td></tr>
+</table>
+
+<h3>3.3 RTL 与逻辑方向</h3>
+<pre><code>&lt;html lang="ar" dir="rtl"&gt;…&lt;/html&gt;
+
+/* 用逻辑属性，RTL 下自动镜像，无需写 [dir=rtl] 覆盖一堆 left/right */
+.card { padding-inline-start: 16px; border-inline-end: 1px solid var(--line); }
+.toolbar { display: flex; gap: 8px; }   /* flex 的起止随 dir 自动翻转 */
+
+/* 需要镜像的图标用 transform，方向性图标（如「返回箭头」）才需翻转 */
+[dir="rtl"] .icon-back { transform: scaleX(-1); }</code></pre>
+<p>组件与样式从一开始就使用 <code>inline-start/inline-end</code> 与「start/end」命名，RTL 支持几乎是免费的；若先写死 <code>left/right</code> 再补 RTL，往往要翻遍整个样式表。</p>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：无障碍验收不通过，整站 div 重写</h4>
+  <p><span class="stage">现象</span>政务项目验收，读屏器无法朗读菜单与弹窗，键盘 Tab 进不了下拉框，只能靠鼠标；评估需重写大量页面。</p>
+  <p><span class="stage">原因</span>组件库用 <code>div</code> 自造所有交互控件，没有焦点管理、没有 ARIA 状态、没有键盘事件；a11y 到验收才补。</p>
+  <p><span class="stage">修复</span>在基础组件层一次性替换为语义化元素或引入无障碍原语库（Radix/React Aria/Headless UI），统一补齐键盘导航、焦点陷阱、ARIA 状态与可见焦点样式；加 <code>axe-core</code> 自动化扫描进 CI，拦截新增违规；关键流程做人工键盘与读屏器回归。</p>
+</div>
+<div class="debug">
+  <h4>现场二：加一门语言改了 200 个文件，格式还错</h4>
+  <p><span class="stage">现象</span>产品新增日语，开发全局搜中文文案逐个替换，漏改多处；英文站金额与日期格式不对，德语站小数点混乱。</p>
+  <p><span class="stage">原因</span>文案写死在组件里、用三元表达式切换语言；数字日期靠字符串拼接，没用标准本地化。</p>
+  <p><span class="stage">修复</span>建立 i18n 资源包与 key 规范，组件只引用 <code>t('key')</code>；数字/货币/日期统一走 <code>Intl</code>；CI 检查「组件中不得出现硬编码用户文案」与「缺失翻译 key」；语言包按需加载、缺 key 回退默认语言并上报。</p>
+</div>
+<div class="debug">
+  <h4>现场三：RTL 布局镜像错乱，图标与边距全反</h4>
+  <p><span class="stage">现象</span>接入阿拉伯语后，侧边栏跑到右边但图标方向不对，输入框前缀图标与文字重叠，按钮文字被挤断。</p>
+  <p><span class="stage">原因</span>样式大量写死 <code>margin-left/right</code>、<code>text-align:left</code>，图标未区分方向性，字体与容器宽度未适配 RTL/阿语字形。</p>
+  <p><span class="stage">修复</span>全局改用逻辑属性（<code>inline-start/end</code>）；用 flex/grid 的起止自动镜像；只对「返回」等方向性图标做 <code>scaleX(-1)</code>；选支持阿语的字体并给弹性容器足够空间；用 <code>dir="rtl"</code> 的场景化截图测试覆盖关键页面。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">a11y / WCAG</span></td><td>键盘/读屏用户不可用，政企与出海验收不过</td><td>所有面向公众或企业的产品</td><td>以为只是「加个 alt」，或上线前补一补即可</td></tr>
+<tr><td><span class="term">ARIA</span></td><td>自定义控件状态对辅助技术不可见</td><td>原生标签语义不足时补充角色/状态/标签</td><td>用 ARIA 把 div 硬变按钮；正确的第一选择是原生标签</td></tr>
+<tr><td><span class="term">焦点管理 / Focus Trap</span></td><td>弹窗打开焦点丢失、Tab 跑到背景页面</td><td>模态框、抽屉、下拉菜单</td><td>只做视觉遮罩，不管键盘焦点</td></tr>
+<tr><td><span class="term">i18n / l10n</span></td><td>多语言靠硬编码，格式与文化适配缺失</td><td>多地区/多语言产品</td><td>把 i18n 等同于翻译文本</td></tr>
+<tr><td><span class="term">Intl API</span></td><td>日期/数字/货币格式与本地习惯不符</td><td>所有格式化展示</td><td>手写 <code>toFixed</code> 与字符串拼接日期</td></tr>
+<tr><td><span class="term">RTL / 逻辑属性</span></td><td>阿语等镜像布局错乱</td><td>支持从右到左语言</td><td>用 <code>[dir=rtl]</code> 覆盖全部 left/right</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：把 a11y 与 i18n 做成默认能力</h2>
+<ul>
+  <li><strong>内建在设计系统与组件库</strong>（见 13）：基础组件一次性做对语义、键盘、ARIA、对比度令牌与逻辑方向，所有业务页面继承；比逐页补漏成本低一个量级。</li>
+  <li><strong>自动化门禁 + 人工回归</strong>：CI 接入 <code>axe-core</code>/<code>eslint-plugin-jsx-a11y</code> 扫描与「硬编码文案 / 缺失 key」检查；关键流程用键盘与读屏器做人工抽检，自动化覆盖不了全部体验问题。</li>
+  <li><strong>令牌与字体层支持</strong>：颜色令牌在定义时校验对比度；间距用逻辑属性；字体栈覆盖多语言字形；日期/货币格式集中封装，不在页面各写一套。</li>
+  <li><strong>反模式</strong>：验收前才补无障碍；组件里写死文案；手写数字日期格式；<code>outline:none</code> 不留替代；用物理 left/right 再打 RTL 补丁。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜无障碍组件</strong><p>一个自定义「标签页 Tabs」组件，需要满足哪些语义、键盘与 ARIA 要求？</p></div>
+<div class="answer"><strong>参考答案：</strong>语义：标签列表用 <code>role="tablist"</code>，每个标签 <code>role="tab"</code> + <code>aria-selected</code> + <code>aria-controls</code> 指向对应面板，面板 <code>role="tabpanel"</code> + <code>aria-labelledby</code> 指回标签；键盘：左右方向键在标签间切换、Home/End 跳首尾、Enter/Space 激活（自动激活模式下方向键即切换），Tab 键进入/离开标签组；焦点：当前标签有可见焦点样式且 <code>tabindex</code> 正确管理（选中项 0，其余 -1）；优先使用 Radix/React Aria 等原语库而非从零手写。CI 用 axe 扫描无违规。</div>
+<div class="exercise"><strong>题 2｜i18n 改造</strong><p>组件里写着 <code>isEn ? "You have " + n + " items" : "你有 " + n + " 件商品"</code> 和 <code>new Date().toLocaleString()</code>，如何改造成可支持多语言与固定格式？</p></div>
+<div class="answer"><strong>参考答案：</strong>把文案外置到资源包并用 key：<code>t('cart.items', { count: n })</code>，英文资源用 i18n 库的复数规则（<code>one</code>/<code>other</code>），中文用对应形式；日期改为 <code>new Intl.DateTimeFormat(locale, { dateStyle:'medium', timeZone: userTz }).format(date)</code>，显式指定 locale 与时区而非依赖浏览器默认；语言状态存 URL/Cookie，缺 key 回退默认语言；CI 检查组件无硬编码用户文案与缺失翻译。</div>
+<div class="exercise"><strong>题 3｜RTL</strong><p>如何以最低成本让一个已有组件库支持 RTL？</p></div>
+<div class="answer"><strong>参考答案：</strong>把样式中的物理方向属性（<code>margin-left/right</code>、<code>padding-left/right</code>、<code>text-align:left</code>、<code>left/right</code>）系统替换为逻辑属性（<code>margin-inline-start/end</code>、<code>text-align:start</code>、<code>inset-inline-start</code>）；布局用 flex/grid 的起止随 <code>dir="rtl"</code> 自动镜像；只有「返回箭头」等方向性图标做 <code>scaleX(-1)</code>；在 <code>&lt;html dir="rtl"&gt;</code> 下对关键页面做截图回归与字体/溢出检查。越早用逻辑属性，改造成本越低。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>WCAG 的 POUR 四原则是什么？为什么说「原生语义优先于 ARIA」？</li>
+  <li>模态框需要管理哪些焦点行为？为什么 <code>outline: none</code> 不能直接删？</li>
+  <li>i18n 与 l10n、翻译的区别是什么？为什么数字和日期必须用 Intl？</li>
+  <li>逻辑属性（inline-start/end）如何让 RTL 支持几乎免费？</li>
+  <li>为什么 a11y 与 i18n 应该内建在组件库与 CI 门禁，而不是上线前补？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>前端架构师 16 本手册至此闭环。建议结合 <a href="./13-微前端组件库与前端架构设计.html">13 设计系统</a> 把 a11y/i18n 内建进组件库，结合 <a href="./14-Node.js与BFF架构.html">14 BFF</a> 与 <a href="./15-前端部署交付与边缘发布.html">15 部署发布</a> 完成全栈交付，并配合 <code>../后端架构师/25-架构师软技能与技术领导力.html</code> 做 ADR、评审与复盘。也可回 <a href="./00-前端架构师技能地图.html">技能地图</a> 或 <a href="../00-全栈学习总导航.html">总导航</a>。</p>
+
+<footer>前端架构师学习手册 · 16/16 · 可访问性与国际化</footer>
+</div>
+</body>
+</html>
