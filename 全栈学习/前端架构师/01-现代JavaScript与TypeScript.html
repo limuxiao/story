@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>01 · 现代 JavaScript 与 TypeScript｜前端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">FRONTEND ARCHITECT · 01</span>
+  <h1>现代 JavaScript 与 TypeScript</h1>
+  <p class="lead">后端把 <code>order_amount</code> 改成了字符串，前端页面显示 <code>NaN</code>；同事把 <code>user.id</code> 写成 <code>user.userId</code>，编译没报错，上线才白屏；一个 <code>async</code> 函数忘了 <code>await</code>，列表永远显示加载中。前端架构师不靠「多写几行判断」兜底，而是用<strong>类型契约把错误挡在编译期，用异步与模块模型把复杂度关在边界内</strong>。</p>
+  <div class="pills">
+    <span class="pill pi">前置：02 浏览器原理</span>
+    <span class="pill pg">产出：能设计工程级类型契约与异步流程</span>
+    <span class="pill pa">关键词：事件循环 · Promise · 类型收窄 · 泛型 · 契约</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>一次「后端改字段」引发的线上事故</h4>
+  <p>订单列表页从接口拿到 <code>{ id, amount, status }</code>，前端用 <code>amount.toFixed(2)</code> 格式化。后端某次把 <code>amount</code> 从数字改成字符串以保留精度，类型没同步，测试环境造的数据恰好能隐式转换，生产一上线满屏 <code>TypeError: amount.toFixed is not a function</code>。排查又发现：同一份接口在三个团队各写了一份手写类型，彼此不一致；某个请求忘了 <code>await</code>，错误被 <code>try/catch</code> 吞掉，页面永远转圈。</p>
+  <p>学完这一章，你要能把「数据形状、异步时序、模块边界」变成可验证的契约与模型，而不是靠人肉记忆和运行时碰运气。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>讲清事件循环、微任务/宏任务，能解释 Promise 与 async/await 的执行时序与竞态。</li>
+  <li>用 TypeScript 的类型、联合类型、收窄、泛型与穷尽检查建立接口契约。</li>
+  <li>设计统一的请求层与错误处理，避免吞异常、重复请求与竞态覆盖。</li>
+  <li>判断何时用严格类型、何时用运行时校验，并理解类型不是安全边界。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：类型是「编译期的契约」，事件循环是「单线程的调度表」</h2>
+<div class="model">
+  <p>把 TypeScript 想成<strong>合同文本</strong>：它不保证对方一定履约（运行时数据可能脏），但它保证「我方代码按合同写」，且合同一改，所有依赖处立刻报错。把事件循环想成<strong>单人窗口的排队叫号</strong>：同步代码是正在办的业务，微任务（Promise 回调）是插队优先办的加急件，宏任务（定时器、I/O）是下一轮叫号。理解这张调度表，才知道为什么 <code>await</code> 之后的代码会晚一步、为什么两个并发请求可能后发先至。</p>
+  <pre>从接口到界面的数据流（类型与异步都挂在这条链上）
+
+  API 响应(JSON，不可信) ──▶ 运行时校验(zod 等) ──▶ 静态类型 DTO
+                                    │                    │
+      字段/类型不符立刻报错 ◀────────┘        编译期约束所有消费方
+                                                        │
+                                                        ▼
+                                        状态层(服务端状态 / 客户端状态)
+                                                        │
+                                                        ▼
+                                        组件渲染 ◀── 事件循环调度更新
+                                                        │
+        用户操作 ──▶ 事件处理器 ──▶ async 调用 ──▶ 竞态/取消/错误处理</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>静态类型 ≠ 运行时校验</h4><p>类型在编译后会被擦除，接口返回的脏数据不会因此变干净。边界处（网络、存储、用户输入）必须做运行时校验，再把结果赋给静态类型。</p></div>
+  <div class="mini"><h4>any 是会传染的</h4><p>一个 <code>any</code> 会让经过它的整条类型链退化。宁可用 <code>unknown</code> + 收窄，也不要用 <code>any</code> 掩盖问题。</p></div>
+  <div class="mini"><h4>async 不是「并行」</h4><p><code>await</code> 是顺序等待；要并行用 <code>Promise.all</code>。忘 <code>await</code> 会把 Promise 对象当值用，且异常脱离当前调用栈。</p></div>
+  <div class="mini"><h4>模块边界是依赖方向</h4><p>用 ES Module 的 import/export 显式声明依赖，避免全局挂载与循环依赖；类型契约集中在 <code>types/</code> 或由 OpenAPI 生成。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.1 用联合类型与穷尽检查建模业务状态</h3>
+<pre><code>// 用可辨识联合描述「加载中 / 成功 / 失败」，让非法状态无法表示
+type LoadState&lt;T&gt; =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'success'; data: T }
+  | { status: 'error'; message: string; code?: number };
+
+type Order = { id: string; amount: number; status: 'UNPAID' | 'PAID' | 'CANCELLED' };
+
+function render(state: LoadState&lt;Order[]&gt;): string {
+  switch (state.status) {
+    case 'idle':     return '等待查询';
+    case 'loading':  return '加载中…';
+    case 'success':  return state.data.map(o =&gt; `${o.id}: ${o.amount.toFixed(2)}`).join('\n');
+    case 'error':    return `错误 ${state.code ?? ''}: ${state.message}`;
+    default:
+      const never: never = state;   // 新增一种状态而忘了处理，这里编译报错
+      return never;
+  }
+}</code></pre>
+<table>
+  <tr><th>写法</th><th>为什么</th><th>不做会怎样</th></tr>
+  <tr><td>可辨识联合 <code>status</code></td><td>把互斥字段绑在一起，<code>success</code> 才有 <code>data</code></td><td>用 <code>{ loading?, data?, error? }</code> 会出现「既 loading 又有 data」的非法状态</td></tr>
+  <tr><td><code>never</code> 穷尽检查</td><td>新增分支时编译期强制补齐处理</td><td>新增状态后旧 switch 静默落空，页面空白</td></tr>
+  <tr><td><code>amount: number</code></td><td>金额字段静态约束，格式化函数只接受 number</td><td>后端改字符串后 <code>toFixed</code> 运行时崩溃</td></tr>
+</table>
+
+<h3>3.2 边界处运行时校验 + 泛型请求层</h3>
+<pre><code>import { z } from 'zod';
+
+const OrderSchema = z.object({
+  id: z.string(),
+  amount: z.number().nonnegative(),
+  status: z.enum(['UNPAID', 'PAID', 'CANCELLED']),
+});
+type Order = z.infer&lt;typeof OrderSchema&gt;;   // 类型从校验 schema 单一来源生成
+
+class ApiError extends Error {
+  constructor(public status: number, public code: string, message: string) { super(message); }
+}
+
+async function request&lt;T&gt;(url: string, schema: z.ZodType&lt;T&gt;, signal?: AbortSignal): Promise&lt;T&gt; {
+  const res = await fetch(url, { signal, credentials: 'include' });
+  if (!res.ok) {
+    const body = await res.json().catch(() =&gt; ({}));
+    throw new ApiError(res.status, body.code ?? 'UNKNOWN', body.message ?? '请求失败');
+  }
+  const parsed = schema.safeParse(await res.json());
+  if (!parsed.success) {
+    throw new Error(`接口契约不符: ${parsed.error.issues.map(i =&gt; i.path.join('.')).join(', ')}`);
+  }
+  return parsed.data;
+}
+
+const listOrders = (signal?: AbortSignal) =&gt; request('/api/orders', z.array(OrderSchema), signal);</code></pre>
+<table>
+  <tr><th>设计点</th><th>作用</th><th>注意</th></tr>
+  <tr><td>schema 单一来源</td><td>运行时校验与静态类型同源，改字段只改一处</td><td>对接 OpenAPI 时可用 openapi-typescript / orval 自动生成</td></tr>
+  <tr><td>泛型 <code>request&lt;T&gt;</code></td><td>统一鉴权、错误码、超时、traceId，避免各页面重复封装</td><td>不要把业务判断塞进通用请求层</td></tr>
+  <tr><td><code>AbortSignal</code></td><td>组件卸载或参数变化时取消旧请求，防竞态覆盖</td><td>取消本身要被识别，不要当成错误弹窗</td></tr>
+  <tr><td>自定义 <code>ApiError</code></td><td>区分业务错误、网络错误与契约错误，便于降级与上报</td><td>错误文本不要直接暴露接口堆栈给用户</td></tr>
+</table>
+
+<h3>3.3 用 AbortController 解掉并发竞态</h3>
+<pre><code>// 搜索框：用户连续输入，只采纳最后一次请求的结果
+let controller: AbortController | null = null;
+async function onKeywordChange(keyword: string) {
+  controller?.abort();                       // 取消上一次未完成的请求
+  const my = new AbortController();
+  controller = my;
+  try {
+    const orders = await listOrders(my.signal);
+    render(orders);
+  } catch (e) {
+    if (e instanceof DOMException &amp;&amp; e.name === 'AbortError') return; // 主动取消，忽略
+    reportError(e);
+  }
+}</code></pre>
+<p>事件循环的关键直觉：<code>await</code> 会把后续代码排进微任务队列，期间用户可能又触发了新输入。没有取消机制时，先发的慢请求可能后返回，把旧结果盖到新输入框上。取消 + 请求序号（seq）是处理竞态的两种标准手段。</p>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：忘了 await，错误被吞、列表永远转圈</h4>
+  <p><span class="stage">现象</span>页面一直显示 loading，控制台没有红色报错，网络面板却能看到接口 500。</p>
+  <p><span class="stage">原因</span>代码写成 <code>try { loadData(); } catch (e) { showError(e); }</code>，漏了 <code>await</code>。<code>loadData()</code> 返回 Promise，同步的 try/catch 立刻结束，Promise 拒绝变成未处理的 rejection，<code>finally</code> 里关 loading 的逻辑要么没执行要么提前执行。</p>
+  <p><span class="stage">修复</span>补 <code>await</code>；用 ESLint 规则 <code>@typescript-eslint/no-floating-promises</code> 禁止悬空 Promise；请求层统一设置超时与错误上报，并在 <code>finally</code> 中可靠地结束 loading 状态。</p>
+</div>
+<div class="debug">
+  <h4>现场二：后端字段改名，全站静态类型却没拦住</h4>
+  <p><span class="stage">现象</span>后端把 <code>userId</code> 改成 <code>uid</code>，前端 TypeScript 编译通过，但所有「我的订单」页显示空。</p>
+  <p><span class="stage">原因</span>各页面手写 <code>interface</code>，且请求结果直接 <code>as Order[]</code> 断言，绕过了类型检查；类型断言不会做任何运行时校验。</p>
+  <p><span class="stage">修复</span>接口类型由 OpenAPI 自动生成或统一维护在 <code>types/api.d.ts</code>；禁用 <code>as</code> 断言，改用 zod 等运行时校验；在 CI 中加「后端契约变更 → 前端类型同步」检查，契约不符直接构建失败。</p>
+</div>
+<div class="debug">
+  <h4>现场三：循环依赖导致打包后 undefined</h4>
+  <p><span class="stage">现象</span>本地开发正常，生产构建后某个工具类在初始化时为 <code>undefined</code>，偶发崩溃。</p>
+  <p><span class="stage">原因</span><code>a.ts</code> import <code>b.ts</code>，<code>b.ts</code> 又 import <code>a.ts</code>，ES Module 求值顺序在生产打包（循环引用）下与开发服务器不同，模块未完成初始化就被读取。</p>
+  <p><span class="stage">修复</span>抽取公共底层模块打破环；用 <code>dependency-cruiser</code> 或 ESLint <code>import/no-cycle</code> 在 CI 禁止循环依赖；把常量/类型放在独立无依赖文件。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">事件循环</span></td><td>解释不了异步顺序、UI 卡顿与竞态</td><td>异步调度、渲染时机</td><td>以为 Promise 回调和 setTimeout 同优先级；微任务先于宏任务</td></tr>
+<tr><td><span class="term">微任务 / 宏任务</span></td><td>await 之后的执行顺序靠猜</td><td>Promise.then、queueMicrotask vs setTimeout</td><td>把微任务当成「立刻同步执行」</td></tr>
+<tr><td><span class="term">类型收窄</span></td><td>到处写非空断言与非空判断</td><td>联合类型、可空值处理</td><td>用 <code>as</code> 强转代替收窄，把运行时风险藏起来</td></tr>
+<tr><td><span class="term">可辨识联合</span></td><td>出现非法状态组合，渲染分支遗漏</td><td>加载态、状态机、消息类型</td><td>用多个可选布尔字段代替互斥状态</td></tr>
+<tr><td><span class="term">泛型</span></td><td>为每种响应复制一套请求函数</td><td>请求层、工具函数、容器组件</td><td>滥用泛型把可读性搞差；泛型不是运行时校验</td></tr>
+<tr><td><span class="term">unknown</span></td><td>用 any 让类型系统失效</td><td>接收不可信外部数据</td><td>把 unknown 当 any 直接访问属性</td></tr>
+<tr><td><span class="term">AbortController</span></td><td>并发请求竞态覆盖、卸载后仍更新状态</td><td>搜索联想、Tab 切换、页面卸载</td><td>以为 abort 会抛业务错误，需要区分取消与失败</td></tr>
+<tr><td><span class="term">运行时校验</span></td><td>编译期类型过、线上脏数据崩</td><td>网络响应、localStorage、表单输入</td><td>以为 TypeScript 会在运行时校验 JSON</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：把类型做成团队契约</h2>
+<h3>6.1 类型分层与契约来源</h3>
+<table>
+<tr><th>层</th><th>来源</th><th>治理方式</th></tr>
+<tr><td>外部 API 类型</td><td>OpenAPI / GraphQL schema 自动生成</td><td>后端契约变更触发前端重新生成与 CI 校验，禁止手写漂移</td></tr>
+<tr><td>领域/视图模型</td><td>由 API 类型映射而来</td><td>前端DTO与展示解耦，后端改字段只影响映射层</td></tr>
+<tr><td>组件 Props 类型</td><td>组件自声明</td><td>用联合类型限制合法组合，禁止 <code>any</code> 与宽松可选堆砌</td></tr>
+<tr><td>全局/环境类型</td><td><code>env.d.ts</code> 与配置 schema</td><td>环境变量缺失在启动时报错，而不是运行时 undefined</td></tr>
+</table>
+<h3>6.2 取舍与容量</h3>
+<ul>
+  <li><strong>严格度 vs 交付速度</strong>：核心交易/资金链路开 <code>strict: true</code>、<code>noUncheckedIndexedAccess</code>；快速原型可阶段性放宽，但要设收口期限。别把「打开 strict」当成一次大爆炸重构，按模块逐步收紧。</li>
+  <li><strong>运行时校验的成本</strong>：zod 等校验每个请求增加微秒到毫秒级开销，对高 QPS 列表页可接受；对超大数据集可按采样或仅在边界校验，但不要为了性能完全省掉边界校验。</li>
+  <li><strong>异步并发上限</strong>：批量请求用 <code>Promise.allSettled</code> 并控制并发度（如每批 5~10），避免一次发出上百请求打爆浏览器连接数与后端。</li>
+  <li><strong>反模式</strong>：满屏 <code>as any</code> / <code>@ts-ignore</code>；把 <code>try/catch</code> 写成空块吞错误；在通用请求层堆业务判断；用全局可变变量在异步流程中传状态。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜类型建模</strong><p>为「支付单」建模：状态有 待支付/已支付/已关闭/退款中；只有已支付或退款中才有 <code>refundableAmount</code>；已关闭必须有 <code>closeReason</code>。请用可辨识联合表达，并保证非法状态无法构造。</p></div>
+<div class="answer"><strong>参考答案：</strong><code>type Payment = { id: string; amount: number } &amp; ( { status:'UNPAID' } | { status:'PAID'; refundableAmount:number } | { status:'REFUNDING'; refundableAmount:number } | { status:'CLOSED'; closeReason:string } );</code>。用交叉类型把公共字段与互斥状态组合，消费时 <code>switch (payment.status)</code> 自动收窄；加 <code>never</code> 穷尽检查。这样「已关闭却带 refundableAmount」「已支付却没有可退金额」在编译期就写不出来。</div>
+<div class="exercise"><strong>题 2｜并发竞态</strong><p>一个筛选表单有 3 个条件，每次改动都要重新请求列表。请说明如何保证只渲染最新条件的结果，并说明组件卸载后的处理。</p></div>
+<div class="answer"><strong>参考答案：</strong>每次请求前 <code>controller?.abort()</code>，新建 <code>AbortController</code> 并传给 <code>fetch</code>；catch 中识别 <code>AbortError</code> 直接忽略，不弹错、不报监控；组件卸载的 cleanup 中调用 <code>controller.abort()</code>。也可叠加自增请求序号 seq，仅在 <code>seq === latestSeq</code> 时 <code>setState</code>。双保险的原因是有些请求库不支持 Abort 或已 resolve 后回调才排队。</div>
+<div class="exercise"><strong>题 3｜契约治理</strong><p>后端把 <code>amount: number</code> 改为字符串以保留两位小数，前端如何做到「改动立刻被发现、且不靠人肉核对」？</p></div>
+<div class="answer"><strong>参考答案：</strong>以 OpenAPI 为唯一真源，CI 中由后端契约自动生成前端 TS 类型与 zod schema；后端契约变更后前端构建阶段类型不匹配即失败。请求层在响应边界用 schema 校验，字段类型不符立刻抛出契约错误并上报监控，而不是让 <code>toFixed</code> 在生产崩溃。金额字段更应在前后端统一用整数分或Decimal字符串，避免浮点误差，并在类型层显式标注单位。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>为什么 <code>await</code> 之后的代码会在微任务里执行？<code>Promise.all</code> 和顺序 <code>await</code> 的耗时差别来自哪里？</li>
+  <li>TypeScript 类型为什么不能替代运行时校验？<code>as</code> 断言与 <code>unknown</code> + 收窄的本质区别是什么？</li>
+  <li>可辨识联合相比「多个可选字段」解决了什么问题？<code>never</code> 穷尽检查在什么场景下最有用？</li>
+  <li>并发请求为什么会「后发先至」覆盖结果？AbortController 与请求序号各解决哪一半问题？</li>
+  <li>为什么要把 API 类型做成自动生成而不是各页面手写？<code>any</code> 在团队工程中为什么代价很高？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>语言和类型是地基，接下来看它运行在什么之上：<a href="./02-浏览器原理与前端网络.html">02 浏览器原理与前端网络</a> 解释渲染、缓存与跨域；<a href="./06-状态管理与数据流.html">06 状态管理与数据流</a> 把类型契约接入状态层；<a href="./12-前端测试与质量门禁.html">12 前端测试与质量门禁</a> 把类型检查与测试放进 CI。也可到 <a href="./00-前端架构师技能地图.html">技能地图</a> 查看整体路径。</p>
+
+<footer>前端架构师学习手册 · 01/13 · 现代 JavaScript 与 TypeScript</footer>
+</div>
+</body>
+</html>

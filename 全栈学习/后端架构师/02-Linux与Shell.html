@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>02 · Linux 与 Shell 运维｜后端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css"/>
+</head>
+<body>
+<div class="wrap">
+<header>
+<span class="tag">BACKEND ARCHITECT · 02</span>
+<h1>Linux 与 Shell 运维</h1>
+<p class="lead">凌晨 2 点告警：订单服务 8 台机器磁盘 100%、日志写不进去、重启也起不来——现场只有一台还能 SSH 的机器。</p>
+<div class="pills">
+<span class="pill pi">进程与信号</span>
+<span class="pill pi">文件 · 权限 · fd</span>
+<span class="pill pi">systemd · journald</span>
+<span class="pill pg">ss · lsof · strace · awk</span>
+<span class="pill pa">磁盘 / inode · logrotate · 基线</span>
+</div>
+<nav>
+<a href="#problem">问题现场</a>
+<a href="#model">心智模型</a>
+<a href="#walk">从零跑通</a>
+<a href="#debug">失败现场</a>
+<a href="#terms">名词对照</a>
+<a href="#architect">架构取舍</a>
+<a href="#exercise">练习</a>
+<a href="#check">自检</a>
+<a href="#next">下一步</a>
+</nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+<h4>凌晨 02:10，/data 使用率 100%</h4>
+<p>订单服务 <code>order-api</code> 有 8 台机器，4C8G，<code>/data</code> 是独立的 500G 云盘，systemd 托管 <code>java -jar</code>，日志在 <code>/data/logs/order</code>。20:00 起下游 <code>stock-api</code> 抖动，超时错误日志从每分钟 200 行涨到 1.5 万行，每行带 8 行堆栈、约 2KB。02:10 告警：<code>/data</code> 使用率 100%。</p>
+<p>值班同学登录后做了三件事，情况反而更糟：</p>
+<ul>
+<li><code>rm -f</code> 删掉最大的 61G <code>app.log</code> 后，<code>df -h</code> 仍是 100%，<code>du -sh /data</code> 却只显示 3.2G——空间并没有回来，应用继续报 <code>No space left on device</code>；</li>
+<li>滚动重启两台，进程启动 20 秒后又被健康检查判定失败，日志里是 <code>Permission denied</code>（新机器上的目录属主没改）；</li>
+<li>另一台机器 SSH 上去执行任何命令都提示 <code>Too many open files</code>，<code>ls /proc/$(pgrep -f app.jar)/fd | wc -l</code> 超过 5 万，而 <code>/proc/.../limits</code> 里 soft limit 只有 1024。</li>
+</ul>
+<p>三个现象分别对应运维现场最常见的三类问题：<strong>磁盘与 inode 被写满</strong>（含「删了文件空间不释放」）、<strong>端口与权限</strong>、<strong>文件描述符与资源上限</strong>。它们不会出现在代码评审里，却能让一次普通发布变成全站故障。</p>
+</div>
+<p>学完这一章，你应该能做到：</p>
+<ul>
+<li>用固定顺序的命令在 5 分钟内判断一台机器是磁盘、inode、fd、端口、权限还是日志出了问题，并保住现场；</li>
+<li>写出一份可用的 systemd unit、logrotate 规则和 logback 体积上限配置，让服务「挂了能拉、停了能优雅、日志有上限」；</li>
+<li>用 <code>grep</code>、<code>awk</code>、<code>sed</code>、<code>find</code>、<code>xargs</code> 和管道从日志里数出 Top IP、Top 接口、每分钟错误数；</li>
+<li>做服务器基线、日志容量与 inode 估算，并在 <code>nohup</code> 与 systemd、应用自轮转与 logrotate 之间取舍。</li>
+</ul>
+
+<h2 id="model">二、心智模型</h2>
+<div class="model">
+<h4>一个比喻：一家二十四小时后厨</h4>
+<ul>
+<li><strong>进程是厨师，信号是店长的通知方式</strong>：<code>SIGTERM</code> 是「收尾后下班」，厨师可以先把手上这单做完；<code>SIGKILL</code> 是直接拖走，没得商量；<code>SIGHUP</code> 常用于「重新读配置」。<strong>systemd 是店长</strong>：负责开门、盯岗、人倒了按规则重新招人（<code>Restart=</code>）、打烊时给多少收尾时间（<code>TimeoutStopSec=</code>）。</li>
+<li><strong>文件描述符（fd）是厨师手里的锅碗</strong>：每打开一个文件、socket、管道都要占一只，<code>ulimit -n</code> 是「同一时间最多拿多少只」，用完全部还回来。进程的 fd 清单就挂在 <code>/proc/PID/fd</code> 下面。</li>
+<li><strong>端口是出菜窗口</strong>：一个 IP:端口同一时刻只能被一个进程监听，客户端的连接是排在这个窗口前的队伍（<code>ss</code> 能看到窗口属于谁、队伍有多长）。</li>
+<li><strong>磁盘是仓库，inode 是货架格子</strong>：数据存在数据块里，文件名和元数据存在 inode 里。<code>df -h</code> 看的是格子（块）用了多少，<code>df -i</code> 看的是 inode 用了多少；<strong>格子用完，仓库再大也放不进东西</strong>。删除文件只是把目录里的名字拿掉，只要还有进程开着它（inode 引用计数不为 0），数据块就不会释放。</li>
+</ul>
+<pre>
+Linux 排障地图：请求在机器上留下的痕迹
+
+  监控 / 用户 ──► systemd（店长：拉起 / 重启 / 限额）
+                    │  ├─ unit 文件：ExecStart / Restart / LimitNOFILE / TimeoutStopSec
+                    │  └─ stdout/stderr ──► journald ──► /run/log/journal（内存）或 /var/log/journal
+                    ▼
+                 java 进程 (PID)
+                    ├─ 线程 ──► /proc/PID/task/*/stack、jstack、top -Hp
+                    ├─ fd 表 ──► /proc/PID/fd/* ──► socket / 日志文件 / jar / 管道
+                    ├─ 内存 ──► /proc/PID/status（VmRSS）、dmesg 里的 OOM 记录
+                    └─ 监听端口 ──► ss -lntp（窗口归谁）
+   客户端 ──► 网卡 ──► 内核 TCP 栈 ──► 监听 socket ──► 进程
+  /data 磁盘 ──► 目录项（名字）──► inode（元数据 + 块指针）──► 数据块
+              logrotate / logback 滚动、清理、压缩（控制总量与文件数）
+</pre>
+</div>
+
+<h3>进程、信号与端口：谁在跑、跑到哪、听哪个窗口</h3>
+<p>进程由 <code>fork</code> 复制、<code>exec</code> 换成新程序，父进程退出后被 1 号进程收养。进程状态看 <code>ps</code> 的 <code>STAT</code> 列：<code>R</code> 运行、<code>S</code> 可中断睡眠（等网络、等锁，正常）、<code>D</code> 不可中断睡眠（卡在磁盘 IO，<code>kill -9</code> 都杀不掉，是 IO 或 NFS 出问题的信号）、<code>Z</code> 僵尸（已退出但父进程没 <code>wait</code>，占着 PID 不占资源）。信号里只有 <code>SIGKILL</code>（9）和 <code>SIGSTOP</code> 不能被捕获——所以 Java 进程收到 <code>SIGTERM</code> 能执行优雅停机（关闭线程池、提交偏移量），<code>kill -9</code> 会跳过所有收尾。端口方面，监听用 <code>ss -lntp</code>，已建立的连接用 <code>ss -tanp state established</code>。</p>
+
+<h3>权限与路径：为什么「文件是我建的却写不了」</h3>
+<p><code>rwx</code> 对文件和目录含义不同：对文件是读、写、执行；对目录，<code>r</code> 是能列目录，<code>x</code> 是能「穿过」进入并访问下一级。所以 <code>namei -l /data/logs/order/app.log</code> 会把路径上每一级的属主和权限列出来——任何一级目录缺 <code>x</code>，后面权限再大也进不去。新文件默认权限由 <code>umask</code> 决定（常见 <code>022</code> → 目录 755、文件 644），<code>chmod 777</code> 解决不了「父目录不对」，反而留下隐患。小于 1024 的端口是特权端口，非 root 进程要绑定需要 <code>CAP_NET_BIND_SERVICE</code>（<code>setcap</code> 或 systemd 的 <code>AmbientCapabilities=</code>）；SELinux 为 enforcing 时权限位正确仍可能被拒，此时看 <code>ausearch -m avc</code> 并用 <code>restorecon</code> 恢复上下文。</p>
+
+<h3>systemd、journald 与 logrotate：把「进程管理」和「日志寿命」交给系统</h3>
+<p>systemd 的 unit 描述「怎么起、挂了怎么办、停机给多久、能用多少资源」。改完 unit 文件必须先 <code>systemctl daemon-reload</code>，否则执行的还是旧配置；<code>reload</code> 是让进程重读自己的配置，<code>restart</code> 是停掉再起，两者不要混。服务写进 stdout / stderr 的内容会被 journald 收走：默认在内存（<code>/run/log/journal</code>，重启就丢），<code>/var/log/journal</code> 存在时才落盘；大小由 <code>SystemMaxUse=</code> 或 <code>journalctl --vacuum-size</code> 控制。日志轮转有两种思路：<strong>应用自己滚</strong>（logback 按天 / 按大小滚，带保留天数与总量上限）最可靠，因为写日志的人知道文件何时切换；<strong>logrotate 滚外部日志</strong>（Nginx、系统服务）用 <code>create + postrotate</code> 发 <code>USR1</code> 让进程重新打开文件，Java 这类不响应 <code>USR1</code> 的程序若交给 logrotate，只能用 <code>copytruncate</code>（复制后截断，可能丢一小段日志）；两套轮转同时作用于同一文件则会互相覆盖索引、丢日志。</p>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>一套可复现的生产配置</h3>
+<pre><code># /etc/systemd/system/order-api.service
+[Unit]
+Description=Order API (Spring Boot)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=app
+Group=app
+WorkingDirectory=/opt/order-api
+EnvironmentFile=/etc/order-api/env
+ExecStart=/usr/bin/java $JAVA_OPTS -jar /opt/order-api/app.jar
+SuccessExitStatus=143
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=40s
+LimitNOFILE=65535
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
+</code></pre>
+<pre><code># /etc/order-api/env（chmod 600，不进仓库）
+JAVA_OPTS=-Xms2g -Xmx2g -XX:+UseG1GC -Xlog:gc*:file=/data/logs/order/gc.log:time,uptime:filecount=3,filesize=50m
+SPRING_PROFILES_ACTIVE=prod
+
+# 应用日志由 logback 自己控制总量（/opt/order-api/conf/logback-spring.xml 片段）
+# &lt;maxHistory&gt;14&lt;/maxHistory&gt;  &lt;totalSizeCap&gt;5GB&lt;/totalSizeCap&gt;  &lt;maxFileSize&gt;200MB&lt;/maxFileSize&gt;
+
+# /etc/logrotate.d/order-nginx —— logrotate 只管 Nginx 这类可重开文件的程序
+/data/logs/nginx/*.log {
+    daily
+    rotate 14
+    maxsize 500M
+    compress
+    delaycompress
+    missingok
+    notifempty
+    sharedscripts
+    postrotate
+        [ -f /run/nginx.pid ] &amp;&amp; kill -USR1 $(cat /run/nginx.pid)
+    endscript
+}
+# 语法演练（-d 只打印不执行），再手动强制跑一次确认权限与属主
+logrotate -d /etc/logrotate.d/order-nginx
+logrotate -f /etc/logrotate.d/order-nginx
+</code></pre>
+<h3>线上排查一条龙：从整体到局部</h3>
+<pre><code># ① 60 秒体检：负载、内存、磁盘、inode、fd —— 先看方向再深入
+uptime; free -h; df -hT /data; df -i /data; cat /proc/sys/fs/file-nr
+# 02:10:03 up 41 days, load average: 18.42, 12.07, 6.31
+# /dev/vdb1  ext4  500G  500G  0  100% /data
+# /dev/vdb1  32768000  32760000  8000  100% /data       ← inode 也到 100%
+# 102400  0  9223372036854775807                          ← 已分配 fd / 上限（极大值=不限制）
+
+# ② 哪个目录在长：du 不跨文件系统、只看一层，避免全盘扫
+du -xh --max-depth=1 /data | sort -rh | head -5     # 61G /data/logs ；2.1G /data/app
+
+# ③ df 说满、du 说小？找“已删除但仍被进程持有”的文件
+lsof +L1 2&gt;/dev/null | head -5
+# java  18342  app  4w  REG  253,17  61G  131204 /data/logs/order/app.log (deleted)
+
+# ④ inode 被谁吃了：按目录统计文件数（-xdev 不跨文件系统）
+find /data -xdev -type f -printf '%h\n' | sort | uniq -c | sort -rn | head -5
+# 3124800 /data/tmp/upload
+
+# ⑤ 进程、端口、连接：谁在监听，谁连得多（systemctl status 看进程状态与最近日志）
+ss -lntp | grep -E ':8080|:443'
+ss -tanp state established '( sport = :8080 )' | awk 'NR&gt;1{print $5}' | cut -d: -f1 | sort | uniq -c | sort -rn | head -5
+
+# ⑥ 这个进程的 fd：总量、上限、按类型分布
+ls /proc/18342/fd | wc -l                                  # 51230
+grep 'Max open files' /proc/18342/limits                  # 1024  65535  files ← soft 只有 1024
+ls -l /proc/18342/fd | awk '{print $NF}' | sort | uniq -c | sort -rn | head -3   # fd 类型分布：socket / 文件 / pipe
+
+# ⑦ 日志：时间窗 + 优先级 + 统计；journal 也要限额
+journalctl -u order-api --since '02:00' --until '02:12' -p err --no-pager | tail -20
+journalctl -u order-api --since today --no-pager | grep -c 'No space left on device'
+journalctl --disk-usage          # 2.1G ；journalctl --vacuum-size=500M 临时清理，长期靠 journald.conf 的 SystemMaxUse=
+
+# ⑧ 文本管道：Top IP、每分钟错误数
+awk '{print $1}' /data/logs/nginx/access.log | sort | uniq -c | sort -rn | head -5
+grep ' ERROR ' /data/logs/order/app.log | awk '{print substr($1,1,16)}' | sort | uniq -c | tail -5
+# 02:03 15230   02:04 14880   ...                        ← 错误从 02:03 起每分钟约 1.5 万行
+
+# ⑨ 清理：先看清单再删，-print0 + xargs -0 容忍空格与特殊字符
+find /data/logs -xdev -name '*.gz' -mtime +7 -print | head -3
+find /data/logs -xdev -name '*.gz' -mtime +7 -print0 | xargs -0 -r rm -f
+
+# ⑩ 跨机：增量归档日志、限速；批量巡检多台机器
+rsync -az --partial --bwlimit=20M --exclude '*.tmp' -e 'ssh -o ConnectTimeout=5 -o BatchMode=yes' \
+  /data/logs/order/ backup@10.20.3.9:/backup/order-$(hostname -s)/
+for h in order-01 order-02 order-03; do echo "== $h"; ssh -o ConnectTimeout=3 -o BatchMode=yes $h 'df -h /data | tail -1'; done
+</code></pre>
+
+<table>
+<tr><th>代码 / 命令</th><th>为什么这么写</th><th>不这么写会怎样</th></tr>
+<tr><td><code>SuccessExitStatus=143</code> + <code>TimeoutStopSec=40s</code></td><td>SIGTERM 退出码是 128+15=143，声明后优雅停机不会被当成失败反复拉起；40s 给 Spring 关闭线程池留时间。</td><td>重启时被误判为 crash；或默认 90s 才强杀，发布窗口被拖长。</td></tr>
+<tr><td><code>Restart=on-failure</code> + <code>RestartSec=5s</code></td><td>异常退出才拉起，间隔 5s 避免配置错误时疯狂重启打满日志。</td><td>用 <code>Restart=always</code> 且无间隔，进程起不来时会每秒重启一次、刷爆 journal。</td></tr>
+<tr><td><code>LimitNOFILE=65535</code></td><td>systemd 服务的 fd soft limit 来自 unit，不读 shell 的 <code>ulimit</code>。</td><td>在 <code>/etc/profile</code> 里改了 <code>ulimit -n</code>，服务仍然只有 1024，连接一多就 <code>Too many open files</code>。</td></tr>
+<tr><td>logback <code>totalSizeCap</code> / <code>maxHistory</code></td><td>写日志的进程自己知道何时切文件，能保证「最多保留 5GB、14 天」。</td><td>只按天滚动、不限总量：一次故障几小时就写满磁盘（本章开场就是）。</td></tr>
+<tr><td>logrotate <code>maxsize 500M</code> + <code>rotate 14</code> + <code>compress</code></td><td>给不会自己滚的文件加上大小、份数、压缩三重上限，兜住突发日志量。</td><td>只配 <code>daily</code> 不配 <code>maxsize</code>，当天文件涨到 60G 也不会切，等不到第二天。</td></tr>
+<tr><td>logrotate <code>postrotate kill -USR1</code></td><td>Nginx 收到 USR1 会重开日志文件，新写入落到 <code>create</code> 的新文件里。</td><td>只 mv 旧文件不通知进程，进程继续往已重命名的 inode 写，<code>du</code> 看不到、空间不释放。</td></tr>
+<tr><td><code>lsof +L1</code></td><td>列出 link count 为 0 的「已删除但被进程打开」的文件，解释 df 与 du 不一致。</td><td>只会 <code>rm</code> 继续删，空间永远不回来，最后被迫重启进程。</td></tr>
+<tr><td><code>find /data -xdev -type f -printf '%h\n'</code></td><td>按所在目录聚合文件数，几秒钟找出是谁吃光了 inode。</td><td><code>du</code> 只看容量，inode 满时完全看不出问题在哪。</td></tr>
+<tr><td><code>journalctl --vacuum-size=500M</code></td><td>journald 默认可用 10% 的分区空间，必须设 <code>SystemMaxUse=</code> 或定期清理。</td><td>journal 把 <code>/</code> 占满后，SSH 登录、cron、新进程创建都会受影响。</td></tr>
+<tr><td><code>find … -print0 | xargs -0 -r rm -f</code></td><td><code>-print0</code> 与 <code>xargs -0</code> 用 NUL 分隔，文件名带空格或引号也不会拼错；<code>-r</code> 空输入不执行。</td><td><code>xargs</code> 默认按空白切分，<code>rm -f</code> 可能删错文件，甚至因空输入报 <code>rm: missing operand</code>。</td></tr>
+<tr><td><code>rsync -az --partial --bwlimit=20M</code></td><td>增量同步、断点续传，限速避免日志归档把业务带宽打满。</td><td><code>scp</code> 全量拷贝大目录，跨机房时和业务抢带宽，中断还要重来。</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+<h4>现场一：磁盘和 inode 被日志撑满，「删了文件空间也不回来」</h4>
+<p><span class="stage">现象</span><code>df -h /data</code> 显示 100%，<code>df -i /data</code> 也接近 100%；应用日志报 <code>java.io.IOException: No space left on device</code>，写日志的线程跟着抛错，订单接口 500。值班 <code>rm -f /data/logs/order/app.log</code> 后 <code>df -h</code> 仍是 100%，<code>du -sh /data</code> 只有 3.2G。</p>
+<p><span class="stage">原因</span>两层叠加：① 应用日志没有总量上限——logback 只按天滚动、没有 <code>totalSizeCap</code>，logrotate 也没管它；下游故障时错误日志放大 50 倍，几小时写出 61G。② <code>rm</code> 只删掉目录项，Java 进程仍持有该文件的 fd，inode 引用计数不为 0，数据块不释放——<code>df</code> 读文件系统超级块仍算已用，<code>du</code> 走目录已找不到名字，两者不一致。inode 满则是 <code>/data/tmp/upload</code> 里 300 多万个未清理的临时文件造成的。</p>
+<p><span class="stage">修复</span>先不重启释放空间、清理 inode，再给日志加「应用侧总量上限 + 磁盘/inode 双告警」。</p>
+<pre><code># 1) 找到还持有已删除文件的进程与 fd 号
+lsof +L1 2&gt;/dev/null | grep -E 'deleted|PID'
+# java  18342  app  4w  REG  253,17  61G  131204 /data/logs/order/app.log (deleted)
+# 2) 不重启进程释放空间：清空文件（保留 inode，进程可继续写），而不是 rm
+truncate -s 0 /proc/18342/fd/4
+df -h /data | tail -1        # 500G  439G   61G  88%  /data
+# 3) 清 inode：先按天确认是什么，再限定目录与时间删除
+find /data/tmp/upload -xdev -type f -printf '%TY-%Tm-%Td\n' | sort | uniq -c | tail -5
+find /data/tmp/upload -xdev -type f -mtime +3 -delete
+# 4) 长期：logback 加 totalSizeCap=5GB / maxHistory=14；监控磁盘 >80% 与 inode >80% 都告警</code></pre>
+</div>
+
+<div class="debug">
+<h4>现场二：端口被旧进程占用，新实例怎么也起不来</h4>
+<p><span class="stage">现象</span>发布后 <code>order-api</code> 启动日志：<code>Web server failed to start. Port 8080 was already in use.</code>，systemd 每 5 秒重启一次。另一台机器上 Nginx 重载报 <code>bind() to 0.0.0.0:80 failed (13: Permission denied)</code>；还有一台新扩容机启动即退出，日志是 <code>java.io.FileNotFoundException: /data/logs/order/app.log (Permission denied)</code>。</p>
+<p><span class="stage">原因</span>① 两小时前有人手工 <code>nohup java -jar</code> 起过一个实例做调试，不在 systemd 管理下，占着 8080；unit 起的新进程绑不上端口，于是循环失败。② 小于 1024 的端口是特权端口，Nginx 以非 root 运行却没有 <code>CAP_NET_BIND_SERVICE</code>。③ 扩容机镜像里 <code>/data/logs/order</code> 是 root 属主、755，<code>app</code> 用户没有写权限。</p>
+<p><span class="stage">修复</span>先确认端口到底归谁、进程从哪来，再决定杀进程还是改权限；长期用 systemd 唯一托管、用 capability 代替 root。</p>
+<pre><code># 1) 端口归谁：直接看 PID 和进程名
+sudo ss -lntp '( sport = :8080 )'
+# LISTEN 0 100 *:8080 *:* users:(("java",pid=17321,fd=45))
+ps -o pid,ppid,user,lstart,cmd -p 17321        # cmd 里没有 systemd 路径、启动时间在 2 小时前 → 手工实例
+sudo systemctl stop order-api; sudo kill -TERM 17321; sleep 3
+sudo ss -lntp '( sport = :8080 )'              # 无输出 = 端口真正释放，再 start
+# 2) 非 root 绑 80/443：只授予绑定特权端口的能力，而不是整个 root
+sudo setcap 'cap_net_bind_service=+ep' /usr/sbin/nginx    # 或 unit 加 AmbientCapabilities=CAP_NET_BIND_SERVICE
+# 3) 权限：逐级看路径，每一级目录都要有 x，写文件要求目标目录对 app 可写
+namei -l /data/logs/order/app.log
+sudo install -d -o app -g app -m 750 /data/logs/order &amp;&amp; sudo chown -R app:app /data/logs/order
+sudo -u app test -w /data/logs/order &amp;&amp; echo "app can write"
+# 4) 权限位都对仍被拒：查 SELinux 拒绝记录并恢复上下文
+sudo ausearch -m avc -ts recent | tail -5 ; sudo restorecon -Rv /data/logs/order</code></pre>
+</div>
+
+<div class="debug">
+<h4>现场三：fd 耗尽与进程被 OOM Killer 杀掉</h4>
+<p><span class="stage">现象</span>一台实例间歇报 <code>java.net.SocketException: Too many open files</code>，<code>ls /proc/18342/fd | wc -l</code> 显示 51230，<code>grep 'Max open files' /proc/18342/limits</code> 是 <code>1024 65535</code>；另一台实例进程突然消失，<code>systemctl status</code> 显示 <code>status=9/KILL</code>，<code>dmesg -T | grep -i 'killed process'</code> 有 <code>Out of memory: Killed process 18342 (java)</code>。</p>
+<p><span class="stage">原因</span>① fd 泄漏：<code>new FileInputStream</code>、临时 <code>HttpClient</code> 在异常路径没关闭，<code>ls -l /proc/18342/fd</code> 里 socket 只增不减。② systemd 服务的 soft limit 没配 <code>LimitNOFILE</code>，继承默认 1024（shell 里 <code>ulimit -n</code> 对已启动的服务无效）。③ OOM：<code>-Xmx</code> 加上元空间、线程栈、直接内存超过机器内存，内核直接 SIGKILL（systemd 看到 9/KILL），不给 Java 留写日志或 heap dump 的机会。</p>
+<p><span class="stage">修复</span>代码先修资源关闭；上限在 unit 里配；OOM 用内核日志确认，并把 JVM 内存预算压回机器容量以内。</p>
+<pre><code>// 反例：正常路径和异常路径都可能跳过 close()，fd 与 socket 随请求累积
+InputStream in = new FileInputStream(file);
+return read(in);
+// 正确：try-with-resources 保证无论正常返回还是抛异常都会 close()（逆声明顺序关闭）
+try (InputStream in = new FileInputStream(file);
+     BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+    return read(br);
+}</code></pre>
+<pre><code># unit 里补上限，daemon-reload + restart 后才生效；临时给运行中进程提 soft 上限（不能超过 hard）
+# /etc/systemd/system/order-api.service : LimitNOFILE=65535
+sudo systemctl daemon-reload &amp;&amp; sudo systemctl restart order-api
+sudo prlimit --pid 18342 --nofile=65535:65535
+# 验证泄漏方向：隔 30 秒看两次 fd 数，按类型分布看 socket 还是日志文件在涨
+ls /proc/18342/fd | wc -l ; sleep 30 ; ls /proc/18342/fd | wc -l
+# OOM 确认（内核日志有被杀进程与当时内存）；长期：-Xmx ≤ 机器内存 70%，unit 配 MemoryMax
+dmesg -T | grep -iE 'oom|killed process' | tail -5</code></pre>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td>进程 / 线程 / 信号</td><td>杀不掉卡在 IO 的进程，或 <code>kill -9</code> 让服务来不及优雅停机。</td><td>重启、优雅停机、排查 <code>D</code> / <code>Z</code> 状态。</td><td>以为 <code>kill -9</code> 万能；<code>D</code> 状态连 9 也杀不掉，僵尸进程要杀的是父进程。</td></tr>
+<tr><td>文件描述符 fd</td><td>连接一多就 <code>Too many open files</code>，还不知道是谁没关。</td><td>排查连接泄漏、估算 <code>LimitNOFILE</code>，看 <code>/proc/PID/fd</code>。</td><td>以为改了 shell 的 <code>ulimit -n</code> 就对 systemd 服务生效；实际由 unit 的 <code>LimitNOFILE</code> 决定。</td></tr>
+<tr><td>inode</td><td><code>df -h</code> 还有空间却写不进文件（<code>df -i</code> 100%）。</td><td>小文件多的目录、上传临时目录、邮箱式存储。</td><td>以为「磁盘没满就能写」；inode 与数据块是两套独立资源。</td></tr>
+<tr><td>权限位 / umask / 目录 x</td><td>「文件是我建的却写不了」，或为了省事到处 <code>chmod 777</code>。</td><td>新服务上线、扩容机、排查 Permission denied。</td><td>以为只检查文件本身；路径上每一级目录都要有 <code>x</code>，写文件还要求目录可写。</td></tr>
+<tr><td>端口与 socket</td><td>启动报 <code>Address already in use</code>，或不知道连接归哪个进程。</td><td><code>ss -lntp</code>、<code>ss -tanp state established</code> 排查。</td><td>看到 <code>CLOSE_WAIT</code> 多以为要调内核；其实是本端程序没 <code>close()</code>。</td></tr>
+<tr><td>systemd unit</td><td>服务挂了没人拉、重启被误判失败、停机直接丢请求。</td><td>托管任何常驻进程；配置重启策略、超时、资源上限。</td><td>改完 unit 不 <code>daemon-reload</code>；把 <code>reload</code> 和 <code>restart</code> 混用。</td></tr>
+<tr><td>journald</td><td>服务日志散落各处；journal 默认把 <code>/</code> 占满。</td><td><code>journalctl -u</code> 按时间/级别过滤；限制 <code>SystemMaxUse=</code>。</td><td>以为 journal 一定落盘；默认只在内存，且不配上限会吃 10% 分区。</td></tr>
+<tr><td>logrotate</td><td>Nginx / 系统日志无限增长；或与应用自轮转互相打架。</td><td>轮转不自己滚的日志；配合 <code>postrotate</code> 重开文件或 <code>copytruncate</code>。</td><td>以为配了 <code>daily</code> 就安全；不配 <code>maxsize</code> 当天照样能写满盘。</td></tr>
+<tr><td>管道 / 重定向 / xargs</td><td>日志只能靠肉眼翻，统计全靠手数；文件名带空格时误删文件。</td><td>Top N 统计、按时间窗聚合、批量清理与批量操作。</td><td>以为管道是「先跑完左边再跑右边」；实际并行流式，<code>head</code> 会提前关管道。</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：取舍与容量</h2>
+<h3>权衡一：systemd 托管 vs nohup / screen 手工启动</h3>
+<p><strong>方案 A 手工启动：</strong>一行 <code>nohup java -jar app.jar &amp;</code> 就能跑，适合临时调试；代价是挂了没人拉、不随机器启动、日志和 PID 靠人记、没有资源上限——「现场二」的旧进程占端口就是它造成的。<strong>方案 B systemd：</strong>统一描述重启策略、停止超时、fd / 内存上限、日志去处，<code>systemctl</code> 是唯一入口；代价是多写一个 unit 文件、改完记得 <code>daemon-reload</code>。<strong>怎么选：</strong>需要「别人也能重启、凌晨挂了能自愈」的服务一律 systemd，生产机禁止用 <code>nohup</code> 常驻。</p>
+
+<h3>权衡二：日志轮转放在应用里、logrotate 里，还是远端</h3>
+<p><strong>方案 A 应用自轮转（logback）：</strong>写日志的进程自己切文件，能精确控制保留天数与总量上限，不会出现「谁重开文件」的竞态；代价是每个应用都要配、格式不统一。<strong>方案 B logrotate：</strong>统一管理所有文件，<code>create + postrotate</code> 最干净；但对 Java 进程只能 <code>copytruncate</code>，切换瞬间可能丢日志。<strong>方案 C journald + 远端采集（Filebeat / Vector）：</strong>本机只留小缓冲，集中检索、不怕本机盘满；代价是维护采集链路与存储成本。<strong>怎么选：</strong>应用日志用 A 并设 <code>totalSizeCap</code>，Nginx 等外部日志用 B，关键业务再接 C；保留期与总容量写进评审清单，不能只靠「记得清理」。</p>
+
+<h3>权衡三：一块大盘放所有东西 vs 分区 / 配额隔离</h3>
+<p><strong>方案 A 全部放 <code>/</code>：</strong>省事，不用规划容量；一旦日志或 journal 写满，<code>/</code> 写不进，SSH 密钥、cron、临时文件、发布包全部受影响，连排查工具都跑不起来。<strong>方案 B 分区隔离：</strong><code>/</code>、<code>/data</code>、<code>/var/log</code> 各自独立或给目录设 quota，日志写满只影响自己；代价是要提前估算容量、多管几块盘。<strong>怎么选：</strong>生产机至少把业务数据与日志放到独立分区或独立盘，journald 设 <code>SystemMaxUse=</code>、应用日志设 <code>totalSizeCap</code>；容器环境用 ephemeral-storage / PVC 大小限制表达同一件事。</p>
+
+<h3>容量估算：日志要留多少空间，inode 够不够</h3>
+<ul>
+<li><strong>日志均值：</strong>单实例平均 200 QPS，每请求应用日志 2 行 × 250B = 500B → 200 × 86400 × 500B ≈ 8.6GB/天（未压缩）。文本日志 gzip 约 8:1 → 约 1.1GB/天，保留 14 天约 15GB；加上 Nginx access 日志与 GC 日志，<strong>每实例日志盘至少预留 20–25GB</strong>。</li>
+<li><strong>故障小时（决定硬上限）：</strong>峰值 800 QPS、错误率 100%、每请求 8 行堆栈 × 2KB = 16KB → 800 × 3600 × 16KB ≈ 46GB/小时。任何「按天滚动」都挡不住一小时 46GB，所以 <code>maxsize 500M</code> / <code>totalSizeCap 5GB</code> 这类<strong>大小上限</strong>必须存在——写满后覆盖或丢弃，而不是把盘写爆。</li>
+<li><strong>inode：</strong>ext4 默认每 16KB 一个 inode，500GB 分区约 3276 万个。上传临时文件每天 50 万个、保留 30 天就是 1500 万个（占 46%），再叠加日志与解压临时文件就会触顶 → 临时目录必须按天清理，并单独监控 <code>df -i</code>。</li>
+<li><strong>fd 基线：</strong>Tomcat 200 工作线程 + 每请求 1 个 DB 连接与 1~2 个下游连接 + 监听 socket + 日志 / jar，正常在 1,000–2,000 之间；65535 是给泄漏和突发的余量，不是目标值。fd 每小时涨几百就是泄漏，别靠调大上限拖。</li>
+</ul>
+
+<h3>三个反模式</h3>
+<ul>
+<li><strong>把 <code>kill -9</code> 当重启、把 <code>rm -f</code> 当清理：</strong>前者让在途请求和缓冲区数据直接丢失，后者对正在写的日志只是删掉名字、空间照旧且现场消失。正确姿势是 <code>systemctl restart</code> 加 <code>truncate</code>。</li>
+<li><strong>以 root 跑 Java、遇事 <code>chmod 777</code>：</strong>一个日志注入漏洞就能拿到整机；777 只是掩盖了「目录属主不对」的真正问题。用专用用户 + 最小权限 + capability。</li>
+<li><strong>监控只看 CPU 和磁盘百分比：</strong>不看 inode、不看 fd、不看 <code>lsof +L1</code>、不设磁盘 80% 预警，等 100% 时已经写不进日志、起不来进程了。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜用 awk 管道统计访问日志</strong> Nginx 使用 combined 格式，<code>$4</code> 是 <code>[22/Dec/2026:10:07:12</code>，<code>$7</code> 是路径，<code>$9</code> 是状态码。请写出命令：统计 12 月 22 日 10 点这一小时内，每 5 分钟的 5xx 请求数，以及 5xx 最多的前 3 个接口，并给出预期输出与关键解释。</div>
+<div class="answer"><strong>参考答案：</strong>思路是先用 <code>$4</code> 的时间前缀过滤出 12 月 22 日 10 点、用 <code>$9 &gt;= 500</code> 过滤 5xx，再把「小时:分钟」按 5 分钟向下取整成桶，最后交给 <code>sort | uniq -c</code> 计数。关键是 <code>$4</code> 带前导 <code>[</code>，要先 <code>substr($4, 2)</code> 去掉再 <code>split</code>；<code>uniq</code> 只能数相邻重复，所以必须先 <code>sort</code>。
+<pre><code># 1) 每 5 分钟的 5xx 计数
+awk '$4 ~ /22\/Dec\/2026:10:/ &amp;&amp; $9 &gt;= 500 {
+       split(substr($4, 2), t, ":");            # t[2]="10"  t[3]="07"（不 substr 会带上前导 "["）
+       printf "%s:%02d\n", t[2], int(t[3] / 5) * 5
+     }' /data/logs/nginx/access.log | sort | uniq -c
+#  1520 10:05
+#  1610 10:10
+#  1480 10:15
+
+# 2) 5xx 最多的接口 Top 3（sort -rn 数字倒序；LC_ALL=C 保证排序可复现）
+LC_ALL=C awk '$4 ~ /22\/Dec\/2026:10:/ &amp;&amp; $9 &gt;= 500 { print $7 }' /data/logs/nginx/access.log \
+  | LC_ALL=C sort | uniq -c | sort -rn | head -3
+#  4820 /api/orders
+#  1140 /api/orders/pay
+#   310 /api/stock/query</code></pre>
+验证：先用 <code>grep -c '22/Dec/2026:10:' access.log</code> 核对该小时总行数，再用 <code>awk '$9 &gt;= 500' | wc -l</code> 核对 5xx 总数应等于各桶之和。日志很大时先用 <code>zcat *.gz</code> 只读需要的那一天。</div>
+
+<div class="exercise"><strong>题 2｜「df 100%、du 3G、df -i 12%」的现场推理</strong> 用户报 <code>/data</code> 写不进文件，你执行 <code>df -h /data</code> 显示 100%、<code>df -i /data</code> 只有 12%、<code>du -sh /data</code> 只有 3.2G。请给出至少两个可能原因、对应的定位命令，以及不重启业务释放空间的方法。</div>
+<div class="answer"><strong>参考答案：</strong>先理解两个命令的视角不同：<code>df</code> 读文件系统超级块的空闲块计数，<code>du</code> 遍历当前挂载命名空间里可见的目录项并累加文件大小。两者差 61G 只有两类解释：<b>① 已删除但被进程持有的文件</b>——<code>rm</code> 去掉了名字，但进程的 fd 还引用着 inode，<code>du</code> 找不到它，<code>df</code> 仍把它算作已用；<b>② 挂载点被覆盖</b>——启动后又在 <code>/data</code> 上挂了一块空盘，<code>du /data</code> 看到的是新挂载（空的），而应用手里的 fd 还指向被覆盖的旧文件系统，旧盘仍然 100%。
+<pre><code># 1) 已删除仍被持有：link count 为 0 的打开文件
+lsof +L1 2&gt;/dev/null | sort -k7 -h -r | head -5
+# java 18342 app 4w REG 253,17 61G 131204 /data/logs/order/app.log (deleted)
+# 2) 挂载点是否被覆盖：看 /data 上叠了几层、进程是否拿着别的挂载的文件
+findmnt -T /data ; mount | grep /data ; lsof /data 2&gt;/dev/null | head -10
+# 3) 定位到 fd 后在“不重启”的前提下释放：清空内容，保留 inode
+truncate -s 0 /proc/18342/fd/4
+# 4) 若是挂载覆盖：卸载上层误挂的盘（umount /data）或重启仍持有旧 fd 的进程才能释放旧文件系统
+umount /data &amp;&amp; findmnt -T /data &amp;&amp; df -h /data | tail -1</code></pre>
+选择修复方式要看业务：<code>truncate</code> 会让文件从头重写（对日志可接受，对数据文件不可接受）；业务数据文件被删时先确认进程是否继续写、要不要保留现场，再决定 <code>truncate</code> 还是安排窗口重启。之后回到根因：给日志配 <code>totalSizeCap</code> 与 <code>maxsize</code>，并监控磁盘使用率与 <code>lsof +L1</code> 总量。</div>
+
+<div class="exercise"><strong>题 3｜写一个 systemd timer 每天清理临时文件</strong> 需求：每天 03:30 清理 <code>/data/tmp</code> 下 7 天前的普通文件；要求不与上一次运行重叠、单次最多运行 10 分钟、失败在 <code>journalctl</code> 里可见、机器关机错过时开机后补跑、多台机器不要同一秒一起扫盘。</div>
+<div class="answer"><strong>参考答案：</strong>用一对 <code>.service</code>（<code>Type=oneshot</code>）+ <code>.timer</code>。互斥不用自己写：service 处于 activating / active 时 timer 不会再次启动它；退出码会进 unit 状态与 journal，失败可见；补跑靠 <code>Persistent=true</code>，错峰靠 <code>RandomizedDelaySec</code>。
+<pre><code># /etc/systemd/system/clean-tmp.service
+[Unit]
+Description=Clean /data/tmp files older than 7 days
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/find /data/tmp -xdev -type f -mtime +7 -delete
+TimeoutStartSec=10min
+Nice=10
+IOSchedulingClass=idle
+
+# /etc/systemd/system/clean-tmp.timer
+[Unit]
+Description=Daily clean of /data/tmp at 03:30
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true            # 关机错过窗口，开机后补跑一次
+RandomizedDelaySec=120     # 多台机器在 2 分钟内随机错开
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target</code></pre>
+验证（先启用、核对下一次触发时间，再手动跑一次看日志与退出码）：
+<pre><code>sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now clean-tmp.timer
+systemd-analyze calendar '*-*-* 03:30:00'          # Next elapse: …（验证表达式）
+systemctl list-timers clean-tmp.timer              # NEXT / LEFT / LAST / PASSED
+sudo systemctl start clean-tmp.service ; echo "exit=$?"
+journalctl -u clean-tmp.service -n 20 --no-pager   # 失败时看退出码与 find 报错
+systemctl status clean-tmp.timer --no-pager</code></pre>
+两个容易忽略的点：<code>find … -delete</code> 只删普通文件（<code>-type f</code>），空目录需再加 <code>find /data/tmp -xdev -type d -empty -delete</code>；不要用 <code>rm -rf /data/tmp/*</code>，文件几百万个时 shell 展开会触发 <code>Argument list too long</code>。若坚持用 crontab，至少写绝对路径并用 <code>flock -n /run/clean-tmp.lock</code> 防重叠。</div>
+
+<h2 id="check">八、自检：你能用自己的话解释吗</h2>
+<ul>
+<li>为什么 <code>df</code> 说磁盘 100% 而 <code>du</code> 只看到 3G？<code>rm</code>、<code>truncate</code>、重启进程分别会怎样？</li>
+<li>磁盘还有空间但新文件写不进去，你会先看哪两个命令？inode 被耗尽通常是什么业务造成的？</li>
+<li><code>SIGTERM</code> 与 <code>SIGKILL</code> 有什么区别？为什么 systemd unit 里要写 <code>TimeoutStopSec</code> 和 <code>SuccessExitStatus</code>？</li>
+<li>为什么改了 <code>/etc/profile</code> 里的 <code>ulimit -n</code>，systemd 启动的 Java 服务仍然报 <code>Too many open files</code>？应该改哪里？</li>
+<li><code>CLOSE_WAIT</code> 和 <code>TIME_WAIT</code> 堆积分别说明什么？各自该从哪一侧解决？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>会看机器之后，你会不断在 <code>/proc/PID</code> 里遇到 Java 进程：线程为什么全卡住、堆为什么降不下来、为什么被 OOM Killer 杀。下一本 <a href="./03-Java并发与JVM.html">03 · Java 并发与 JVM</a> 把 <code>jstack</code>、<code>-Xlog:gc</code>、线程池与 <code>LimitNOFILE</code> 串起来，从 Linux 现场进入 JVM 内部。</p>
+<ul>
+<li>下一本：<a href="./03-Java并发与JVM.html">03 · Java 并发与 JVM</a> ｜ 回到上一本：<a href="./01-计算机网络与HTTP.html">01 · 计算机网络与 HTTP 基础</a> ｜ 全局地图：<a href="./00-后端架构师技能地图.html">00 · 技能地图</a></li>
+<li>交付与运行：<a href="./13-Docker容器化.html">13 · Docker 容器化</a> ｜ <a href="./15-Kubernetes云原生.html">15 · Kubernetes 与云原生</a> ｜ 指标与日志平台：<a href="./16-可观测性与性能调优.html">16 · 可观测性与性能调优</a></li>
+</ul>
+
+<footer>后端架构师学习手册 · 02/25 · Linux 与 Shell 运维</footer>
+</div>
+</body>
+</html>

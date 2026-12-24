@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>12 · 前端测试与质量门禁｜前端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">FRONTEND ARCHITECT · 12</span>
+  <h1>前端测试与质量门禁</h1>
+  <p class="lead">「改个按钮样式，结果下单页不能提交」；「重构完本地全过，上线才发现 IE/旧 Safari 上一个 API 没有」；测试全靠点点点，每次发版通宵回归。前端回归隐蔽、组合爆炸、异步与副作用多，靠人工点和「下次小心」撑不住。架构师要建一套<strong>分层测试 + 自动化门禁</strong>，让「敢改」成为工程能力而不是运气。</p>
+  <div class="pills">
+    <span class="pill pi">前置：01 JS/TS · 07 工程化 · 后端 14 CI/CD</span>
+    <span class="pill pg">产出：能设计测试分层与 CI 质量门禁</span>
+    <span class="pill pa">关键词：测试金字塔 · Vitest · Testing Library · Playwright · 契约测试</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>「测试写了，但没拦住 bug」</h4>
+  <p>团队花了两周补了 300 个单元测试，覆盖率 85%，可上线后还是出事：测试全在测「组件内部 state 怎么变」，把实现细节写死，一重构就大面积红，于是大家学会用 <code>vi.mock</code> 把测试糊弄过去；真正的问题——接口字段变了、权限没生效、点击提交后请求发错参数——一个都没覆盖。测试的价值不是覆盖率数字，而是<strong>在正确层级、以用户视角、稳定地拦住真实回归</strong>。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>按测试金字塔划分单元、组件、集成、E2E 与视觉回归的职责和比例。</li>
+  <li>以用户可观察行为而非实现细节写组件测试，避免脆弱测试。</li>
+  <li>用 Mock Service Worker 做契约/网络层测试，用 Playwright 覆盖关键端到端路径。</li>
+  <li>把类型检查、Lint、测试、覆盖率与体积预算编排成 CI 门禁，且快而稳定。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：测试金字塔是「越往下越便宜、越多」</h2>
+<div class="model">
+  <p>把测试想成<strong>金字塔</strong>：底层是大量快速、稳定的单元测试（纯函数、状态转换、工具逻辑），中层是组件/集成测试（组件交互、请求层、路由与权限），顶层是少量覆盖核心业务路径的 E2E（真实浏览器跑通「登录→筛选→下单」）。越往上越慢越贵越脆弱，所以顶层只放「最不能坏」的少数路径。测试要<strong>测行为不测实现</strong>：断言「用户看到了错误提示」，而不是「内部 state 等于某值」。</p>
+  <pre>测试金字塔与门禁编排
+
+        ╱   E2E (Playwright)  ╲          少量：核心用户旅程、跨端冒烟
+       ╱  集成/组件测试         ╲        中量：组件交互、MSW 模拟接口、权限
+      ╱  单元测试 (Vitest)       ╲      大量：纯函数、格式化、reducer、hooks
+     ╱─────────────────────────────╲
+   + 静态门禁：tsc 类型检查 / ESLint / 依赖与密钥扫描 / 体积预算
+
+  CI 顺序（快的在前）：lint+typecheck → unit → component/integration → build+预算 → E2E(关键路径)</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>测行为，不测实现</h4><p>用 Testing Library 按「角色/文本」查询并断言用户可见结果；重构内部实现时测试不该红，改了用户可见行为时测试才该红。</p></div>
+  <div class="mini"><h4>msw 在网络层 mock</h4><p>用 Mock Service Worker 拦截真实 fetch，而不是 mock 掉请求函数；这样连请求参数、URL、错误处理一起被验证，且更贴近真实。</p></div>
+  <div class="mini"><h4>E2E 只保核心路径</h4><p>Playwright 覆盖「登录、下单、支付、权限拦截」等不能坏的路径；配 trace/截图便于失败复盘，避免用它测所有细节。</p></div>
+  <div class="mini"><h4>稳定性是测试的生命</h4><p>禁用固定 sleep，改用等待条件；隔离测试数据与时钟；flaky 测试必须修复或隔离，不能靠重试掩盖，否则团队会不再信任门禁。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.1 组件行为测试（Vitest + Testing Library）</h3>
+<pre><code>import { render, screen, waitFor } from '@testing-library/vue';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { setupServer } from 'msw/node';
+import OrderList from './OrderList.vue';
+
+const server = setupServer(
+  http.get('/api/orders', () =&gt; HttpResponse.json([
+    { id: 'ORD1', amount: 99, status: 'PAID' },
+  ])),
+);
+beforeAll(() =&gt; server.listen());
+afterEach(() =&gt; server.resetHandlers());
+afterAll(() =&gt; server.close());
+
+test('展示订单并在筛选时带上正确参数', async () =&gt; {
+  let seenStatus = '';
+  server.use(http.get('/api/orders', ({ request }) =&gt; {
+    seenStatus = new URL(request.url).searchParams.get('status') ?? '';
+    return HttpResponse.json([{ id: 'ORD2', amount: 50, status: 'UNPAID' }]);
+  }));
+  render(OrderList);
+  expect(await screen.findByText('ORD1')).toBeTruthy();
+
+  await userEvent.click(screen.getByRole('button', { name: '只看待支付' }));
+  await waitFor(() =&gt; expect(seenStatus).toBe('UNPAID'));
+  expect(await screen.findByText('ORD2')).toBeTruthy();
+});</code></pre>
+<table>
+  <tr><th>要点</th><th>价值</th><th>反例</th></tr>
+  <tr><td>按角色/文本查询</td><td>贴近用户视角，重构不脆弱</td><td><code>wrapper.find('.btn-primary')</code> 依赖 class 与内部结构</td></tr>
+  <tr><td>msw 拦截 fetch</td><td>连 URL、参数、状态码一起验证</td><td>mock 掉 api 模块导致请求逻辑没被测</td></tr>
+  <tr><td><code>findBy</code> / <code>waitFor</code></td><td>等待异步条件，避免固定 sleep</td><td><code>await sleep(500)</code> 慢且不稳定</td></tr>
+  <tr><td>断言可见结果</td><td>真正验证「用户看到什么」</td><td>断言内部 ref / state 的某个值</td></tr>
+</table>
+
+<h3>3.2 E2E 核心路径（Playwright）</h3>
+<pre><code>import { test, expect } from '@playwright/test';
+
+test('登录后筛选并下单', async ({ page }) =&gt; {
+  await page.goto('/login');
+  await page.getByLabel('手机号').fill('13800000000');
+  await page.getByRole('button', { name: '登录' }).click();
+  await expect(page.getByRole('heading', { name: '订单' })).toBeVisible();
+
+  await page.getByRole('button', { name: '只看待支付' }).click();
+  await expect(page.getByText('ORD-UNPAID')).toBeVisible();
+  // 关键断言用可访问角色与可见文本，不依赖易变 CSS 选择器
+});</code></pre>
+<pre><code># playwright.config.ts 关键配置
+# - retries: CI 中 1~2 次用于识别 flaky，但需记录并修复，不能长期依赖
+# - trace: 'retain-on-failure'，失败保留回放便于排查
+# - 独立测试账号与数据清理，避免用例互相污染
+# - 只在关键路径跑 E2E，其余下沉到组件/单元测试</code></pre>
+
+<h3>3.3 契约与类型门禁</h3>
+<pre><code># 与后端 OpenAPI 契约联动
+1. 后端生成 openapi.json → 前端生成 TS 类型与 zod schema（构建期）
+2. 后端契约破坏性变更 → 前端 type-check 失败 → CI 阻断
+3. 提交前/PR：lint + tsc + affected unit/component 测试
+4. 合并后：全量构建 + 体积预算 + 核心路径 E2E + 预览部署</code></pre>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：覆盖率 85% 却拦不住回归</h4>
+  <p><span class="stage">现象</span>覆盖率达标，但接口字段改名、权限失效都没被测出来。</p>
+  <p><span class="stage">原因</span>测试集中在易测的纯函数与工具，且大量 <code>vi.mock</code> 掉了请求层与状态层；关键的组件交互、网络契约与权限分支没有覆盖。覆盖率只统计「代码被执行」，不保证「行为被正确断言」。</p>
+  <p><span class="stage">修复</span>按风险分配测试：核心业务流程（下单、支付、权限）必须有组件/集成与 E2E 覆盖；用 msw 在网络层验证契约；把「覆盖率」降级为参考指标，以「关键路径有行为断言」为准，定期 review 测试有效性。</p>
+</div>
+<div class="debug">
+  <h4>现场二：flaky 测试让 CI 没人敢信</h4>
+  <p><span class="stage">现象</span>同一份代码 CI 时红时绿，大家习惯性点「重跑」直到通过。</p>
+  <p><span class="stage">原因</span>测试用了固定 <code>sleep</code>、依赖真实时间/随机数、共享测试账号数据互相污染、并发用例争抢资源。</p>
+  <p><span class="stage">修复</span>用条件等待代替 sleep；注入固定时钟与随机种子；每个用例独立数据并建立/清理；隔离或删除 flaky 用例并建 issue 跟踪；CI 记录 flaky 率，超过阈值视为质量债。绝不用「无限重试」掩盖不稳定。</p>
+</div>
+<div class="debug">
+  <h4>现场三：CI 跑 25 分钟，研发绕过门禁</h4>
+  <p><span class="stage">现象</span>PR 门禁太慢，开发者开始本地跳过或用 <code>--no-verify</code> 提交。</p>
+  <p><span class="stage">原因</span>每次都全量跑所有测试与 E2E，没有按变更范围做增量，慢任务也没并行。</p>
+  <p><span class="stage">修复</span>用 Turborepo/Nx 的 <code>--affected</code> 只跑受影响包；PR 阶段跑快检查（lint/typecheck/unit/组件），E2E 与全量放到合并后或夜间；并行分片、缓存依赖与构建；持续监控门禁耗时并设 SLA（如 PR 反馈 ≤ 5 分钟）。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">测试金字塔</span></td><td>E2E 堆成山，又慢又脆</td><td>规划测试分层</td><td>以为测试越多越好，不分成本与层级</td></tr>
+<tr><td><span class="term">行为测试</span></td><td>一重构测试全红，被迫 mock 糊弄</td><td>组件/集成测试</td><td>断言实现细节而非用户可见结果</td></tr>
+<tr><td><span class="term">MSW</span></td><td>mock 请求函数，网络层没被验证</td><td>接口/契约模拟</td><td>与直接 mock api 模块混为一谈</td></tr>
+<tr><td><span class="term">E2E / Playwright</span></td><td>跨系统核心路径无人验证</td><td>核心用户旅程</td><td>把所有断言都塞进 E2E</td></tr>
+<tr><td><span class="term">契约测试</span></td><td>后端改字段前端上线才炸</td><td>前后端协作</td><td>靠口头约定而不自动化校验</td></tr>
+<tr><td><span class="term">flaky 测试</span></td><td>CI 不可信、重跑文化</td><td>测试治理</td><td>用 retries 掩盖而不修根因</td></tr>
+<tr><td><span class="term">affected 增量</span></td><td>每次全量跑，门禁慢</td><td>Monorepo CI</td><td>小改动也全量构建测试</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：把质量做成门禁与习惯</h2>
+<ul>
+  <li><strong>按风险分配测试</strong>：资金、权限、下单、数据一致性等高风险路径投入集成与 E2E；展示型、工具型投入单元测试；按业务影响而非「覆盖率 KPI」决定测试深度。</li>
+  <li><strong>门禁分层与 SLA</strong>：PR 快反馈（≤5 分钟：lint/type/unit/组件 + 增量），合并后全量 + E2E + 预览部署；门禁不可绕过、不可长期黄灯，慢了就优化而不是放开。</li>
+  <li><strong>契约驱动协作</strong>：OpenAPI 为唯一真源，前后端在同一 CI 链路中校验契约，破坏性变更需双方确认与版本化。</li>
+  <li><strong>反模式</strong>：追覆盖率数字；mock 一切导致测试与真实脱节；flaky 靠重试；E2E 测细枝末节；门禁太慢被绕过；测试与主代码不同步维护。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜分层</strong><p>一个「提交退款」功能涉及：金额格式化函数、退款弹窗组件、退款接口调用、权限校验、提交后刷新列表。请把各验证点分配到合适的测试层。</p></div>
+<div class="answer"><strong>参考答案：</strong>金额格式化（含边界、精度）→ 单元测试；弹窗组件展示/按钮禁用/表单校验 → 组件行为测试（Testing Library）；退款接口参数、错误处理与权限拦截 → 集成/组件测试（msw 模拟接口，断言无权限不发请求或服务端 403 处理）；「登录→进入订单→提交退款→列表金额更新」→ 一条 E2E 核心路径；前后端退款接口字段一致性 → OpenAPI 契约与类型门禁。这样快速、稳定且覆盖真实风险。</div>
+<div class="exercise"><strong>题 2｜反脆弱测试</strong><p>为什么 <code>wrapper.find('.submit-btn').exists()</code> 和 <code>await sleep(500)</code> 是脆弱测试？如何改写？</p></div>
+<div class="answer"><strong>参考答案：</strong>依赖 class 名会把测试绑到实现细节，改样式或重命名就红；固定 sleep 在快机器上浪费时间、慢机器上仍可能失败。改写：用 <code>screen.getByRole('button', { name: '提交' })</code> 按可访问角色与文本查询，断言用户可见结果；用 <code>findByText</code>/<code>waitFor</code> 等待异步条件；请求用 msw 控制响应时机，使测试确定且快速。</div>
+<div class="exercise"><strong>题 3｜门禁优化</strong><p>CI PR 门禁 25 分钟，团队开始跳过。如何在不降低质量的前提下提速？</p></div>
+<div class="answer"><strong>参考答案：</strong>按变更范围做增量（<code>--affected</code> 只跑受影响包）；PR 阶段只跑快检查（lint/typecheck/unit/组件，目标 ≤5 分钟），E2E 与全量构建移到合并后或定时；任务并行分片 + 依赖与 Turborepo 远程缓存；E2E 只保留核心路径并分片并行；监控各阶段耗时与 flaky 率，设门禁耗时 SLA 并持续优化。质量不降，反馈更快，团队才不会绕过。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>测试金字塔各层测什么、为什么顶层要少？</li>
+  <li>「测行为不测实现」具体怎么落地？为什么它能减少脆弱测试？</li>
+  <li>msw 在网络层 mock 相比 mock api 模块好在哪？</li>
+  <li>为什么覆盖率不能作为唯一质量目标？flaky 测试应如何治理？</li>
+  <li>如何设计「快而可信」的 CI 门禁，既不放水也不被绕过？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>最后把所有能力组织成架构判断与团队治理：<a href="./13-微前端组件库与前端架构设计.html">13 微前端、组件库与前端架构设计</a>；并结合 <code>../后端架构师/25-架构师软技能与技术领导力.html</code> 的 ADR、评审与技术债治理。也可回 <a href="./00-前端架构师技能地图.html">技能地图</a>。</p>
+
+<footer>前端架构师学习手册 · 12/13 · 前端测试与质量门禁</footer>
+</div>
+</body>
+</html>

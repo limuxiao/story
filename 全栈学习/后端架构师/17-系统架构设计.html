@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>17 · 系统架构设计｜后端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">BACKEND ARCHITECT · 17</span>
+  <h1>系统架构设计</h1>
+  <p class="lead">1000 件限量球鞋、50 万人预约、晚 8 点开抢——老板说“上微服务 + Kafka + 分库分表”，但架构师要先算清楚：流量到底有多大、库存放在哪、什么东西可以晚一点一致、哪一步失败了用户会看到什么。</p>
+  <div class="pills">
+    <span class="pill pi">需求 → 约束 → 方案 → 取舍 → 验证</span>
+    <span class="pill pg">容量估算</span>
+    <span class="pill pa">高可用与一致性</span>
+    <span class="pill pi">ADR 与架构评审</span>
+  </div>
+  <nav>
+    <a href="#problem">问题</a>
+    <a href="#model">心智模型</a>
+    <a href="#walk">从零跑通</a>
+    <a href="#debug">失败现场</a>
+    <a href="#terms">名词对照</a>
+    <a href="#architect">架构师视角</a>
+    <a href="#exercise">练习</a>
+    <a href="#check">自检</a>
+    <a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>一次秒杀评审会</h4>
+  <p>产品经理说：“1000 件限量球鞋，50 万人预约，晚 8 点开抢，预计 10 万人同时刷新页面。要求不超卖、不宕机，支付失败或 15 分钟未支付要把库存还回去。”老板补了一句：“上微服务 + Kafka + Redis + 分库分表，大厂都这么干，两周后上线。”</p>
+  <p>去年他们做过一次类似活动：直接让 MySQL 执行 <code>UPDATE stock = stock - 1 WHERE stock &gt; 0</code>。开场 3 秒数据库 CPU 100%，连接池打满，订单接口和商品详情一起不可用 25 分钟，事后还发现超卖了 37 单。开发复盘时写的是“数据库性能不行，下次换分布式数据库”。</p>
+  <p>真正的问题不是“数据库不够快”，而是：99.9% 的请求注定抢不到，却全都去写数据库；扣库存与落订单不在一个原子操作里；没有限流、降级、对账；也没人算过 10 万人同时点击是多少 QPS。架构设计就是把这些抱怨变成可计算的数字、可验证的方案和说得清的取舍。</p>
+  <p>学完本章，你应该能独立完成：把“高并发、高可用”拆成量化的功能与非功能需求；用 Little 定律和单位换算做出容量估算；为一个有突发写、读多写少、不能超卖的系统设计缓存、消息、数据库与降级方案；用 ADR 记录关键决策，并在评审会上回答“为什么不是另一种方案”。</p>
+</div>
+
+<h2 id="model">二、心智模型</h2>
+<div class="model">
+  <p><strong>把架构设计想成修水库。</strong>先看来水量（流量与峰值），再定坝体厚度（容量）、分洪道（限流降级）、蓄洪区（消息削峰）、备用水源（多可用区与灾备）、水位尺（监控与 SLO）。来水量只有一条小溪时修三峡大坝不是远见，是浪费与风险：坝越大，闸门和泄洪道出问题的概率也越大。好架构与来水量匹配、留合理余量，每处多余结构都有明确用途。</p>
+  <p><strong>角色怎么协作：</strong>业务方给目标与代价底线（能接受少卖吗？能接受晚几分钟看到订单吗？）；架构师负责容量、边界、取舍，把非功能需求翻译成设计约束；DBA 管分库与索引；SRE 管水位、告警、开关与演练；安全风控管防刷；测试管压测与故障演练。架构师还要让每个人知道“出问题时按哪个开关”。</p>
+  <p><strong>秒杀的核心直觉：</strong>库存 1,000 件，真正需要成功写库的只有 1,000 次；剩下 99.9% 的请求，目标不是成功，而是“在 50ms 内明确失败”。所以第一原则不是让写更快，而是<strong>把不需要到达数据库的请求挡在数据库外面</strong>：CDN 挡静态流量、网关挡重复点击、Redis 挡无效扣减、队列把成功写异步化、DB 只做最终裁决。</p>
+  <pre><code>秒杀请求路径（数字以本章估算为例）
+
+  用户 ─▶ 活动页(CDN 命中 99%，扛掉 90,000 QPS)
+            │ 回源约 15,000 QPS
+            ▼
+  网关：单用户 1 r/s、单 IP 20 r/s、全局令牌桶、黑名单、验证码
+            │
+     ┌──────┴───────────────┐
+     ▼                      ▼
+  商品详情(读)          下单(同步，目标 P99 50ms)
+  Redis 缓存              秒杀服务 × 8（无状态）
+                                │
+                                ▼
+        Redis：Lua 原子「校验已购 + 校验库存 + DECRBY + SADD + XADD Stream」
+        key = seckill:{actId}:stock / :bought / :stream（同一 hash slot）
+                                │ 返回成功即告诉用户“抢到了”
+                                ▼
+        订单消费者 × 2（consumer group，手动 ACK）
+          同一本地事务：DB 条件扣减(最终裁决) + t_order + t_stock_flow + outbox
+                                ▼
+        MySQL 订单库（8 库 × 16 表，按 user_id）──▶ outbox relay ──▶ Kafka(积分/通知)
+                                ▲
+   15 分钟超时关单/回补任务 ────┘      对账任务：以 DB sold_count 为权威校正 Redis
+
+  旁路：指标 / 链路 / 结构化日志 → 看板与告警；降级开关、库存对账、活动预演</code></pre>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<p>下面以“限量球鞋秒杀”为例，从一句需求走到可评审的方案：需求与容量 → 架构 → 数据模型、缓存与消息 → 失败预案。</p>
+
+<h3>1. 需求拆解：把“高并发、高可用”变成可验证的约束</h3>
+<table>
+<tr><th>类别</th><th>业务原话</th><th>量化后的约束</th><th>对架构的影响</th></tr>
+<tr><td>性能</td><td>晚 8 点开抢，10 万人同时刷新</td><td>回源约 15,000 QPS，下单 P99 ≤ 50ms</td><td>静态上 CDN，扣减走 Redis，落库异步</td></tr>
+<tr><td>一致性</td><td>抢到后生成订单、支付、超时回补</td><td>扣减原子；订单与通知秒级最终一致</td><td>Lua 扣减 + Stream + 幂等 + 对账</td></tr>
+<tr><td>可用性</td><td>“不能宕机”</td><td>核心链路 99.95%，依赖故障快速失败</td><td>无状态跨 AZ、限流、超时、降级</td></tr>
+<tr><td>可运维</td><td>“出问题要能查”</td><td>请求可追踪，库存差异 1 分钟发现</td><td>traceId、RED 指标、对账、演练</td></tr>
+<tr><td>成本</td><td>“别花太多钱”</td><td>只在大促弹性扩容</td><td>按水位扩容、复用中间件</td></tr>
+</table>
+<p><strong>业务约束先于技术选型</strong>：“不超卖”决定库存不能只在内存里；“可以异步落库”才让 Redis + 消息成立；“15 分钟回补”给出对账窗口。若业务要求“抢到即看到订单”，就得同步等落库，取舍完全不同。</p>
+
+<h3>2. 容量估算：从人数推到机器数</h3>
+<table>
+<tr><th>项目</th><th>计算过程</th><th>结论</th></tr>
+<tr><td>流量与回源</td><td>50 万 × 80% 在 10 秒内点击 = 30 万次 → 30,000 QPS，峰值 ×3 = 90,000 QPS；CDN、按钮置灰、本地令牌挡掉 80%，网关再限流</td><td>入口 90,000；后端按 15,000 QPS 设计</td></tr>
+<tr><td>并发与实例</td><td>Little 定律：15,000 × 0.05s（P99 50ms）= 750 并发；单实例 150 有效并发 → 5 台；水位 ≤ 60% → 5 ÷ 0.6 ≈ 8.3</td><td>秒杀服务 8 台（4+4 跨 AZ）</td></tr>
+<tr><td>Redis</td><td>每次扣减 1 个 Lua；单分片保守按 20,000 次/s：15,000 ÷ 20,000 = 75%，偏高。压测确认能到 25,000 次/s 就单分片；否则按 user_id 哈希拆 2 个库存桶，每桶 7,500 QPS</td><td>1 分片（压测不过则 2 桶）</td></tr>
+<tr><td>消息与落库</td><td>成功扣减才写消息：1,000 件 → 1,000 条 / 10s ≈ 100 条/s，落库 100 TPS；日常 50 万单/天 ≈ 5.8 TPS，晚高峰 ×5 ≈ 30 TPS</td><td>Stream 足够，消费组 2 实例</td></tr>
+<tr><td>存储与带宽</td><td>每单约 2KB：50 万/天 = 1GB/天，3 年 ≈ 1.1TB；8 库 × 16 表，单表约 8.6GB。静态 150KB × 90,000 QPS 走 CDN；回源 2KB × 15,000 = 30MB/s ≈ 240Mbps</td><td>按 user_id 分库；出口预留 1Gbps</td></tr>
+</table>
+<p>分库分表是为<strong>日常 50 万单/天、3 年 1.1TB</strong>的订单主表做的，不是为秒杀那 1,000 单；Kafka 也不是为 1,000 条消息准备的。容量估算不只告诉你“要多少机器”，还告诉你“哪些组件不需要”。</p>
+
+<h3>3. 缓存与扣减：一段 Lua 完成校验、扣减、写消息</h3>
+<pre><code>-- KEYS[1]=seckill:{actId}:stock 库存  KEYS[2]=seckill:{actId}:bought 已购用户  KEYS[3]=seckill:{actId}:stream 待落库消息
+-- ARGV[1]=userId  ARGV[2]=qty  ARGV[3]=orderNo（由活动ID+用户ID确定，天然幂等）
+-- 三个 key 共用 {actId} hash tag，Redis Cluster 中必落同一槽位，脚本才能原子执行
+local bought = redis.call('SISMEMBER', KEYS[2], ARGV[1])
+if bought == 1 then return -2 end                      -- 已购：重复点击
+local stock = tonumber(redis.call('GET', KEYS[1]) or '-1')
+if stock &lt; tonumber(ARGV[2]) then return -1 end         -- 库存不足：正常失败
+local left = redis.call('DECRBY', KEYS[1], ARGV[2])
+redis.call('SADD', KEYS[2], ARGV[1])
+-- 扣减与入队同一脚本：要么都成功要么都不发生
+redis.call('XADD', KEYS[3], '*', 'orderNo', ARGV[3], 'userId', ARGV[1], 'qty', ARGV[2])
+return left                                             -- &gt;= 0 成功，值为剩余库存</code></pre>
+<pre><code>// 秒杀服务：脚本加载为 SHA，用 EVALSHA 调用；返回约定：&gt;=0 成功，-1 售罄，-2 重复
+Long r = redis.execute(STOCK_SCRIPT, List.of(stockKey, boughtKey, streamKey),
+        String.valueOf(userId), String.valueOf(qty), orderNo);
+if (r == null || r == -1) throw new SoldOutException();
+if (r == -2) return orderQuery.byOrderNo(orderNo);   // 重复点击：返回已有订单，不报错
+return DeductResult.ok(r);                           // 先告诉前端“抢到了”，落库异步完成</code></pre>
+<p>为什么不让 DB 直接扣？15,000 QPS 打在热点行锁上，哪怕每次 2ms，锁等待也会堆满连接池。为什么扣减后不直接发 Kafka？扣减和发消息是两个系统，中间失败就会出现“扣了库存没订单”或“有订单没扣库存”；把 XADD 放进同一个 Lua，两者要么都发生、要么都不发生。消息暂存在 Redis，一个活动最多 1,000 条，内存可忽略。</p>
+
+<h3>4. 数据模型与幂等落库：Redis 预筛，DB 最终裁决</h3>
+<pre><code>CREATE TABLE t_seckill_stock (               -- 库存：sold_count 是最终裁决，Redis 只是预筛
+  activity_id BIGINT NOT NULL, sku_id BIGINT NOT NULL,
+  total_stock INT NOT NULL, sold_count INT NOT NULL DEFAULT 0,
+  PRIMARY KEY (activity_id, sku_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE t_order (                        -- 订单：order_no 由活动+用户确定（如 A1024-U88123），天然幂等
+  order_no VARCHAR(32) NOT NULL, user_id BIGINT NOT NULL, activity_id BIGINT NOT NULL,
+  sku_id BIGINT NOT NULL, qty INT NOT NULL, amount DECIMAL(10,2) NOT NULL,
+  status TINYINT NOT NULL COMMENT '0待支付 1已支付 2已取消 3已回补',
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (user_id, order_no),            -- 分库键进主键，查“我的订单”只落一个分片
+  UNIQUE KEY uk_order_no (order_no), KEY idx_status_created (status, created_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE t_stock_flow (                   -- 流水：与订单同事务写入，只记成功的 1,000 单，用于对账
+  id BIGINT NOT NULL AUTO_INCREMENT, activity_id BIGINT NOT NULL, user_id BIGINT NOT NULL,
+  order_no VARCHAR(32) NOT NULL, qty INT NOT NULL,
+  PRIMARY KEY (id), UNIQUE KEY uk_order_no (order_no)
+) ENGINE=InnoDB;
+-- 分库：order_db_0..7（user_id % 8），库内 16 表（user_id % 16）；3 年约 1.1TB，单表约 8.6GB</code></pre>
+<pre><code>-- 消费一条 Stream 消息：以下几步在同一个本地事务里；任何一步失败整体回滚，消息不 ACK
+-- 1) 先插订单：重复投递时 uk_order_no 抛 DuplicateKey，事务回滚后直接 ACK，不会多扣库存
+INSERT INTO t_order (order_no, user_id, activity_id, sku_id, qty, amount, status) VALUES (?, ?, ?, ?, ?, ?, 0);
+-- 2) 最终裁决：Redis 若因主从切换丢了扣减，这里 affected = 0；抛异常回滚插单，保证不超卖
+UPDATE t_seckill_stock SET sold_count = sold_count + ?
+WHERE activity_id = ? AND sku_id = ? AND sold_count + ? &lt;= total_stock;
+INSERT INTO t_stock_flow (activity_id, user_id, order_no, qty) VALUES (?, ?, ?, ?);
+-- 3) 仅当 affected = 1 才继续：同事务写 outbox（order_no 主键、topic、payload、status），提交后手动 XACK
+INSERT INTO t_order_outbox (order_no, topic, payload) VALUES (?, 'order-created', ?);
+-- affected = 0 时抛异常回滚插单与库存更新，补偿 Redis 并通知用户“排队失败”；outbox 由 relay 投递 Kafka</code></pre>
+<pre><code>-- 15 分钟超时关单：条件更新抢占状态，只有 affected = 1 的实例才有资格回补
+UPDATE t_order SET status = 2 WHERE order_no = ? AND status = 0;
+-- 同一事务回补 DB 库存；提交后再回补 Redis（INCRBY stock 1 + SREM bought userId），失败由对账补偿
+UPDATE t_seckill_stock SET sold_count = sold_count - ?
+WHERE activity_id = ? AND sku_id = ? AND sold_count &gt;= ?;</code></pre>
+<p>代价是：Redis 丢数据时，少数已看到“抢到了”的用户会在落库时被判失败，由前端轮询并补偿；换回的是<strong>绝不超卖</strong>。一致性不是越强越好，而是想清楚不一致时愿意承担哪种损失。</p>
+
+<h3>5. 入口限流：先挡掉明显无效的流量</h3>
+<pre><code># 边缘限流：单用户 1 r/s，单 IP 20 r/s；全局 15,000 QPS 由网关令牌桶负责
+limit_req_zone $http_x_user_id     zone=per_user:20m rate=1r/s;
+limit_req_zone $binary_remote_addr zone=per_ip:20m   rate=20r/s;
+server {
+    location /api/seckill/ {
+        limit_req zone=per_user burst=1 nodelay;
+        limit_req zone=per_ip   burst=40 nodelay;
+        limit_req_status 429;              # 明确返回“被限流”，不要让请求排队到超时
+        proxy_pass http://seckill_upstream;
+    }
+}</code></pre>
+
+<h3>6. 失败场景与预案：写方案时必须一起写</h3>
+<table>
+<tr><th>失败场景</th><th>用户看到什么</th><th>预案与兜底</th><th>代价与取舍</th></tr>
+<tr><td>Redis 主从切换丢写，或分片不可用</td><td>部分“抢到了”变为失败/补偿；或提示“太火爆”</td><td>暂停入口 30 秒，以 DB 的 <code>total_stock − sold_count</code> 校正 Redis；分片不可用时只读展示，绝不放流量回 DB 直扣</td><td>可能少卖，保住数据库与全站</td></tr>
+<tr><td>订单消费积压或消费者宕机</td><td>“抢到了，订单生成中”</td><td>Stream consumer group 保留 pending，重启后继续消费；重试 3 次仍失败进死信并告警</td><td>订单延迟可见，比直接丢单可接受</td></tr>
+<tr><td>重复点击、消息重投</td><td>无感知，返回同一订单</td><td>Set 防重复 + 确定性 order_no + 唯一键 + 手动 ACK</td><td>不需要分布式锁</td></tr>
+</table>
+
+<table>
+<tr><th>代码/命令</th><th>为什么这么写</th><th>不这么写会怎样</th></tr>
+<tr><td>Lua 使用 <code>{actId}</code> hash tag</td><td>脚本涉及的 key 同槽位才能原子执行</td><td>报 CROSSSLOT；拆成多次调用后，查与扣之间出现竞态</td></tr>
+<tr><td><code>SISMEMBER</code> + <code>SADD</code> 在脚本内</td><td>防重与扣减是同一个原子判断</td><td>并发双击买到两件，或要额外引入分布式锁</td></tr>
+<tr><td>扣减与 <code>XADD</code> 同一脚本</td><td>库存与待落库消息同时成功或失败</td><td>扣了库存没订单，或有订单没扣库存</td></tr>
+<tr><td>返回 <code>&gt;= 0</code> 表示成功</td><td>剩余为 0 是合法成功状态</td><td>用 0 表示失败，最后一件商品永远卖不出去</td></tr>
+<tr><td>先插订单，再条件扣减库存</td><td>唯一键冲突让整个事务回滚，重复消息不会多扣库存</td><td>先扣库存再插单，重复消费时库存被扣两次</td></tr>
+<tr><td>DB 条件更新 <code>sold_count + ? &lt;= total_stock</code></td><td>数据库是最终裁决，Redis 丢数据也不超卖</td><td>只信 Redis，主从切换丢 5 条扣减就卖出 1005 件</td></tr>
+<tr><td>主键 <code>(user_id, order_no)</code></td><td>查“我的订单”只落一个分片，唯一键含分片键</td><td>按 order_no 分片后查用户订单要广播全部分片</td></tr>
+<tr><td>流水表与订单同事务</td><td>对账有权威依据：已售数 = 有效订单数</td><td>只知两个数字不等，差多少、差在哪一单都不知道</td></tr>
+<tr><td>关单用 <code>WHERE status = 0</code> 抢占</td><td>多实例/重试下只有一个执行者能回补</td><td>两个回补任务同时跑，库存加两次造成超卖</td></tr>
+<tr><td>outbox 与订单同事务</td><td>订单成了通知一定发得出去</td><td>提交后直接发 Kafka，失败则积分没加且无人发现</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：20 QPS 的采购系统，拆了 23 个微服务</h4>
+  <p><span class="stage">现象</span>一个日订单 8,000、峰值 20 QPS 的内部采购系统，8 人团队做了 6 个月：23 个微服务、Kafka、分 64 库、Service Mesh，只上线 3 个功能。改“收货地址”要发 5 个服务；一次下单串行 9 次 RPC，P99 1.2s；本地跑不起来；故障定位靠人肉串日志。</p>
+  <p><span class="stage">原因</span>把“以后可能涨 100 倍”当成“现在必须”，把中间件数量当作架构水平。按 Little 定律：20 QPS × 300ms = 6 个并发，一台 4C8G 单体加 MySQL 足够。真问题是模块没边界、发布互相阻塞，想靠拆服务解决组织问题；分布式调用、最终一致、链路排查的成本却全压在 8 个人身上。</p>
+  <p><span class="stage">修复</span>回归“模块化单体”：一个进程、一个数据库，模块间只能通过公开接口或领域事件交互，边界用测试锁死；先证明模块边界清晰，再按“扩缩特征不同、发布互相阻塞、故障需要隔离”这类可验证的信号拆。边界约束代码：</p>
+  <pre><code>// 模块化单体同样有清晰边界：依赖方向由测试强制约束，越界就构建失败
+@AnalyzeClasses(packages = "com.acme.procure")
+class ModuleBoundaryTest {
+    @ArchTest
+    static final ArchRule order_only_uses_inventory_api =
+        noClasses().that().resideInAPackage("..order..")
+            .should().dependOnClassesThat().resideInAPackage("..inventory.internal..");
+
+}
+// 模块需要异步解耦时用进程内领域事件 + outbox；真正需要独立扩缩或发布时，再把边界清晰的模块搬出去</code></pre>
+  <p>判断标准：说不清拆成 N 个服务的收益（独立扩缩、独立发布、隔离故障、独立团队）就先别拆；3 个以上团队被同一模块的发布卡住，才是拆分信号。</p>
+</div>
+<div class="debug">
+  <h4>现场二：Redis 单点一挂，秒杀链路停摆 22 分钟</h4>
+  <p><span class="stage">现象</span>秒杀开场 30 秒，Redis 所在物理机宕机。应用用 Jedis 直连这一个 IP，无副本、无哨兵；连接超时默认，Tomcat 线程全卡在等连接，下单全部 500。更糟的是回补库存的定时任务只有单实例，也一起挂掉，未支付订单一直占着库存。活动停摆 22 分钟，直到人工拉起 Redis。</p>
+  <p><span class="stage">原因</span>三个单点：Redis 单实例；客户端写死 IP、超时过长且无降级；定时任务单实例。根因不是“Redis 不稳”，而是默认“依赖永远可用”，没画依赖故障图，也没做过停机演练。</p>
+  <p><span class="stage">修复</span>Redis 做主从 + Sentinel，客户端走哨兵地址、300ms 快速失败；业务加降级开关，Redis 不可用时返回“系统繁忙”而不是 500；定时任务多实例部署并用分布式锁抢占。关键配置与代码：</p>
+  <pre><code>spring:
+  data:
+    redis:
+      sentinel:
+        master: mymaster
+        nodes: 10.0.1.11:26379,10.0.1.12:26379,10.0.1.13:26379   # 哨兵地址，不写死主节点 IP
+      timeout: 300ms            # 快速失败，别让 Tomcat 线程长时间挂起
+      connect-timeout: 300ms
+      lettuce:
+        pool: { max-active: 64, max-wait: 100ms }</code></pre>
+  <pre><code>public DeductResult tryDeduct(long actId, long userId) {
+    try {
+        return seckillStock.deduct(actId, userId);        // 正常路径：Redis Lua
+    } catch (RedisConnectionFailureException | QueryTimeoutException e) {
+        degradeSwitch.on("seckill-" + actId, e);          // 记录并打开降级，通知值班
+        return DeductResult.busy();                       // 前端显示“系统繁忙”，保护订单库与全站
+    }
+}
+// 定时任务多实例部署，用 ShedLock 抢占执行权：既不怕单实例挂，也不会重复回补</code></pre>
+</div>
+<div class="debug">
+  <h4>现场三：单机“能扛 5000 QPS”，活动开场 30 秒就挂了</h4>
+  <p><span class="stage">现象</span>评审 PPT 写着：“8C16G 单机 200 线程，平均响应 8ms，单机可扛 200 ÷ 0.008 = 25,000 QPS，按三成余量算 7,000 QPS，2 台足够 1 万 QPS。”实际开场回源 9,000 QPS，30 秒后 P99 从 30ms 涨到 4s，日志刷满 <code>Connection is not available, request timed out after 30000ms</code>，只落库 200 单；Redis 与网关 CPU 都很闲。</p>
+  <p><span class="stage">原因</span>三处误判：用“线程数 ÷ 平均响应”代替实测水位；忽略下游连接池——HikariCP 默认 <code>maximumPoolSize=10</code>，单实例最多 10 个并发 SQL，按每次 25ms 约 400 QPS，两实例 800 QPS，远低于 9,000 QPS；没有限流和快速失败，30 秒的连接等待把 200 个 Tomcat 线程占满，连不需要 DB 的请求也进不来。</p>
+  <p><span class="stage">修复</span>连接池按目标吞吐定容并快速失败；入口限流设在压测水位之下；上线前用阶梯压测验证“P99 达标时的最大 QPS”。配置与限流规则：</p>
+  <pre><code>spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 80          # 目标 1,200 QPS × 持连接 25ms ≈ 30 并发，留 2.5 倍余量
+      minimum-idle: 20
+      connection-timeout: 800        # 800ms 拿不到连接立即失败并降级，不排队 30 秒
+server:
+  tomcat:
+    threads:
+      max: 200
+    accept-count: 50                 # 等待队列有界，满了直接拒绝
+# 核算：MySQL max_connections ≥ 2 实例 × 80 + 运维与批任务 50 = 210，设为 300，并确认 DB CPU 有余量</code></pre>
+  <pre><code>// 网关全局 QPS 限流：阈值来自压测水位，而不是“感觉够用”
+FlowRule rule = new FlowRule();
+rule.setResource("seckillOrder");
+rule.setGrade(RuleConstant.FLOW_GRADE_QPS);
+rule.setCount(1600);                 // 实测 2 实例在 P99 ≤ 200ms 时水位 2,400 QPS，放 2/3 进来
+FlowRuleManager.loadRules(List.of(rule));</code></pre>
+  <p>修复后写清“水位”与“降级动作”：2 台在 2,400 QPS 时 P99 接近 200ms，限流阈值放 2/3 即 1,600 QPS，超过返回 429；连接池等待超过 800ms 走“下单繁忙”。1,600 由压测测出，不是平均响应推出来的。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td>SLI / SLO / SLA</td><td>“高可用”没有数字，上线与扩容全靠拍脑袋</td><td>为每个核心接口定度量（成功率、P99）与内部目标（如 99.95%）</td><td>以为 SLO 越高越好；多一个 9，成本与复杂度上一个台阶</td></tr>
+<tr><td>RTO / RPO</td><td>灾备方案只写“有备份”，真出事不知道多久能恢复、丢多少数据可接受</td><td>机房级/数据库级容灾设计、备份策略与演练验收</td><td>把 RTO 当成“切换时间保证”；没有演练的 RTO 只是愿望</td></tr>
+<tr><td>限流</td><td>突发流量直接打到后端，一台慢全站挂</td><td>网关入口、热点接口、下游保护；按用户、IP、全局令牌桶</td><td>限流阈值拍脑袋；超过就拒绝（429）是功能，不是故障</td></tr>
+<tr><td>熔断</td><td>下游已经挂了，上游还不断重试，把线程池和连接池一起拖死</td><td>调用外部服务、弱依赖；错误率或慢调用比例超过阈值就跳闸</td><td>以为熔断是“永久断开”；它是快速失败 + 定期半开探测</td></tr>
+<tr><td>降级</td><td>非核心功能挂了导致核心下单不可用</td><td>优惠券、推荐、积分、风控人工审核等弱依赖；返回默认值或稍后重试</td><td>以为所有依赖都能降级；库存、支付等强依赖必须强一致或直接失败关入口</td></tr>
+<tr><td>幂等</td><td>重复点击、消息重投、超时重试产生多张订单、多次扣款</td><td>任何写接口与消息消费者；用确定性业务号 + 唯一键/状态机</td><td>以为“加了 Redis 锁就幂等”；锁过期或主从切换后仍会重复</td></tr>
+<tr><td>最终一致性</td><td>要求所有环节强一致，系统变得又慢又脆；或者放任不一致且没有补偿</td><td>跨服务的订单、通知、积分、搜索索引；配幂等、重试、对账</td><td>以为最终一致 = 不管一致性；它承诺“最终会一致”，仍要定义时限与对账</td></tr>
+<tr><td>分库分表</td><td>单表几十亿行，DDL、备份、索引都做不动</td><td>数据量/写入量超过单机可运维边界；先分表再分库，尽量避免跨分片查询</td><td>以为分库分表能提升所有查询；跨分片 JOIN、分页、事务才是代价</td></tr>
+<tr><td>ADR（架构决策记录）</td><td>半年后没人记得为什么选了这个方案，换个人就重写</td><td>每个影响多个团队、难回退的技术决策：选型、拆分、一致性、存储</td><td>写成技术文档或会议纪要；ADR 很短，重点是背景、选项、取舍与重选条件</td></tr>
+<tr><td>灰度 / 回滚</td><td>全量上线出问题只能停机，数据已经写坏还回不去</td><td>新版本、新逻辑、新库表上线；按白名单、流量比例逐步放量</td><td>以为回滚就是回退代码；数据库向前兼容（先加列、双写、切读）才回得去</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：取舍与容量</h2>
+<p>这一节就是本章的主题。架构师的工作不是找“最好的方案”，而是把每个方案的好处、代价、失效场景和重选条件写清楚，让别人能一起做决定。下面三组取舍在真实项目里几乎一定会遇到。</p>
+
+<h3>三组真实取舍</h3>
+<ul>
+  <li><strong>强一致 vs 最终一致。</strong>库存要“不超卖”，用 Redis 原子脚本 + DB 条件更新双保险，代价是 Redis 丢数据时少量用户“假成功”并被 DB 拒绝；订单落库、积分、通知可以秒级最终一致，用 Stream/outbox + 幂等 + 对账兜底。判断标准不是哪个技术更强，而是“不一致时谁受损”：少卖可补发，超卖要赔钱；积分晚到 3 秒没人投诉，为它上分布式事务只会拖慢下单。</li>
+  <li><strong>单体 vs 微服务。</strong>微服务换来独立扩缩、独立发布、故障隔离、团队自治，代价是网络调用、分布式事务、可观测性与运维成本成倍增加。8 人团队、峰值 20 QPS 时，模块化单体 + ArchUnit 守住边界是更便宜的起点；当某模块需要独立扩缩、发布互相阻塞或故障必须隔离时再搬出去。微服务是组织和扩缩方案，不是性能优化方案。</li>
+  <li><strong>自建 vs 托管。</strong>自建 Redis/Kafka/MySQL 直接成本低，但要养人值班、升级、备份、处理故障；托管把运维转给云厂商，早期账单换团队时间，规模大了按量计费可能远高于自建。常见路径是早期托管；当某组件月账单超过自建 TCO（机器 + 人力 + 监控）的 1.5～2 倍且团队有平台能力时再自建或混合。数据主权与合规是一票否决项。</li>
+</ul>
+<p>常用组合：<strong>读多写少</strong>先加索引与缓存，再考虑读写分离；<strong>突发写</strong>先限流，再用缓存预扣 + 消息削峰；<strong>海量数据</strong>先归档与冷热分离，最后才分库分表。分库分表成本最高、最不可逆，缓存和异步能解决的就不要一上来分 128 张表。</p>
+
+<h3>容量估算示例：短链系统</h3>
+<p>需求：日新增 500 万条短链，日均点击 2 亿次，晚高峰是均值的 5 倍——需要多少读实例、多少存储、短码几位？</p>
+<ul>
+  <li><strong>QPS：</strong>写 5e6 ÷ 86,400 ≈ 58/s，峰值 ×5 ≈ 290/s；读 2×10^8 ÷ 86,400 ≈ 2,315/s，峰值 ×5 ≈ 11,574/s，按 12,000 QPS 设计；读写比约 40:1。</li>
+  <li><strong>短码与存储：</strong>3 年 5e6 × 365 × 3 = 54.75 亿条；62^6 ≈ 568 亿，6 位够用（占不到 10%），用号段发号器转 base62 避免随机冲突。每条约 200B → 原始 1.1TB，InnoDB 开销 ×2.5 ≈ 2.7TB；16 库 × 64 表 = 1,024 表，单表约 2.7GB。</li>
+  <li><strong>缓存与实例：</strong>最热的 1,000 万条链接每条约 120B → 1.2GB 内存，3 副本约 3.6GB，单组 Redis 足够；命中率 95% 时回源 DB 约 600 QPS。302 响应 500B × 12,000 QPS = 6MB/s ≈ 48Mbps，出口 100Mbps 足够；读走 Redis 约 1ms，单实例按 2,000 QPS 估，6 台 + N+1 跨 AZ → 8 台。</li>
+</ul>
+<p>结论：短链是“海量小记录 + 极端读多写少”，核心是号段发号器、Redis 缓存与按短码分片的表，不需要微服务和消息队列。把数字写出来，很多“高并发架构”其实是缓存与索引问题。</p>
+
+<h3>反模式：三种把架构做坏的方式</h3>
+<ul>
+  <li><strong>简历驱动/过度设计：</strong>20 QPS 系统上微服务 + Kafka + 分库分表，只因“以后可能会大”。把每个组件对应到一条量化需求，说不出就删掉；每季度做“删除演练”，问“去掉它业务会损失什么”。</li>
+  <li><strong>忽略运维与监控：</strong>只画正常路径，没有依赖故障图、超时/重试/降级、告警、runbook 与 owner。每个新组件都要回答“谁值班、看什么指标、出事按哪个开关、怎么回滚”。</li>
+  <li><strong>容量拍脑袋：</strong>用“单机能扛 X”或“并发 ÷ 平均响应”当容量。容量必须来自“压测水位 + 公式核算”，写清水位阈值与扩容动作；没测过就写“待验证”。</li>
+</ul>
+
+<h3>演进、灰度与回滚：架构是长出来的</h3>
+<p>演进路径：<strong>单体 → 模块化单体 → 服务化 → 平台化</strong>。单体快速验证；模块化单体用包边界、独立 schema、ArchUnit 规则定清边界；模块出现独立扩缩或发布冲突时按边界拆服务，补齐超时、重试、熔断与观测；最后把认证、限流、消息、观测等重复能力沉淀为平台。每一步由真实痛点驱动，并在 ADR 写明触发与回退条件。</p>
+<p>灰度按白名单、租户、流量比例逐级放量（1% → 10% → 50% → 100%），每级设指标门禁，异常自动暂停或回滚；秒杀先拿小活动预演。回滚时代码容易退，难的是数据：库表变更必须向前兼容——先加列并双写，再切读，观察一个版本后再删旧列。活动系统还要有业务开关（停入口、兜底页、关实验），并在平时演练。</p>
+
+<h3>架构评审 checklist（可直接拿来开会）</h3>
+<table>
+<tr><th>维度</th><th>评审要问的问题</th><th>不通过的信号</th></tr>
+<tr><td>需求与 SLO</td><td>核心接口 SLI/SLO 是多少？失败时用户看到什么？哪些功能可降级？</td><td>只有“高可用”没数字，所有功能都不可降级</td></tr>
+<tr><td>容量</td><td>峰值 QPS、并发、存储、带宽怎么算？扩缩容依据与水位阈值？</td><td>只有“单机能扛 X”，没有压测数据</td></tr>
+<tr><td>单点与故障</td><td>逐个依赖问“挂了会怎样”：超时、重试预算、熔断、降级、限流？</td><td>依赖图有单点，预案写“重启试试”</td></tr>
+<tr><td>数据与一致性</td><td>一致性模型？幂等键、补偿/对账任务、保留与归档策略？</td><td>口头保证“强一致”，没有事务边界或对账</td></tr>
+<tr><td>缓存与消息</td><td>缓存穿透/击穿/过期怎么处理？消息堆积、重复消费、死信怎么办？</td><td>把缓存或消息当数据库，没有积压预案</td></tr>
+<tr><td>安全与风控</td><td>鉴权、防刷与限流、敏感数据脱敏、密钥管理是否设计在内？</td><td>“上线后再补安全”，日志出现明文敏感信息</td></tr>
+<tr><td>可观测性</td><td>RED/USE 指标、traceId、告警接收人、runbook 是否齐备？</td><td>出问题只能重启和猜，没有 traceId</td></tr>
+<tr><td>发布与回滚</td><td>灰度策略、功能开关、库表变更是否向前兼容？回滚演练过吗？</td><td>回滚依赖手工改数据，没有开关</td></tr>
+<tr><td>成本与运维</td><td>月度资源账单多少？哪些随峰值伸缩？备份恢复、演练、值班 owner 是否明确？</td><td>从不算钱，备份从未恢复验证，没有演练</td></tr>
+</table>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜容量：日均 200 万订单的订单库要不要分库分表？</strong>某电商日均 200 万订单，晚高峰 4 小时占全天 20%，峰值是晚高峰均值的 3 倍；每单（含明细与索引）约 2KB，保留 3 年。请估算峰值 TPS、3 年存储量、分 8 库 × 16 表后单表多大，并给出结论与理由。</div>
+<div class="answer"><strong>参考答案：</strong>日均 TPS = 2,000,000 ÷ 86,400 ≈ 23.1。晚高峰 4 小时占 20%：40 万单 ÷ 14,400s ≈ 27.8 TPS，峰值 ×3 ≈ 83.3 TPS，按 100 TPS 设计。这个写入量单台 8C16G、索引合理的 MySQL 远未到极限，分库分表<strong>不是被 TPS 逼的</strong>。<br/>存储：200 万 × 2KB = 4GB/天；3 年 = 4GB × 1,095 ≈ 4.4TB。8 库 × 16 表 = 128 表：每表约 34.4GB，每库约 550GB。单库 4.4TB 时备份、DDL、归档都会痛苦，8×16 是合理选择；更便宜的是先冷热分离（热库只留 1 年 ≈ 1.5TB，单表 11GB）。ADR 写法：“当前 100 TPS 不分库；为 3 年后 550GB/库 的备份窗口，先归档并预留分库键 user_id，备份窗口不可接受时再按 8×16 落地。”只按 TPS 判断会过早分库。</div>
+
+<div class="exercise"><strong>题 2｜高可用：下单串行依赖三个下游，P99 怎么守住？</strong>下单接口要同步调用库存（P99 500ms）、优惠券（P99 500ms）、风控（P99 500ms），串行最坏 1.5s，目标接口 P99 ≤ 800ms。三个下游都可能超时或宕机，优惠券和风控可降级，库存不可降级。请给出超时预算、依赖编排与降级策略，并说明重试该怎么设。</div>
+<div class="answer"><strong>参考答案：</strong>先把优惠券与风控改为并行（库存是硬前提，先查），最坏路径变为库存 200ms + max(150ms, 300ms) = 500ms，留 300ms 给序列化与本地逻辑，落在 800ms 内。超时从目标倒推，且每个下游超时必须小于它的 P99，否则等于没限时。<br/>分级降级：库存强依赖，失败直接返回“下单繁忙”，不重试；优惠券弱依赖，超时返回“无券”，按原价继续；风控弱依赖，200 元以下超时放行并事后补检，大额转人工或拒绝。伪代码：<br/>
+<code>Stock stock = stockClient.query(skuId).get(200, TimeUnit.MILLISECONDS);</code><br/>
+<code>CompletableFuture&lt;Coupon&gt; c = CompletableFuture.supplyAsync(() -&gt; couponClient.query(uid), ioPool).orTimeout(150, TimeUnit.MILLISECONDS).exceptionally(e -&gt; { metrics.counter("fallback.coupon").increment(); return Coupon.none(); });</code><br/>
+<code>CompletableFuture&lt;Risk&gt; r = CompletableFuture.supplyAsync(() -&gt; riskClient.check(uid, amount), ioPool).orTimeout(300, TimeUnit.MILLISECONDS).exceptionally(e -&gt; amount.compareTo(new BigDecimal("200")) &lt; 0 ? Risk.pass() : Risk.manual());</code><br/>
+重试只用于幂等查询，最多 1 次并带抖动，总量不超过请求数 10%；熔断器在错误率超过 50% 时打开 10 秒快速失败。并行要用有界线程池（如 64 线程）隔离，否则风控变慢会占满公共池。压测时注入 500ms 延迟验证降级真的生效。</div>
+
+<div class="exercise"><strong>题 3｜一致性与幂等：Redis 丢数据、消息重复、超时回补怎么收场？</strong>沿用本章的秒杀方案：Lua 扣减成功后写 Stream，消费者做 DB 条件更新 + 建单。上线后出现三种情况：（a）Redis 主从切换丢了 5 条扣减记录；（b）一条 Stream 消息被重复投递两次；（c）有 12 个订单 15 分钟未支付需要回补，但回补任务被两个实例同时触发。分别说明系统的行为与正确处理方式。</div>
+<div class="answer"><strong>参考答案：</strong>（a）Redis 丢记录让库存数字比真实“多”了：那 5 个请求进入消费者时，DB 条件更新 <code>sold_count + qty &lt;= total_stock</code> 返回 affected = 0，插单随事务回滚；系统补偿 Redis 的 stock 与 SREM，并告知用户“库存已售罄，已补偿”。切换后对账任务用 <code>SET stock = total_stock − sold_count</code> 校准 Redis，并清理没有订单的已购记录。最多少卖 5 件，绝不超卖。<br/>（b）重复投递时，第二条消息先 <code>INSERT INTO t_order</code>，<code>uk_order_no</code> 抛 <code>DuplicateKeyException</code>，事务整体回滚（含库存扣减），捕获后直接 ACK。关键在<strong>先插唯一键，再扣库存</strong>；反过来会多扣一次库存。<code>order_no</code> 由活动 + 用户确定，重复消息必落同一主键。<br/>（c）两个实例同时执行 <code>UPDATE t_order SET status = 2 WHERE order_no = ? AND status = 0</code>，只有一个 affected = 1，另一个跳过。抢到的实例同事务 <code>sold_count = sold_count − 1</code>，提交后 <code>INCRBY stock 1</code> 与 <code>SREM bought userId</code>；Redis 回补失败由对账补齐。若支付回调晚到，支付侧按 status 判断并触发退款，或用 <code>WHERE status IN (0, 1)</code> 做状态机校验。原则：写操作都有确定性键或条件状态迁移，可重试、可对账。</div>
+
+<h2 id="check">八、自检：你能用自己的话解释吗</h2>
+<ul>
+  <li>面对“这个系统要支持高并发，你打算怎么设计”，你最先要问的三个业务问题是什么？为什么它们比技术选型更重要？</li>
+  <li>为什么秒杀库存扣减放在 Redis，而最终裁决还放在 DB？如果只用 Redis，最坏会发生什么？反过来只用 DB 又慢在哪里？</li>
+  <li>强一致与最终一致各自适合什么样的业务？请各举一个例子，并说明不一致发生时由谁承担代价。</li>
+  <li>什么情况下应该从单体拆到微服务，什么情况下不该拆？拆之前可以用什么机制先守住模块边界？</li>
+  <li>灰度与回滚分别降低什么风险？为什么“能回滚”必须在设计阶段决定，尤其要考虑数据库表结构变更？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>17 本手册的主线到此走完：从网络、Linux、数据库、缓存、消息、微服务，到容器、CI/CD、K8s、可观测性，最后组合成真实约束下可工作的方案。下一步回到 <a href="./00-后端架构师技能地图.html">后端架构师技能地图</a>，挑最薄弱的两个技能点重看，然后做三件事：</p>
+<ul>
+  <li>为核心接口写一份完整 ADR（背景、约束、三个候选方案、取舍、重选条件），拿到评审会上被挑战一次。</li>
+  <li>画一张依赖故障图：每个依赖挂了用户看到什么、自动动作、谁收到告警，把没答案的补上。</li>
+  <li>把 <a href="./16-可观测性与性能调优.html">16 · 可观测性与性能调优</a> 的 SLO、压测与告警落到这个系统，用真实压测水位替代 PPT 里的“单机能扛多少”。</li>
+</ul>
+<p>补特定领域可回看 <a href="./09-微服务与RPC.html">09 · 微服务与 RPC</a>、<a href="./10-分布式系统与一致性.html">10 · 分布式系统与一致性</a> 与 <a href="./15-Kubernetes云原生.html">15 · Kubernetes 与云原生</a>。架构能力最终体现在：你写的每份方案，别人都能顺着“需求 → 数字 → 取舍 → 验证”复述出来，并知道它何时应被重新考虑。</p>
+
+<footer>后端架构师学习手册 · 17/25 · 系统架构设计</footer>
+</div>
+</body>
+</html>

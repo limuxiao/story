@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>19 · 安全架构与认证授权｜后端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">BACKEND ARCHITECT · 19</span>
+  <h1>安全架构与认证授权</h1>
+  <p class="lead">接口加了 JWT 校验、网关配了 HTTPS、参数也做了校验，为什么还能被一个普通用户改掉 URL 里的订单号看到别人的收货地址？为什么用户点了“退出登录”，旧 token 还能用 24 小时？安全不是上线前加一层拦截器，而是从身份、权限、数据、依赖到应急响应的一整套设计。架构师要能回答：谁能证明自己是谁，谁被允许动什么，出了事怎么发现和止损。</p>
+  <div class="pills">
+    <span class="pill pi">前置：01 HTTP/HTTPS / 04 Spring Boot / 09 微服务</span>
+    <span class="pill pg">产出：能设计认证授权、数据保护与安全防线</span>
+    <span class="pill pa">关键词：OAuth2 / OIDC · JWT · RBAC · 越权 · 密钥</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a>
+    <a href="#model">心智模型</a>
+    <a href="#walk">从零跑通</a>
+    <a href="#debug">失败现场</a>
+    <a href="#terms">名词对照</a>
+    <a href="#architect">架构师视角</a>
+    <a href="#exercise">练习</a>
+    <a href="#check">自检</a>
+    <a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>一次“技术没问题”的数据泄露</h4>
+  <p>一个 SaaS 工单系统给客户用。所有接口都要求登录，JWT 校验失败直接返回 401，HTTPS 也开了，团队觉得安全性没问题。上线三个月后，一名客户发现把 <code>/api/tickets/1024</code> 改成 <code>1025</code> 就能看到别家公司的工单，于是写了个脚本遍历 ID，导出了大量客户数据。复盘时又发现：管理后台的导出接口只在前端隐藏了按钮，后端没校验角色；服务代码仓库里曾提交过云存储的 AK/SK，虽然后来删了文件，但 Git 历史里还在；用户退出登录后 JWT 仍然有效，攻击者可以继续访问。</p>
+  <p>这不是某一行代码的失误，而是缺少<strong>安全架构</strong>：认证只校验了“token 有效”，没有做对象级授权；前端做了权限判断，后端没有；密钥没有统一管理和轮换；token 没有吊销机制；日志里还打印了完整的手机号和身份证。架构师要建立的不是“绝对安全”，而是<strong>在明确的信任边界上，用可验证的机制降低风险，并让残余风险可被发现和止损</strong>。</p>
+</div>
+<div class="card">
+  <h4>学完这一章，你能做到什么</h4>
+  <ul>
+    <li>画出系统的信任边界与攻击面，用 STRIDE 或数据流图找出高价值资产和入口。</li>
+    <li>分清认证、授权、会话与审计；能为浏览器、移动端、服务间调用选择 OAuth2/OIDC、JWT、Session 或 mTLS。</li>
+    <li>设计对象级权限，防住水平越权；正确处理输入校验、SQL 注入、CSRF、SSRF、文件上传与敏感数据。</li>
+    <li>设计密钥管理、轮换与泄露应急流程，并知道如何把安全要求写进架构评审与发布门禁。</li>
+  </ul>
+</div>
+
+<h2 id="model">二、心智模型：先画信任边界，再谈组件</h2>
+<div class="model">
+  <p>把系统想成一栋大楼：<strong>认证是门禁卡，授权是每个房间的门锁，审计是监控录像，数据保护是保险柜，密钥管理是钥匙柜</strong>。只有门禁卡没有房间锁，任何员工都能进财务室；监控录像没接电，出事只能猜。很多安全方案只买了最显眼的门禁（登录 + JWT），却在房间、钥匙、监控上裸奔。</p>
+  <p>更底层的思维是<strong>零信任</strong>：不因为请求来自内网、来自上游网关、带着合法 token 就默认可信；每个请求都要在正确的信任边界上重新验证身份、权限与输入。先画一张简单数据流图，标出外部实体、进程、数据存储与信任边界，再针对每条边问四个问题：</p>
+  <ul>
+    <li><strong>身份</strong>：对方是谁？凭证会不会被偷、被重放？</li>
+    <li><strong>权限</strong>：它能访问哪些资源？这个对象真的属于它吗（租户、用户、组织）？</li>
+    <li><strong>数据</strong>：传输和落盘是否加密？日志、备份、导出里有没有敏感信息？</li>
+    <li><strong>可追责</strong>：谁在什么时候做了什么？出事能否定位、冻结账号、轮换密钥、回滚？</li>
+  </ul>
+  <pre>浏览器 / App / 第三方回调                互联网            API 网关 / BFF
+        │  HTTPS(TLS) + 请求                     │
+        ▼                                         ▼
+ ┌──────────────────── 信任边界 ① 接入层 ────────────────────┐
+ │ 限流防刷 · 请求大小限制 · CORS · 认证（JWT 验证 / Session） │
+ └──────────────────────────────┬─────────────────────────────┘
+                                ▼
+                     Spring Security 过滤器链
+             认证(告诉我是谁) ──▶ 授权(能不能做) ──▶ 业务服务
+                                │
+        ┌───────────────────────┼────────────────────────┐
+        ▼                       ▼                        ▼
+   订单服务                管理后台                调用支付/短信
+   数据按 tenant_id        @PreAuthorize 角色/权限    出站白名单 + mTLS
+   &amp; owner_id 过滤         + 操作审计日志             + 最小权限凭证
+        │                       │                        │
+        └────────────── 信任边界 ② 数据层 ────────────────┘
+              数据库（敏感字段加密/脱敏）· Redis（不放明文隐私）
+              密钥：KMS / Vault，不落盘到代码仓库和镜像
+
+  旁路：统一审计日志（谁、何时、对什么、结果）→ SIEM 告警与追溯</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>威胁建模的四个问题</h4><p>我们在保护什么资产（用户数据、资金、密钥、后台权限）？谁可能攻击（外部用户、被钓鱼员工、恶意供应商）？从哪些入口（登录、上传、回调、管理接口、依赖包）？得手后的影响和止损手段是什么？</p></div>
+  <div class="mini"><h4>STRIDE 六类威胁</h4><p>假冒（Spoofing）、篡改（Tampering）、否认（Repudiation）、信息泄露（Information Disclosure）、拒绝服务（DoS）、权限提升（Elevation of Privilege）。评审新接口时逐条过一遍，比只问“有没有加鉴权”有效。</p></div>
+  <div class="mini"><h4>安全不是“全有或全无”</h4><p>安全措施有成本、有体验损耗、有性能开销。架构师要按资产价值分级：资金、身份、隐私数据用更强控制与更严审计；公开内容可接受较低摩擦。最终要向业务说清楚残余风险和止损预案。</p></div>
+  <div class="mini"><h4>最薄弱的环节在人、配置和依赖</h4><p>再强的加密也怕密钥进 Git，再好的鉴权也怕一个测试后门接口，再严的代码也怕带漏洞的第三方包。安全要覆盖代码、配置、镜像、依赖和人员流程。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<p>下面以一个多租户工单 SaaS 为例，把“登录 → 调用 → 对象授权 → 数据保护”串成一条可落地的方案。技术栈用 Spring Boot 3 + Spring Security 6 + OAuth2 Resource Server，关键原则不依赖具体框架。</p>
+
+<h3>3.1 选择认证方案：浏览器登录用 OIDC 授权码 + PKCE</h3>
+<p>不要自己发明登录协议。用户登录交给标准 OIDC Provider（Keycloak、Auth0、云厂商 IAM 或公司统一身份），前端使用 <strong>Authorization Code + PKCE</strong>，避免隐式流程把 token 暴露在 URL；移动端/桌面端使用系统浏览器或受保护的 WebView，配合 PKCE；服务间调用用客户端凭证（client credentials）或 mTLS，权限按服务最小化。</p>
+<pre>授权码 + PKCE（简化流程）
+
+用户        前端(SPA)                授权服务器 IdP            资源服务 API
+ │  点登录    │                          │                         │
+ │──────────▶│ 生成 code_verifier /     │                         │
+ │           │ code_challenge = SHA256  │                         │
+ │           │──── /authorize?code_challenge=... ───▶│            │
+ │◀──────────│ 用户在 IdP 登录并同意     │                         │
+ │           │◀──── 重定向带 ?code=abc ──│                         │
+ │           │──── POST /token (code+code_verifier) ─▶│            │
+ │           │◀──── access_token(15m) + id_token + refresh(旋转) ─│
+ │           │──── Authorization: Bearer access_token ───────────▶│
+ │           │                          │  验签/jwks/iss/aud/exp   │
+ │           │◀──── 200 业务响应 ─────────────────────────────────│
+ │           │                          │                         │
+ │           │  access_token 过期 → 用 refresh_token 换新；登出时由 IdP 撤销会话</pre>
+<table>
+  <tr><th>场景</th><th>推荐方案</th><th>为什么</th><th>不应这样做</th></tr>
+  <tr><td>浏览器 Web 应用</td><td>BFF + HttpOnly Secure SameSite Cookie 保存会话，或 Authorization Code + PKCE；短期 access token 放内存</td><td>避免 XSS 直接偷走长期 token；PKCE 防授权码被截获后兑换</td><td>把长期 token 放 localStorage；用隐式流程或密码模式</td></tr>
+  <tr><td>移动 App</td><td>系统浏览器 + 授权码 + PKCE；refresh token 放安全存储并绑定设备信息</td><td>不在 App 内嵌用户密码；可撤销、可检测异常刷新</td><td>在 App 里存 client_secret；用 WebView 假装安全</td></tr>
+  <tr><td>服务间调用</td><td>mTLS 或 client credentials 短期 token；每个调用方独立凭证与权限</td><td>可审计、可单独吊销；避免共享超级密钥</td><td>所有服务共用一个内部密钥或“内网所以免鉴权”</td></tr>
+  <tr><td>内部管理后台</td><td>SSO + MFA，加 IP/设备策略与操作审计</td><td>管理入口是最高价值目标，需要强认证</td><td>仅靠前端隐藏按钮；用固定口令或共享账号</td></tr>
+</table>
+
+<h3>3.2 资源服务：认证只解决“你是谁”，授权必须逐请求执行</h3>
+<pre><code>@Configuration
+@EnableMethodSecurity
+public class ResourceSecurityConfig {
+    @Bean
+    SecurityFilterChain filterChain(HttpSecurity http, JwtDecoder decoder) throws Exception {
+        http.csrf(csrf -&gt; csrf.disable()) // 纯 Bearer API，不使用 Cookie 会话时可关闭；若用 Cookie 必须开启
+            .sessionManagement(s -&gt; s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            .authorizeHttpRequests(auth -&gt; auth
+                .requestMatchers("/public/**", "/actuator/health").permitAll()
+                .requestMatchers("/admin/**").hasRole("ADMIN")
+                .anyRequest().authenticated())
+            .oauth2ResourceServer(oauth -&gt; oauth.jwt(jwt -&gt; jwt.decoder(decoder)))
+            .exceptionHandling(e -&gt; e
+                .authenticationEntryPoint((req, res, ex) -&gt; res.sendError(401))
+                .accessDeniedHandler((req, res, ex) -&gt; res.sendError(403)));
+        return http.build();
+    }
+
+    // 校验签名、issuer、audience、exp、nbf；JWKS 缓存并支持 kid 轮换
+    @Bean
+    JwtDecoder jwtDecoder() {
+        NimbusJwtDecoder decoder = JwtDecoders.fromIssuerLocation("https://id.example.com");
+        decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer("https://id.example.com"));
+        return decoder;
+    }
+}</code></pre>
+<pre><code>@RestController
+@RequestMapping("/api/tickets")
+public class TicketController {
+    private final TicketRepository repo;
+    private final AuthzService authz;
+
+    @GetMapping("/{id}")
+    public TicketDto get(@PathVariable long id, @AuthenticationPrincipal Jwt jwt) {
+        Ticket ticket = repo.findById(id).orElseThrow(NotFoundException::new);
+        long tenantId = Long.parseLong(jwt.getClaimAsString("tenant_id"));
+        String userId = jwt.getSubject();
+        // 关键：对象级授权——不能只靠登录，必须校验票据归属
+        if (!authz.canViewTicket(ticket, tenantId, userId, jwt.getClaimAsStringList("roles"))) {
+            throw new AccessDeniedException("无权访问该工单");
+        }
+        return TicketDto.from(ticket);
+    }
+
+    @PostMapping("/export")
+    @PreAuthorize("hasAuthority('ticket:export')")
+    public void export(@AuthenticationPrincipal Jwt jwt) { /* 导出时写操作审计日志 */ }
+}</code></pre>
+<table>
+  <tr><th>检查点</th><th>错误做法</th><th>正确做法</th></tr>
+  <tr><td>身份来源</td><td>从前端传 <code>userId</code>/<code>tenantId</code> 或自定义 <code>X-User-Id</code> 头并直接信任</td><td>只从已验签的 token 中取 <code>sub</code> 与租户声明；网关注入的请求头必须剥离外部同名头</td></tr>
+  <tr><td>对象归属</td><td><code>findById(id)</code> 查出来就返回</td><td>查询条件带租户与访问范围，或在返回前执行 <code>canView</code> 校验；管理员能力单独设计并审计</td></tr>
+  <tr><td>角色/权限</td><td>控制器里写死 <code>if ("admin".equals(role))</code>，处处复制</td><td>集中权限模型 + <code>@PreAuthorize</code> 或授权服务；权限变更可审计</td></tr>
+  <tr><td>返回字段</td><td>直接返回实体，包含手机号、身份证、内部备注</td><td>DTO 最小化输出；按调用者和场景做字段脱敏</td></tr>
+  <tr><td>错误信息</td><td>未授权返回“该工单属于用户 123”，或用 404 隐藏但日志打印全量</td><td>对外统一 403/404，避免枚举资源；对内审计日志记录真实原因并脱敏</td></tr>
+</table>
+<p>权限模型怎么选？小系统用 <strong>RBAC</strong>（角色绑定权限）足够；多租户、按资源属性判断用 <strong>ABAC</strong>（如“只能看自己部门且状态为公开的工单”）；关系复杂（文档共享、组织层级）可引入 ReBAC（如 Zanzibar 模型）。不要一上来自研通用权限平台：先把“租户隔离 + 对象归属 + 角色”做正确、可测试，再按复杂度升级。</p>
+
+<h3>3.3 JWT 的坑：有效期、吊销与密钥轮换</h3>
+<p>JWT 是无状态的：服务端只验签名和 claims，不查数据库，所以快；但代价是<strong>签发后无法天然撤回</strong>。设计上要接受这个事实并配套机制：</p>
+<ul>
+  <li><strong>短有效期</strong>：access token 设为 5~15 分钟；长期会话靠 refresh token。refresh token 存储于服务端可撤销，并启用轮换（每次刷新换新的，旧的立即失效）；检测到已用过的旧 refresh token 重复出现时，视为盗用并撤销整个会话族。</li>
+  <li><strong>需要即时撤销时</strong>：在网关/资源服务缓存 <code>jti</code> 黑名单或用户级 <code>token_version</code>（Redis，TTL 等于 token 剩余有效期），高风险操作（改密、封号、退出所有设备）提升 token_version，旧 token 因版本不匹配立即失效。</li>
+  <li><strong>密钥与算法</strong>：只接受白名单算法（RS256/ES256），拒绝 <code>alg=none</code>；用 <code>kid</code> 标识密钥，JWKS 端点支持多密钥平滑轮换；不要把对称密钥放在前端或镜像里；不要在 JWT 里放密码、完整身份证号等敏感数据（JWT 只是 Base64URL 编码，不是加密）。</li>
+  <li><strong>claim 校验</strong>：必须校验 <code>iss</code>、<code>aud</code>、<code>exp</code>、<code>nbf</code>；租户与权限声明从可信 IdP 签发，资源服务不信任客户端自填的 claims。权限变更后，短 token 生效延迟要能被业务接受，否则改用手动吊销。</li>
+</ul>
+
+<h3>3.4 输入、注入、SSRF 与数据保护：把边界做在服务端</h3>
+<pre><code>// 1) SQL 注入：MyBatis 用 #{} 预编译；${} 只能用于白名单映射
+String sortColumn = SORT_WHITELIST.getOrDefault(req.getSort(), "created_at"); // 前端永远传不进原始 SQL
+String sql = "SELECT ... FROM t_ticket WHERE tenant_id = #{tenantId} ORDER BY " + sortColumn + " LIMIT #{size}";
+
+// 2) SSRF：回调/图片抓取只允许白名单域名/IP，解析后再次校验，禁止重定向到内网
+URI uri = URI.create(url);
+if (!"https".equals(uri.getScheme()) || !ALLOWED_HOSTS.contains(uri.getHost())) {
+    throw new BadRequestException("非法地址");
+}
+// 解析 DNS 后检查目标 IP 不属于 127.0.0.0/8、10/8、172.16/12、192.168/16、169.254/16 等内网段，
+// 且连接时绑定已校验的 IP，防 DNS rebinding；不自动跟随重定向。
+
+// 3) 文件上传：限制大小/类型，重命名为随机 ID，存储到独立域名/对象存储，禁止执行权限
+// 4) 输出编码：模板自动转义防 XSS；富文本用白名单清洗库，不自己写正则
+// 5) CSRF：Cookie/Session 鉴权的写接口使用 SameSite=Lax/Strict + CSRF Token；纯 Bearer 头不自动附带时风险较低</code></pre>
+<p>敏感数据要分层处理：传输用 TLS 1.2+ 且禁用弱套件；高敏感字段（身份证、银行卡、密钥）落盘用 AES-GCM 字段级加密，密钥放 KMS/Vault 并做信封加密（数据密钥加密数据，主密钥加密数据密钥，主密钥不离开 KMS）；日志、链路追踪、异常堆栈统一脱敏（手机号中间四位、身份证、token、Cookie）；测试环境禁止使用真实生产数据，必须脱敏或合成。密码存储用 Argon2id 或 bcrypt 并加盐，绝不使用 MD5/SHA1/明文可逆加密；登录接口做失败次数限流与验证码，防撞库。</p>
+
+<h3>3.5 密钥与依赖：把“人”和“供应链”纳入架构</h3>
+<table>
+  <tr><th>风险点</th><th>最低要求</th><th>成熟做法</th></tr>
+  <tr><td>代码/配置里的密钥</td><td>禁止硬编码；环境变量注入；.gitignore 排除密钥文件</td><td>Vault/KMS 动态凭证；CI 用 OIDC 换短期云凭证；Git 历史扫描（gitleaks）</td></tr>
+  <tr><td>密钥轮换</td><td>至少区分环境；泄露可立刻更换并重启服务</td><td>自动轮换周期、双密钥重叠、kid 标识；数据库账号短期令牌</td></tr>
+  <tr><td>第三方依赖</td><td>锁定版本、生成依赖清单、定期漏洞扫描</td><td>SCA + SBOM + 镜像扫描；禁止拉取非受信仓库；高危漏洞阻断发布</td></tr>
+  <tr><td>内部接口</td><td>不默认“内网可信”；网关剥离外部伪造头</td><td>mTLS / 服务身份（SPIFFE）、最小权限网络策略与 RBAC</td></tr>
+  <tr><td>审计与告警</td><td>记录登录、权限变更、导出、退款、密钥操作</td><td>集中日志（防篡改）、异常行为告警（异地登录、批量导出、越权 403 激增）</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：改了 URL 里的订单号，看到了别人的收货地址</h4>
+  <p><span class="stage">现象</span>用户投诉：自己没下单却看到了陌生人的姓名、电话和地址；日志显示访问者是另一个正常登录用户。</p>
+  <p><span class="stage">原因</span>典型的<strong>水平越权（IDOR）</strong>。控制器只校验“已登录”，随后直接执行 <code>orderMapper.selectById(orderId)</code> 返回数据，没有校验订单的 <code>user_id</code> 是否等于当前登录用户。登录只是认证，不代表有权访问任意对象；订单 ID 是自增数字时更容易被枚举。</p>
+  <p><span class="stage">修复</span>把授权下沉到查询：<code>SELECT ... WHERE order_no = #{orderNo} AND user_id = #{currentUserId}</code>，或查询后调用统一授权服务判断归属；所有按 ID 访问的接口（订单、发票、工单、文件、消息）都加对象级授权测试。对外 ID 可使用不可枚举的随机值（如 ULID/UUID）降低遍历风险，但<strong>不能替代授权</strong>。运维侧补充越权 403 告警，并对已泄露数据按事件响应流程处置。</p>
+</div>
+
+<div class="debug">
+  <h4>现场二：退出登录后，旧 token 还能调用接口 24 小时</h4>
+  <p><span class="stage">现象</span>用户反馈账号在公共电脑上点了退出，但抓包拿到的旧 token 第二天仍能调接口；封禁违规账号后，对方仍能继续发帖。</p>
+  <p><span class="stage">原因</span>access token 有效期设了 24 小时，且服务端只验签不查状态；退出只清了浏览器本地存储，封号只改了数据库状态，没有任何机制让已签发 token 失效。对于无状态 JWT，这是设计时必须提前处理的代价。</p>
+  <p><span class="stage">修复</span>把 access token 缩短到 5~15 分钟，refresh token 存服务端并支持撤销与轮换；对封号、改密、退出所有设备等场景，用 Redis 存 <code>token_version</code> 或 <code>jti</code> 黑名单（TTL 覆盖剩余有效期），在鉴权时比对版本；封号同时提升用户 token_version。更彻底的高安全场景可改为不透明 token + 内省（opaque token introspection），牺牲一些性能换取即时撤销。事后轮换签名密钥让所有旧 token 失效（需评估全站重新登录的影响）。</p>
+</div>
+
+<div class="debug">
+  <h4>现场三：WAF 拦住了注入，却拦不住 order by 里的 ${sort}</h4>
+  <p><span class="stage">现象</span>代码已经全量替换成 <code>#{}</code>，但安全扫描仍报 SQL 注入，位置在列表接口的排序参数；手动测试 <code>?sort=create_time desc, (select sleep(3))</code> 接口真的变慢。</p>
+  <p><span class="stage">原因</span>排序字段不能直接作为 JDBC 参数占位符，开发用了 <code>ORDER BY ${sort}</code> 拼接，认为 WAF 会兜底。WAF 基于规则，容易被注释、编码、分块绕过，不能作为代码漏洞的修复手段；而且 <code>sleep</code> 这类基于时间的盲注不一定触发告警。</p>
+  <p><span class="stage">修复</span>排序字段必须走后端白名单映射（如 <code>price</code> → <code>price</code>，<code>time</code> → <code>created_at</code>），不在白名单直接返回 400；排序方向只允许 ASC/DESC；需要表达式排序的在应用层计算或预建字段。数据库账号按库/表最小权限授权，应用账号禁用 DDL、FILE、SUPER 等权限；同时给 WAF 保留为额外一层，而不是唯一防线。</p>
+</div>
+
+<h2 id="terms">五、名词对照：它到底解决什么问题</h2>
+<table>
+  <tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+  <tr><td><span class="term">认证 Authentication</span></td><td>不知道请求者是谁，无法做后续授权与审计</td><td>每个进入系统的请求入口</td><td>把认证当授权；登录成功就允许访问所有对象</td></tr>
+  <tr><td><span class="term">授权 Authorization</span></td><td>合法用户能操作不属于他的资源，造成越权</td><td>每个对象读写、管理操作、导出与批量接口</td><td>只在前端隐藏按钮或路由守卫；后端不校验</td></tr>
+  <tr><td><span class="term">OAuth2 / OIDC</span></td><td>自己实现登录、令牌与第三方授权，漏洞百出</td><td>统一身份、第三方登录、API 授权</td><td>把 OAuth2 当认证协议；OIDC 才提供身份层 ID Token；误用密码模式或隐式模式</td></tr>
+  <tr><td><span class="term">PKCE</span></td><td>公开客户端授权码被截获后可被直接兑换 token</td><td>SPA、移动端等无法安全保存 client_secret 的客户端</td><td>以为只在后端需要；移动端与 SPA 反而最需要</td></tr>
+  <tr><td><span class="term">JWT</span></td><td>每次请求查 session 存储增加延迟，或跨服务传递身份困难</td><td>无状态 API、服务间传递短期身份声明</td><td>以为 JWT 是加密的；把敏感信息放 payload；设很长有效期且无吊销</td></tr>
+  <tr><td><span class="term">RBAC / ABAC</span></td><td>权限判断散落各处，新增角色需要改代码</td><td>RBAC 做角色-权限；ABAC 做基于属性/归属的细粒度策略</td><td>以为 RBAC 能自然表达“同一部门且本人创建”；角色爆炸后难维护</td></tr>
+  <tr><td><span class="term">IDOR 越权</span></td><td>改个 ID 就能读别人数据，形成批量泄露</td><td>所有按对象 ID 访问的接口评审必查</td><td>以为换 UUID 就安全；核心是归属校验</td></tr>
+  <tr><td><span class="term">CSRF</span></td><td>用户登录状态被其他站点利用，自动发起转账/改密请求</td><td>Cookie/Session 鉴权的写操作</td><td>以为 JSON API 一定免疫；错误的 CORS 或表单提交仍可能触发</td></tr>
+  <tr><td><span class="term">XSS / SSRF</span></td><td>XSS 偷会话或篡改页面；SSRF 让服务器替攻击者访问内网元数据/服务</td><td>富文本、用户生成内容、图片抓取、Webhook、URL 预览</td><td>只靠前端转义；SSRF 只校验域名不校验解析后的 IP</td></tr>
+  <tr><td><span class="term">零信任</span></td><td>内网被当作安全区，一台机器失陷后横向移动控制全网</td><td>多服务、混合云、远程办公环境</td><td>以为零信任等于“什么都自己验”，成本过高；应基于风险分级逐步落地</td></tr>
+  <tr><td><span class="term">KMS / 信封加密</span></td><td>明文密钥进代码/配置，泄露后所有数据一起失守</td><td>敏感字段加密、云资源密钥管理、密钥轮换</td><td>把加密当脱敏；密钥和密文放同一处；加密后无法检索却硬上字段加密</td></tr>
+  <tr><td><span class="term">SBOM / SCA</span></td><td>不知道用了哪些有漏洞的依赖，出事无法快速定位影响范围</td><td>构建与发布门禁、开源组件治理</td><td>只在出事时扫一次；没有锁定版本与许可证合规</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：把安全做成可验收的架构属性</h2>
+<h3>6.1 安全方案评审清单</h3>
+<table>
+  <tr><th>层面</th><th>评审要回答的问题</th><th>证据 / 交付物</th></tr>
+  <tr><td>入口与身份</td><td>谁可以访问？认证强度是否匹配资产？是否支持 MFA、防撞库、会话撤销？</td><td>身份流转图、IdP 配置、token 生命周期表</td></tr>
+  <tr><td>授权</td><td>每个对象接口如何校验归属与租户？管理员权限是否最小化？越权测试覆盖了吗？</td><td>权限矩阵、负向测试用例、授权服务日志</td></tr>
+  <tr><td>数据</td><td>数据如何分类分级？传输/落盘加密、脱敏、备份加密、保留与删除策略？</td><td>数据地图、密钥管理方案、日志脱敏规则</td></tr>
+  <tr><td>第三方与供应链</td><td>依赖与外采服务如何准入、扫描、锁定版本？Webhook 如何验签与防重放？</td><td>SBOM、签名校验、超时与 IP 白名单</td></tr>
+  <tr><td>检测与响应</td><td>哪些行为会告警？谁值班？泄露后如何冻结账号、轮换密钥、通知与复盘？</td><td>审计事件清单、告警规则、应急演练记录</td></tr>
+</table>
+
+<h3>6.2 认证方案取舍与性能容量</h3>
+<table>
+  <tr><th>方案</th><th>服务端状态</th><th>撤销速度</th><th>扩展性</th><th>适用</th></tr>
+  <tr><td>Session + Redis</td><td>有状态（会话存 Redis）</td><td>立即</td><td>需共享存储，但很成熟</td><td>单体/Web 应用、管理后台、需要强会话控制</td></tr>
+  <tr><td>JWT（短时效）</td><td>基本无状态；吊销需黑名单/版本号</td><td>分钟级或有黑名单时立即</td><td>横向扩展容易，适合服务间</td><td>API、微服务、移动端；能接受短有效期</td></tr>
+  <tr><td>不透明 Token + Introspection</td><td>需认证服务查询/缓存</td><td>立即</td><td>每次内省有延迟，需本地缓存</td><td>高安全、强撤销的 API（银行、企业后台）</td></tr>
+  <tr><td>mTLS</td><td>证书体系</td><td>CRL/OCSP 或短期证书</td><td>运维复杂，适合服务间</td><td>零信任内网、支付/核心服务间</td></tr>
+</table>
+<p>容量上，JWT 验签是本地 CPU 操作，RS256 验签约几十到几百微秒，10,000 QPS 也只需少量 CPU；真正可能成为瓶颈的是 JWKS 缓存失效时大量请求同时回源，以及“每个请求都查一次 Redis 黑名单/权限库”。设计时：JWKS 本地缓存并后台刷新；权限/吊销缓存设短 TTL 加版本失效；网关与资源服务不要重复做重查询。若引入外部授权服务（PDP），每个对象请求都 RPC 会让 P99 增加数毫秒，需缓存决策并设计降级策略（默认拒绝还是默认放行取决于风险）。</p>
+
+<h3>6.3 数据分级与成本取舍</h3>
+<ul>
+  <li><strong>先分级再投入</strong>：公开数据、内部数据、个人敏感信息、资金/密钥分四级；对最高级做字段加密、独立密钥、严格审计和双人复核；对低价值数据不要过度加密导致无法搜索、性能下降、成本上升。</li>
+  <li><strong>加密与检索的冲突</strong>：字段级加密后无法直接做模糊查询或范围查询。常见折中：保留不可逆哈希用于精确等值查询（如手机号 + 盐），敏感原文加密存储，展示时按权限解密并脱敏；不要把“加密”与“可搜索加密”的复杂度低估。</li>
+  <li><strong>安全预算花在刀刃上</strong>：一个团队如果没有最基本的依赖扫描、密钥管理和对象级授权，先补这些，而不是直接上昂贵的 HSM 或全链路同态加密。用威胁建模排序风险，优先处理高频、高影响、易利用的问题。</li>
+  <li><strong>合规是底线不是全部</strong>：等保、GDPR、个人信息保护法要求数据最小化、访问可审计、删除与导出机制；把数据保留期限、删除流程、跨境传输限制写进架构决策，而不是法务最后补文档。</li>
+</ul>
+
+<h3>6.4 四个反模式</h3>
+<ul>
+  <li><strong>网关做了鉴权，内部服务完全裸奔</strong>：内部调用被绕过或 SSRF 打进来就失守；服务自身也要校验身份/租户，至少校验可信网关签名头并剥离外部伪造头。</li>
+  <li><strong>把安全当上线前扫描</strong>：扫描只能发现已知模式，越权和逻辑漏洞靠设计评审与负向测试；安全需求要在需求阶段进入验收标准。</li>
+  <li><strong>用“隐藏”代替权限</strong>：前端隐藏菜单、返回 404 但接口未鉴权、依赖自增 ID 难猜，都是安全假象。</li>
+  <li><strong>日志越多越安全</strong>：把 token、密码、身份证、银行卡打进日志和链路追踪，反而制造更大的泄露面；可观测性数据同样要脱敏、限权与保留期限管理。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise">
+  <strong>题 1｜多租户权限设计</strong>
+  <p>一个项目管理 SaaS，每个租户有多个项目，项目成员角色分为 Owner、Admin、Member、Viewer；Owner/Admin 可以管理成员，Member 可创建任务，Viewer 只读。另外客户支持人员需要经审批后临时查看某租户的工单排查问题。请给出权限模型、数据隔离方式与临时访问方案。</p>
+</div>
+<div class="answer">
+  <strong>参考答案：</strong>
+  <p>数据层所有业务表带 <code>tenant_id</code>，查询强制带租户条件（可用 MyBatis 拦截器或行级安全策略兜底，防止漏写）。权限模型：基础 RBAC 定义四个角色与权限点（<code>member:manage</code>、<code>task:create</code>、<code>project:read</code> 等），项目级角色关系为 (user_id, project_id, role)；对象授权先校验租户与项目成员关系，再校验角色权限。对“仅本人创建的任务可改”叠加 ABAC 条件。客户支持临时访问：单设 <code>support:impersonate_read</code> 高风险权限，需工单申请 + 审批 + 时限（如 2 小时）+ 只读 + 全量操作审计 + 租户可见通知；不共享租户管理员账号，也不把支持人员加入普通 RBAC 角色。关键点：租户隔离靠查询强制条件与测试，权限不只靠前端隐藏。</p>
+</div>
+
+<div class="exercise">
+  <strong>题 2｜JWT 泄露与封禁</strong>
+  <p>用户 A 的 access token（有效期 2 小时）被窃取，攻击者正在异地调用下单接口；同时 A 已经修改密码并点了“退出所有设备”。请说明你的即时止损步骤与长期修复。</p>
+</div>
+<div class="answer">
+  <strong>参考答案：</strong>
+  <p>即时止损：① 在网关/资源服务启用用户级 <code>token_version</code> 或在 Redis 将用户加入 <code>token_denylist</code>，TTL 覆盖 token 剩余有效期，使 A 的旧 token 立即失效；② 提高 A 的 token_version，使所有设备重新登录；③ 冻结异常订单/支付操作权限，通知风控与客服；④ 若密钥可能泄露，轮换签名密钥并评估全站影响（短 token 场景影响较小）。长期修复：access token 降至 5~15 分钟；refresh token 服务端存储、轮换与复用检测；改密/封号/退出所有设备触发版本号或会话族撤销；对异地登录、批量下单、越权请求加行为告警；排查泄露来源（XSS、日志、第三方、设备木马），不要只换 token。</p>
+</div>
+
+<div class="exercise">
+  <strong>题 3｜第三方 Webhook 安全</strong>
+  <p>支付平台通过 Webhook 通知支付结果，接口是公网可达的。请列出至少 4 项安全设计，防止伪造通知、重放与信息泄露。</p>
+</div>
+<div class="answer">
+  <strong>参考答案：</strong>
+  <p>① 验签：使用平台提供的签名算法（如 HMAC-SHA256）对原始请求体与时间戳签名校验，密钥从密钥管理服务获取并支持轮换；不要只相信来源 IP，也不要解析后重新序列化再验签导致字节不一致。② 防重放：校验时间戳在允许窗口内（如 5 分钟），记录事件 ID/通知 ID 做幂等去重，同一事件重复到达只处理一次。③ 幂等与状态机：按业务订单号做条件状态更新，重复/乱序通知不能把已退款状态改回已支付；金额、币种、商户号与订单核对。④ 传输与暴露面：强制 HTTPS、限制请求体大小与超时、只返回最少信息（成功/失败，不回显内部堆栈）；错误日志脱敏，不记录完整卡号/证件号。⑤ 监控与对账：验签失败率告警，定时主动查询订单状态对账，防止平台通知丢失或长期未处理。</p>
+</div>
+
+<h2 id="check">八、自检：你能用自己的话解释吗</h2>
+<ul>
+  <li>认证和授权有什么区别？为什么“登录成功 + JWT 有效”仍然可能发生越权？</li>
+  <li>OAuth2 授权码流程为什么需要 PKCE？access token、refresh token、ID token 各自解决什么问题？</li>
+  <li>JWT 是无状态的，那用户退出登录或账号被封禁时，如何让旧 token 尽快失效？代价是什么？</li>
+  <li>SQL 注入为什么不能靠 WAF 解决？除了 <code>#{}</code> 参数化，还有哪些地方需要白名单或服务端校验？</li>
+  <li>SSRF 的常见入口有哪些？为什么只校验域名不够？你会在架构评审里怎么验证对象级授权是否覆盖完整？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>安全架构必须和稳定性一起设计。接下来读 <a href="./20-高可用容灾与稳定性工程.html">20 高可用、容灾与稳定性工程</a>，把“系统会被打、会坏、会过载”纳入同一套韧性设计；再回到 <a href="./09-微服务与RPC.html">09 微服务与 RPC</a> 看网关与内部服务认证，读 <a href="./01-计算机网络与HTTP.html">01 计算机网络与 HTTP 基础</a> 补 TLS 与证书细节，读 <a href="./24-基础设施即代码与配置管理.html">24 基础设施即代码与配置管理</a> 看密钥与环境如何版本化治理。最后到 <a href="./00-后端架构师技能地图.html">技能地图</a> 对照能力域查漏补缺。</p>
+
+<footer>后端架构师学习手册 · 19/25 · 安全架构与认证授权</footer>
+</div>
+</body>
+</html>

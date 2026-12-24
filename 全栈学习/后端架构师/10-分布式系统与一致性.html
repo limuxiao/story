@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>10 · 分布式系统与一致性｜后端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">BACKEND ARCHITECT · 10</span>
+  <h1>分布式系统与一致性</h1>
+  <p class="lead">本章解决的真实问题：一次下单要同时写订单库、扣库存、加积分，还要发消息。网络超时、服务重启、消息重投随时会发生——你怎么保证不超卖、不重复扣款、不留下写了一半的脏数据？</p>
+  <div class="pills">
+    <span class="pill pi">前置：08 消息队列 / 09 微服务</span>
+    <span class="pill pg">产出：能设计幂等、可靠事件与补偿对账</span>
+    <span class="pill pa">关键词：CAP · 幂等 · Outbox · TCC · 对账</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a>
+    <a href="#model">心智模型</a>
+    <a href="#walk">从零跑通</a>
+    <a href="#debug">失败现场</a>
+    <a href="#terms">名词对照</a>
+    <a href="#architect">架构师视角</a>
+    <a href="#exercise">练习</a>
+    <a href="#check">自检</a>
+    <a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>一个几乎所有后端都会遇到的场景</h4>
+  <p>你负责一个电商下单链路：客户端调用订单服务，订单服务写订单表、调用库存服务扣库存、调用积分服务加积分，最后发一条消息通知仓储。</p>
+  <p>本地开发时一切正常，压测一上、网络一抖，问题全来了：</p>
+  <ul>
+    <li>调用库存服务时超时了，但库存其实已经扣成功；客户端重试一次，库存被扣了两次。</li>
+    <li>订单写进了数据库，发 MQ 时进程崩了，积分永远没加上，但订单显示已完成。</li>
+    <li>两个用户同时抢最后一件库存，都读到 <code>available = 1</code>，最后库存变成 <code>-1</code>。</li>
+    <li>日志里只有一句 <code>timeout</code>，你根本不知道那次调用到底成功了没有。</li>
+  </ul>
+  <p>你需要的不是「再调一次接口」的勇气，而是一套可证明的设计：哪些操作必须幂等、跨服务写怎么保证最终一致、失败后怎么补偿、怎么发现并修复不一致。</p>
+</div>
+<div class="card">
+  <h4>学完这一章，你能做到什么</h4>
+  <ul>
+    <li>能识别一个跨服务流程里的「不确定状态」，并说清超时、重试、重投分别会造成什么后果。</li>
+    <li>能设计幂等键与幂等表，保证同一请求执行多次只生效一次，并返回一致结果。</li>
+    <li>能用「本地事务 + Outbox 本地消息表」可靠地把业务写库和消息投递绑定起来，配合重试与定时对账。</li>
+    <li>能比较 2PC/XA、TCC、SAGA、本地消息表、最大努力通知的代价，并解释什么时候根本不该用分布式事务。</li>
+    <li>能用对账任务和监控指标发现脏数据，而不是等用户投诉。</li>
+  </ul>
+</div>
+
+<h2 id="model">二、心智模型：几个不在同一个房间的会计</h2>
+<div class="model">
+  <p>把分布式系统想成几个<strong>分隔在不同房间的会计</strong>，每人守着一本账（一个数据库），只能靠纸条（网络）沟通：</p>
+  <ul>
+    <li><strong>会计下笔了，纸条丢了</strong>：你发「扣 1 件库存」的纸条，库存会计扣了账，但回执纸条丢了。你只知道「超时」，不知道对方做没做。</li>
+    <li><strong>纸条迟到又重发</strong>：你没收到回执，于是又发一张同样的纸条，库存会计又扣了一次。</li>
+    <li><strong>两个人同时改同一本账</strong>：都读到库存 1，各扣 1，账上变成 -1。</li>
+    <li><strong>没有全局时钟</strong>：谁先发生不能靠本地时间判断，只能靠编号、版本号、状态机。</li>
+  </ul>
+  <p>所以分布式系统的所有一致性设计，都在回答三个问题：<strong>怎么知道对方做没做（查询/对账）、重复了怎么办（幂等）、一半成功怎么办（事务/补偿）。</strong></p>
+  <pre>客户端 ──下单──▶ 订单服务 ──扣库存──▶ 库存服务
+                    │                     │
+                    │ ① 同一本地事务写：    │ ② 原子条件更新：
+                    │   t_order            │   UPDATE ... WHERE available >= qty
+                    │   t_stock_flow       │   + 唯一流水表
+                    │   t_outbox           │
+                    ▼                     ▼
+                 订单库                库存库
+                    │
+                    │ ③ Relay 定时扫描 t_outbox
+                    │   投递 MQ（失败则退避重试）
+                    ▼
+                 RabbitMQ / Kafka
+                    │ ④ 至少一次投递
+                    ▼
+                 积分服务：先写去重表 t_consume_dedup，再执行业务
+                           （重复消息 insert 失败 → 直接返回）
+                    │
+                    ▼
+                 对账任务：定时比对「订单已支付」与「积分流水」，发现缺失自动补</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>CAP 的直觉</h4><p>网络分区（P）发生时，你只能在一部分请求上选择继续返回可能旧的数据（AP），或拒绝服务以保证数据一定正确（CP）。大多数业务选 AP，然后追求最终一致。</p></div>
+  <div class="mini"><h4>BASE 的含义</h4><p>基本可用（允许降级）、软状态（允许中间态）、最终一致（经过一段时间和补偿达到一致）。它不是「不管」，而是「把不一致收敛到可接受时间窗口」。</p></div>
+</div>
+<div class="note warn"><strong>先记住一句原则：</strong>能用「幂等 + 重试 + 最终一致 + 对账」解决的，不要上来就上分布式事务；只有必须跨多个资源原子写入、且业务不能容忍中间态时，才考虑 TCC / SAGA / XA，并准备好补偿与人工介入。</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<p>下面以「下单扣库存 + 发事件加积分」为例，给出可对照实现的最小方案：<strong>原子条件更新 + 幂等流水 + Outbox 本地消息表 + 消费者去重 + 定时对账</strong>。代码用 Spring Boot + MyBatis 风格，MySQL 8。</p>
+
+<h3>3.1 数据模型</h3>
+<pre><code>CREATE TABLE t_stock (
+  sku_id    BIGINT PRIMARY KEY,
+  available INT NOT NULL,
+  version   INT NOT NULL DEFAULT 0
+);
+
+-- 库存流水：同一订单同一 SKU 只能有一条，天然幂等
+CREATE TABLE t_stock_flow (
+  id         BIGINT PRIMARY KEY AUTO_INCREMENT,
+  order_no   VARCHAR(64) NOT NULL,
+  sku_id     BIGINT NOT NULL,
+  qty        INT NOT NULL,
+  created_at DATETIME NOT NULL,
+  UNIQUE KEY uk_order_sku (order_no, sku_id)
+);
+
+-- Outbox：业务库本地事务与事件同一事务落库，再异步投递
+CREATE TABLE t_outbox (
+  event_id      BIGINT PRIMARY KEY AUTO_INCREMENT,
+  biz_key       VARCHAR(64) NOT NULL,
+  event_type    VARCHAR(64) NOT NULL,
+  payload       JSON NOT NULL,
+  status        TINYINT NOT NULL DEFAULT 0, -- 0 待投递 1 已投递 2 死信
+  retry_count   INT NOT NULL DEFAULT 0,
+  next_retry_at DATETIME NOT NULL,
+  created_at    DATETIME NOT NULL,
+  UNIQUE KEY uk_biz_key (biz_key),
+  KEY idx_pending (status, next_retry_at)
+);
+
+-- 消费端去重表：按业务键 + 消费者名唯一
+CREATE TABLE t_consume_dedup (
+  biz_key    VARCHAR(128) PRIMARY KEY,
+  consumer   VARCHAR(64) NOT NULL,
+  created_at DATETIME NOT NULL
+);</code></pre>
+
+<h3>3.2 下单：同一本地事务写订单、库存流水和 Outbox</h3>
+<pre><code>@Service
+public class OrderService {
+    private final OrderMapper orderMapper;
+    private final StockMapper stockMapper;
+    private final OutboxMapper outboxMapper;
+
+    @Transactional(rollbackFor = Exception.class)
+    public String createOrder(CreateOrderCmd cmd) {
+        String orderNo = IdGenerator.next("ORD");
+        orderMapper.insert(orderNo, cmd);
+
+        // 原子条件更新：库存足够才扣减，否则影响行数为 0
+        int affected = stockMapper.deduct(cmd.getSkuId(), cmd.getQty());
+        if (affected == 0) {
+            throw new BizException("库存不足");
+        }
+
+        // 唯一约束 (order_no, sku_id) 兜底：同一订单重复扣减会被数据库拒绝
+        stockMapper.insertFlow(orderNo, cmd.getSkuId(), cmd.getQty());
+
+        // 与业务写同一个本地事务：要么一起提交，要么一起回滚
+        String eventId = "order_created:" + orderNo;
+        outboxMapper.insertOutbox(
+            eventId,
+            "order_created",
+            JSON.toJSONString(Map.of(
+                "orderNo", orderNo,
+                "skuId", cmd.getSkuId(),
+                "qty", cmd.getQty())),
+            LocalDateTime.now());
+        return orderNo;
+    }
+}</code></pre>
+<pre><code>&lt;update id="deduct"&gt;
+  UPDATE t_stock
+     SET available = available - #{qty},
+         version = version + 1
+   WHERE sku_id = #{skuId}
+     AND available &gt;= #{qty}
+&lt;/update&gt;</code></pre>
+
+<h3>3.3 Relay：定时把 Outbox 投递到 MQ，失败退避重试</h3>
+<pre><code>@Scheduled(fixedDelay = 2000)
+public void relay() {
+    List&lt;OutboxEvent&gt; batch = outboxMapper.lockPending(LocalDateTime.now(), 100);
+    for (OutboxEvent event : batch) {
+        try {
+            rabbitTemplate.convertAndSend(
+                "order.exchange", "order.created",
+                event.getPayload(),
+                message -&gt; {
+                    message.getMessageProperties().setMessageId(event.getBizKey());
+                    return message;
+                });
+            outboxMapper.markSent(event.getEventId());
+        } catch (Exception e) {
+            outboxMapper.markRetry(
+                event.getEventId(),
+                LocalDateTime.now().plusSeconds(backoff(event.getRetryCount())));
+        }
+    }
+}
+
+private long backoff(int retryCount) {
+    // 2, 4, 8, 16 ... 最多 5 分钟
+    return Math.min(300L, 1L &lt;&lt; Math.min(retryCount + 1, 8));
+}</code></pre>
+<pre><code>&lt;select id="lockPending" resultType="OutboxEvent"&gt;
+  SELECT event_id, biz_key, event_type, payload, retry_count
+    FROM t_outbox
+   WHERE status = 0
+     AND next_retry_at &lt;= #{now}
+   ORDER BY event_id
+   LIMIT #{limit}
+   FOR UPDATE SKIP LOCKED
+&lt;/select&gt;</code></pre>
+
+<h3>3.4 消费端：至少一次投递 + 幂等消费 = 恰好一次生效</h3>
+<pre><code>@RabbitListener(queues = "order.created.queue")
+@Transactional(rollbackFor = Exception.class)
+public void onOrderCreated(Message message,
+                           Channel channel,
+                           @Header(AmqpHeaders.DELIVERY_TAG) long deliveryTag) throws IOException {
+    String bizKey = message.getMessageProperties().getMessageId();
+    // INSERT IGNORE 或 ON DUPLICATE KEY UPDATE，唯一键冲突说明处理过
+    int inserted = dedupMapper.insertIgnore(
+        "points:" + bizKey, "points-consumer", LocalDateTime.now());
+    if (inserted == 0) {
+        channel.basicAck(deliveryTag, false); // 重复消息，确认掉即可
+        return;
+    }
+    pointsMapper.addPoints(bizKey, 10);
+    channel.basicAck(deliveryTag, false);
+}</code></pre>
+
+<h3>3.5 定时对账：发现并修复最终不一致</h3>
+<pre><code>-- 找出已支付但积分流水缺失的订单（示例表结构按业务调整）
+SELECT o.order_no
+  FROM t_order o
+  LEFT JOIN t_points_flow p ON p.order_no = o.order_no
+ WHERE o.status = 'PAID'
+   AND p.id IS NULL
+   AND o.created_at &gt;= NOW() - INTERVAL 1 DAY;</code></pre>
+
+<h3>3.6 逐块拆解：为什么这么写</h3>
+<table>
+  <tr><th>代码/命令</th><th>为什么这么写</th><th>不这么写会怎样</th></tr>
+  <tr><td><code>@Transactional</code> 包住订单、库存流水、Outbox 写入</td><td>三者都在同一个数据库，可以用本地事务保证「要么全成、要么全败」，把问题范围缩到「只有 Outbox 到 MQ 这一段是异步」</td><td>先写订单再调库存或发 MQ，中途失败会留下写了一半的数据且无法回滚</td></tr>
+  <tr><td><code>UPDATE ... WHERE available &gt;= #{qty}</code></td><td>把「判断库存够不够」和「扣减」合并成一条原子 SQL，靠数据库行锁和条件保证不会超卖</td><td>先 <code>SELECT</code> 再在 Java 里判断再 <code>UPDATE</code>，并发下两个请求都读到 1，最后超卖</td></tr>
+  <tr><td><code>UNIQUE KEY uk_order_sku (order_no, sku_id)</code></td><td>数据库唯一约束是最后一道幂等防线，即使应用层重试逻辑有漏洞，同一订单也不会产生两条流水</td><td>靠应用层先查后插，并发/重试下会插入重复流水</td></tr>
+  <tr><td><code>Outbox</code> 与业务同事务写入</td><td>让「业务成功」和「事件已记录」原子化；只要事件进了 Outbox，Relay 早晚会把它投出去</td><td>业务提交成功但发 MQ 失败，或发 MQ 成功但业务回滚，产生不一致</td></tr>
+  <tr><td><code>status, next_retry_at</code> 索引 + <code>FOR UPDATE SKIP LOCKED</code></td><td>多个 Relay 实例可并行扫表而不抢同一行；失败事件按退避时间重试，避免立即重试打爆下游</td><td>单实例扫全表会成为瓶颈；多个实例不加锁会重复投递且没有进度控制</td></tr>
+  <tr><td>MQ 消息设置 <code>messageId = bizKey</code></td><td>让消费端拿到稳定的业务键，用于幂等判重和日志追踪</td><td>消费端只能靠 payload 猜唯一键，重复消息难以识别</td></tr>
+  <tr><td>消费端先写去重表再执行业务</td><td>「至少一次投递」下必然可能重复，只有消费端幂等才能得到「恰好一次生效」的业务结果</td><td>重复消费会重复加积分、重复发货、重复扣款</td></tr>
+  <tr><td>去重表与业务写入放在同一事务</td><td>保证「记下已处理」与「业务生效」原子化；业务失败则去重记录也回滚，消息重试时还能再处理</td><td>先去重后业务失败，消息重投会被误判为已处理而丢业务；或业务成功去重没写，重投又执行一遍</td></tr>
+  <tr><td>手动 <code>basicAck</code>，业务成功后才确认</td><td>避免消费者收到消息后进程崩溃导致消息丢失；失败时不 ack 让消息重投或进死信</td><td>自动 ack 时消息一到就删，业务没处理完崩溃就永久丢失</td></tr>
+  <tr><td>对账 SQL 扫描最近 1 天缺失流水</td><td>任何异步方案都可能有长期未投递/死信，定时对账是发现「最终不一致」的兜底</td><td>不一致只能等用户投诉或人工发现，损失不可控</td></tr>
+  <tr><td>Outbox 重试退避上限 5 分钟</td><td>给下游恢复时间，避免固定间隔重试形成重试风暴</td><td>失败后立即无限重试，把数据库和 MQ 一起打挂</td></tr>
+  <tr><td>事件只带业务主键与必要字段</td><td>消息体小、可重放；消费端需要详情时回查源服务，避免大 payload 长期堆积</td><td>把整张订单详情塞进消息，MQ 存储膨胀且字段变更导致旧消息无法消费</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：并发抢购，库存变成 -3</h4>
+  <p><span class="stage">现象</span>秒杀活动开始后，库存表出现负数，超卖订单需要人工取消。</p>
+  <p><span class="stage">原因</span>代码写法是「先 <code>SELECT available</code>，在 Java 里判断 <code>available &gt;= qty</code>，再 <code>UPDATE available = available - qty</code>」。两个请求同时读到 1，都通过判断，各扣 1，最终变成 -1。这是典型的读-改-写竞态，不是加个 <code>@Transactional</code> 就能解决。</p>
+  <p><span class="stage">修复</span>把判断和扣减合成一条原子 SQL，并检查影响行数；同时用唯一流水表防重复：</p>
+  <pre><code>UPDATE t_stock
+   SET available = available - #{qty}
+ WHERE sku_id = #{skuId}
+   AND available &gt;= #{qty};
+
+-- affected == 0 说明库存不足，抛业务异常回滚
+-- 高并发场景可再叠加 Redis 预扣减，但数据库条件更新必须保留为最终防线</code></pre>
+</div>
+
+<div class="debug">
+  <h4>现场二：订单已支付，积分和仓储永远没收到通知</h4>
+  <p><span class="stage">现象</span>用户投诉「钱付了，积分没加，仓库也没发货」。查日志发现订单服务写过一条 <code>timeout</code>，之后没有任何重试记录。</p>
+  <p><span class="stage">原因</span>业务代码顺序是「先提交订单事务，再调用 <code>rabbitTemplate.convertAndSend</code>」。事务提交后应用重启或 MQ 网络抖动，消息没发出去，数据库里也没有任何「这笔订单需要发消息」的记录，系统事后完全不知道漏了什么。</p>
+  <p><span class="stage">修复</span>改成 Outbox 本地消息表：业务事务内写 <code>t_outbox</code>，提交后由 Relay 定时扫描投递，失败退避重试，超过次数进死信并告警；同时加定时对账兜底：</p>
+  <pre><code>-- 同一事务里写业务与事件
+INSERT INTO t_outbox(biz_key, event_type, payload, next_retry_at, created_at)
+VALUES (#{bizKey}, 'order_created', #{payload}, NOW(), NOW());
+
+-- Relay 扫描待投递，FOR UPDATE SKIP LOCKED 支持多实例
+SELECT * FROM t_outbox
+ WHERE status = 0 AND next_retry_at &lt;= NOW()
+ ORDER BY event_id LIMIT 100
+ FOR UPDATE SKIP LOCKED;</code></pre>
+</div>
+
+<div class="debug">
+  <h4>现场三：用户被重复扣款 / 重复加积分</h4>
+  <p><span class="stage">现象</span>客户端在网络超时后自动重试下单或支付，结果生成两笔订单、扣了两次款；MQ 重投后积分也加了两次。</p>
+  <p><span class="stage">原因</span>请求没有幂等标识：服务端把每次重试都当成新业务。消费端直接按消息内容执行业务，没有去重。超时只是「结果未知」，不代表失败，重试本身没有错，错在服务端不幂等。</p>
+  <p><span class="stage">修复</span>入口带幂等键（客户端生成的 <code>requestId</code> 或业务唯一号 <code>orderNo</code>），数据库唯一约束兜底；消费端先写去重表再执行业务：</p>
+  <pre><code>-- 下单幂等：同一 request_id 只处理一次
+INSERT INTO t_order(order_no, request_id, status, amount, created_at)
+VALUES (#{orderNo}, #{requestId}, 'CREATED', #{amount}, NOW());
+-- request_id 建唯一索引；插入冲突时直接查询已有订单返回
+
+-- 消费幂等：唯一键冲突即已处理
+INSERT IGNORE INTO t_consume_dedup(biz_key, consumer, created_at)
+VALUES (CONCAT('points:', #{orderNo}), 'points-consumer', NOW());</code></pre>
+  <p>更完整的做法是配合状态机：同一订单的非法状态迁移直接拒绝；重复请求返回第一次的处理结果，而不是报错。</p>
+</div>
+
+<h2 id="terms">五、名词对照：它到底解决什么问题</h2>
+<table>
+  <tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+  <tr><td><span class="term">CAP</span></td><td>网络分区时既想强一致又想全可用，结果两边都做不好</td><td>做架构取舍与向业务解释降级时</td><td>以为系统只能三选二，任何时刻都只能选两个；实际分区不常发生，正常时可兼顾 C 和 A</td></tr>
+  <tr><td><span class="term">BASE</span></td><td>强求每一步强一致，跨服务流程没法落地</td><td>大多数互联网业务与异步链路</td><td>把「最终一致」当成「不用管一致」，忽略了补偿与对账</td></tr>
+  <tr><td><span class="term">幂等</span></td><td>重试一次就多扣一次钱、多加一次积分</td><td>所有可能被重试的写接口与消息消费</td><td>以为「不重试」就能避免重复；网络超时、MQ 重投、用户狂点都会触发重复</td></tr>
+  <tr><td><span class="term">Outbox 本地消息表</span></td><td>业务写库与发消息无法原子完成，产生漏消息或幽灵消息</td><td>业务库与消息队列之间需要可靠事件时</td><td>以为写完 Outbox 就万事大吉，忽略 Relay 重试、死信、监控与清理</td></tr>
+  <tr><td><span class="term">2PC / XA</span></td><td>跨库写只能靠应用硬凑，失败后无法回滚</td><td>少数强一致、低频、能接受性能损耗的内部系统</td><td>把它当成微服务分布式事务的常规解法；同步阻塞和协调者单点代价很大</td></tr>
+  <tr><td><span class="term">TCC</span></td><td>长事务一直占着数据库锁，吞吐上不去</td><td>核心交易链路，能为每个资源写 Try/Confirm/Cancel 且能处理空回滚、悬挂</td><td>以为 TCC 只是「调三个接口」；没设计好 Confirm/Cancel 的幂等与异常分支反而更乱</td></tr>
+  <tr><td><span class="term">SAGA</span></td><td>长流程失败后前面步骤无法回退，留下脏数据</td><td>步骤多、跨服务、能接受中间态并设计补偿动作的长流程</td><td>把补偿当成回滚；补偿是业务上的反向操作，可能失败、需要人工介入</td></tr>
+  <tr><td><span class="term">最终一致性</span></td><td>一旦出现不一致就以为只能人工改库</td><td>异步消息、缓存、搜索索引、统计等场景</td><td>以为「最终」没有时限；应给出可接受的不一致窗口并用监控度量</td></tr>
+  <tr><td><span class="term">对账</span></td><td>错误长期存在，靠用户投诉才发现</td><td>所有异步、补偿、跨系统资金/积分类链路</td><td>以为对账只是财务的事；技术对账能自动发现丢消息、重复流水</td></tr>
+  <tr><td><span class="term">状态机</span></td><td>同一订单被重复处理、状态倒退、并发覆盖</td><td>订单、支付、退款等有明确生命周期的业务</td><td>以为状态字段只是个字符串；应约束合法迁移并用条件更新做并发控制</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：取舍与容量</h2>
+<h3>6.1 三组关键取舍</h3>
+<table>
+  <tr><th>方案 A</th><th>方案 B</th><th>如何选</th></tr>
+  <tr><td><strong>强一致</strong>（2PC/TCC）</td><td><strong>最终一致</strong>（Outbox/SAGA）</td><td>资金冻结、库存预占等必须原子或能明确补偿的核心步骤可用 TCC；通知、积分、统计、搜索索引等一律用最终一致 + 对账。能用最终一致解决就别上强一致，复杂度和可用性代价高一个量级。</td></tr>
+  <tr><td><strong>同步调用</strong>（Feign/RPC）</td><td><strong>事件驱动</strong>（MQ）</td><td>用户需要立刻拿到结果、失败要立即提示用同步；下游慢或不影响主流程用异步。注意异步不是免费：要处理重复、顺序、堆积和可观测性。</td></tr>
+  <tr><td><strong>自建一致性组件</strong></td><td><strong>云托管服务/现成框架</strong></td><td>小团队优先用成熟的消息队列、事务消息或数据库能力，把精力留给业务幂等与对账；只有在规模、成本或合规要求明确时才自建。</td></tr>
+</table>
+
+<h3>6.2 容量估算示例</h3>
+<p>假设业务日均订单 100 万笔，峰值集中在 2 小时内（约 140 笔/秒，按 3 倍余量设计 420 笔/秒）：</p>
+<table>
+  <tr><th>项目</th><th>估算</th><th>说明</th></tr>
+  <tr><td>Outbox 日增量</td><td>100 万 × 约 300B ≈ 300MB/天</td><td>含索引与页开销按 2.5 倍留余量约 750MB/天</td></tr>
+  <tr><td>Outbox 保留 7 天</td><td>约 5.3GB</td><td>已投递事件定时归档/清理，避免无限增长拖慢扫描</td></tr>
+  <tr><td>Relay 扫描能力</td><td>单批 100 条、每秒 2 次 → 200 条/秒</td><td>峰值 420 条/秒需至少 3 个 Relay 实例并行，用 <code>SKIP LOCKED</code> 防重复</td></tr>
+  <tr><td>MQ 消息量</td><td>峰值约 420 msg/s</td><td>单分区/单队列足够，但保留扩容与堆积告警</td></tr>
+  <tr><td>去重表</td><td>100 万行/天，保留 3–7 天</td><td>按主键查，注意历史数据清理；也可用 TTL 存储辅助</td></tr>
+</table>
+
+<h3>6.3 四个反模式</h3>
+<ul>
+  <li><strong>用重试代替幂等</strong>：出问题就加自动重试，结果重复执行放大故障。重试的前提一定是幂等。</li>
+  <li><strong>迷信分布式事务</strong>：一个普通积分通知也上 TCC，代码量和故障面暴涨；多数场景 Outbox + 对账足够。</li>
+  <li><strong>没有对账与告警</strong>：异步链路一定会出现个别失败或卡住的事件，没有对账就只能等用户投诉。</li>
+  <li><strong>把 MQ 当数据库</strong>：消息长期堆积、无限重试、把整份大对象塞进消息体；MQ 是传输通道，不是真相来源。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise">
+  <strong>题 1｜支付回调的幂等设计</strong>
+  <p>支付平台会多次回调你的接口，网络超时也可能让你主动查询后重复处理。请设计一个「支付成功回调」接口的幂等方案，要求说明表结构、并发下如何防重复、重复请求返回什么。</p>
+</div>
+<div class="answer">
+  <strong>参考答案：</strong>
+  <p>以支付平台交易号 <code>out_trade_no</code> 建唯一索引，回调先做「条件状态迁移」而不是直接加钱：<code>UPDATE t_order SET status='PAID' WHERE order_no=? AND status='UNPAID'</code>，影响行数为 1 才继续执行加积分/发消息，且这些动作同样写 Outbox。若影响行数为 0，说明已处理过，直接查询当前订单状态返回成功响应（幂等返回同一结果），不要返回 500，否则支付平台会继续重试。并发下由数据库唯一约束与条件更新兜底，必要时在事务内 <code>SELECT ... FOR UPDATE</code> 锁订单行。关键点是：<strong>幂等键用业务唯一号，不要用随机 requestId；重复请求返回成功而不是报错</strong>。
+  </p>
+</div>
+
+<div class="exercise">
+  <strong>题 2｜选型：银行转账 vs 积分发放</strong>
+  <p>系统里有两条链路：A. 同行账户转账，要求扣款和入账不能一个成功一个失败；B. 下单后给用户加积分，允许延迟几秒。请分别选择一致性方案并说明理由与失败处理。</p>
+</div>
+<div class="answer">
+  <strong>参考答案：</strong>
+  <p>A 属于资金类强一致诉求，若在同一数据库内优先用本地事务；跨库/跨服务时用 TCC 或由银行/支付机构提供的原子接口，并设计幂等、空回滚、悬挂处理与对账，不能只靠消息最终一致。B 用本地事务 + Outbox + MQ 最终一致：下单事务里写积分事件，Relay 投递，消费端去重后加积分，失败退避重试，定时对账补漏。判断依据是<strong>不一致的业务代价与可接受窗口</strong>：资金不能长时间不一致，积分延迟几秒用户无感；但两者都必须幂等。
+  </p>
+</div>
+
+<div class="exercise">
+  <strong>题 3｜Outbox 积压排查</strong>
+  <p>监控显示 <code>t_outbox</code> 中 status=0 的记录持续增长到 200 万条，MQ 没有明显故障。请列出至少 4 个可能原因和对应排查/修复动作。</p>
+</div>
+<div class="answer">
+  <strong>参考答案：</strong>
+  <p>可能原因与排查：① Relay 实例挂了或定时任务没启动——看实例日志、线程池、调度器健康检查；② <code>idx_pending(status, next_retry_at)</code> 缺失或失效导致扫描慢——用 EXPLAIN 看是否走索引，必要时按时间分区/归档已投递数据；③ 某类事件持续投递失败进入重试但 <code>next_retry_at</code> 一直满足、retry_count 不增长或没有上限——检查异常堆栈，设置最大重试次数转死信并告警；④ 单实例吞吐不足——确认 <code>FOR UPDATE SKIP LOCKED</code> 是否生效、增加 Relay 实例、批量投递；⑤ 事务过长或连接池耗尽导致 Relay 拿不到连接——看数据库连接池指标与慢查询。修复时先止血（扩容/暂停非核心事件），再补数据对账，最后加「待投递数量」「最老未投递时间」告警。
+  </p>
+</div>
+
+<h2 id="check">八、自检：你能用自己的话解释吗</h2>
+<ul>
+  <li>为什么「网络超时」既不能当成成功也不能当成失败？这对接口设计提出了什么要求？</li>
+  <li>幂等和「不重试」是什么关系？为什么消息队列的至少一次投递必须配合消费端幂等？</li>
+  <li>Outbox 为什么能把「写数据库」和「发消息」放进同一个可靠流程？它自己又引入了哪些新问题？</li>
+  <li>2PC、TCC、SAGA、本地消息表各适合什么场景？为什么大多数互联网业务不直接上 XA？</li>
+  <li>「最终一致」里的「最终」怎么衡量？如果没有对账和监控，系统会变成什么样？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>本章把异步链路的可靠性讲清楚了。接下来建议按两条线继续：一条是回到 <a href="./08-消息队列.html">08 消息队列</a> 深入 RabbitMQ/Kafka 的 ack、重投、分区与堆积治理；另一条是读 <a href="./09-微服务与RPC.html">09 微服务与 RPC</a> 理解超时、重试、熔断如何与幂等配合。等这些积木都齐了，再到 <a href="./17-系统架构设计.html">17 系统架构设计</a> 做整体取舍与容量估算。也可回到 <a href="./00-后端架构师技能地图.html">技能地图</a> 查看学习顺序。</p>
+
+<footer>后端架构师学习手册 · 10/25 · 分布式系统与一致性</footer>
+</div>
+</body>
+</html>

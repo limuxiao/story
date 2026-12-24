@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>24 · 基础设施即代码与配置管理｜后端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">BACKEND ARCHITECT · 24</span>
+  <h1>基础设施即代码与配置管理</h1>
+  <p class="lead">测试环境正常、生产却多了一台没打补丁的机器；安全组里突然出现一条 <code>0.0.0.0/0</code>，没人承认是谁改的；运维手工改了 50 台机器的 Nginx 配置，漏了 1 台，大促时只有 1/50 的请求报错；Terraform 的 <code>terraform.tfstate</code> 存在某个人电脑上，他离职后没人敢再执行 apply。基础设施的问题和业务代码一样：<strong>不可复现、不可评审、不可审计、不可回滚</strong>。基础设施即代码（IaC）不是“把命令写成脚本”，而是把环境当成产品，用版本控制、声明式配置和自动化流程来管理它。</p>
+  <div class="pills">
+    <span class="pill pi">前置：13 Docker / 15 Kubernetes / 14 CI/CD</span>
+    <span class="pill pg">产出：能设计 Terraform/Ansible/GitOps 的环境治理方案</span>
+    <span class="pill pa">关键词：声明式 · State · Plan/Apply · 幂等 · 漂移 · GitOps</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a>
+    <a href="#model">心智模型</a>
+    <a href="#walk">从零跑通</a>
+    <a href="#debug">失败现场</a>
+    <a href="#terms">名词对照</a>
+    <a href="#architect">架构师视角</a>
+    <a href="#exercise">练习</a>
+    <a href="#check">自检</a>
+    <a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>「谁能登一下控制台改个安全组？」</h4>
+  <p>一个支付团队用云控制台点了 3 年资源：VPC、子网、RDS、Redis、安全组、负载均衡、对象存储。某天大促前压测，网络同学发现测试环境的安全组有一台跳板机网段没同步到生产，手工在控制台加了条规则；两周后安全审计发现一条 <code>0.0.0.0/0</code> 访问数据库端口的规则，追查云审计日志只看到“某个管理员账号”，无法对应到需求单和代码变更，只能紧急封禁重配。</p>
+  <p>另一个团队用 Terraform，但状态文件放在工程师小王的笔记本上。小王休假时，生产要加一个 Redis 实例，另一位同学本地执行 <code>terraform apply</code>，因为本地没有最新 state，Terraform 认为现有资源都不存在，准备重新创建一套同名资源（有的被云厂商拒绝，有的真的重复创建导致账单上涨）；他还手工在控制台给旧实例打了标签，下一次 apply 又把这些标签删掉，引发监控告警。还有团队用 Ansible 写配置，但用 <code>shell: echo "worker_processes 8;" &gt;&gt; /etc/nginx/nginx.conf</code> 追加配置，每次执行都多追加一行，第三次上线后 Nginx 直接起不来。</p>
+  <p>这些问题不是工具选错，而是缺少<strong>基础设施治理</strong>：谁是资源的唯一管理者、状态放在哪、变更怎么评审和审计、配置是否幂等、有人手工改了怎么办、出问题怎么回滚。架构师画完应用架构图，还要回答“这些机器、网络、数据库、权限和密钥是怎么被创建、修改、重建和审计的”。</p>
+</div>
+<div class="card">
+  <h4>学完这一章，你能做到什么</h4>
+  <ul>
+    <li>区分声明式与命令式、不可变基础设施与可变配置，知道 Terraform、Ansible、K8s/GitOps 各自适合管什么。</li>
+    <li>设计 Terraform 的状态、目录、环境与模块结构，处理远程状态、锁、导入、重构与漂移。</li>
+    <li>写出幂等的 Ansible Playbook，用模板、处理器、滚动执行和 <code>--check</code> 安全变更。</li>
+    <li>把 IaC 接入 CI/CD 与 GitOps：PR 里看 plan、策略即代码、生产审批、漂移检测和密钥治理，并能设计灾备与恢复机制。</li>
+  </ul>
+</div>
+
+<h2 id="model">二、心智模型：基础设施是「有状态代码」，State 是地图</h2>
+<div class="model">
+  <p>把 IaC 想成<strong>自动驾驶的导航系统</strong>：你告诉它目的地（声明式目标状态：一个 VPC、两台实例、一个安全组），它比较“当前地图”（State 记录的真实资源）和“目的地”，规划路线（Plan），确认后执行（Apply）。如果地图是错的或被别人拿走，导航就会做出危险决策——这正是 Terraform State 的核心地位：<strong>它不是你机器的实时真相，而是“代码里的资源”和“云上真实资源 ID”的映射账本</strong>。所以 State 必须集中、加锁、加密、可恢复，不能放在某个人电脑里。</p>
+  <p>另一个关键区分是<strong>声明式（Terraform / K8s Manifest）</strong>与<strong>过程式配置（Ansible Playbook / Shell）</strong>：Terraform 描述“最终要有什么”，由 Provider 负责创建/更新/删除；Ansible 描述“按步骤把机器配置成什么样”，依靠模块幂等实现可重复执行。实际系统通常组合使用：云资源和网络用 Terraform，K8s 应用用 GitOps，虚拟机上的软件配置用 Ansible，而不是指望一个工具管所有层。</p>
+  <pre>声明式控制循环（Terraform / GitOps 通用）
+
+   Git 仓库（唯一期望状态）
+     │ 代码评审、版本历史、可回滚
+     ▼
+  期望状态 ──▶ 生成 Plan / Diff（先看清要改什么，再决定是否执行）
+     ▲                 │
+     │                 ▼
+  真实资源 ◀──── Apply / Sync（Provider / Controller 调云 API 或 K8s API）
+     │                 │
+     └──── State / 集群实际状态（资源 ID 映射）
+                       │
+            漂移（Drift）：有人手工改了控制台/Kubectl
+                       ▼
+          定期检测：terraform plan -refresh-only / Argo CD OutOfSync 告警
+          处理：要么回滚手工改动，要么把合理改动固化成代码评审后再同步
+
+  关键点：不要让“控制台”和“代码”同时成为写入口；至少要做到
+          控制台写操作受控 + 漂移可被检测 + 所有变更可追溯到 Git。</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>声明式的核心是 Diff</h4><p>Terraform 先 <code>plan</code> 再 <code>apply</code>，把要新增/修改/销毁的资源列出来，尤其是红色的 destroy。生产环境禁止不看 plan 直接 apply；删除类变更要有额外确认与备份。</p></div>
+  <div class="mini"><h4>State 是敏感资产</h4><p>State 里包含资源属性、连接串、有时包含初始密码/密钥。必须放远程加密存储、限制访问、开启版本控制；永远不要提交 <code>.tfstate</code> 和明文 <code>.tfvars</code>。</p></div>
+  <div class="mini"><h4>幂等是底线</h4><p>同一份代码执行 1 次和 100 次结果应一致。Ansible 用模块与模板而不是追加式 shell；Terraform 依赖 State 与 Provider 做 diff；K8s 靠声明式对象与控制器调谐。</p></div>
+  <div class="mini"><h4>不可变基础设施 vs 可变配置</h4><p>不可变：不登录机器改配置，改代码/镜像后重建实例（云原生、容器更易做到）。可变：Ansible 原地收敛配置（传统 VM 常见）。前者回滚清晰，后者要防配置漂移与手工修改。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<p>下面按“云资源（Terraform）→ 机器配置（Ansible）→ 发布与治理（GitOps/CI）→ 状态与密钥”的顺序，给出一套可落地的最小工程结构。代码是示意骨架，实际云资源参数按环境调整。</p>
+
+<h3>3.1 Terraform：远程 State、环境隔离、Plan/Apply</h3>
+<pre><code>infra/
+├── modules/
+│   ├── network/          # VPC、子网、路由、安全组（团队复用）
+│   └── app-stack/        # 实例/ASG、负载均衡、RDS 引用等
+├── envs/
+│   ├── dev/              # backend key: dev/terraform.tfstate
+│   ├── staging/          # backend key: staging/terraform.tfstate
+│   └── prod/             # 独立云账号/项目 + 独立 state + 审批
+└── README.md             # 目录、所有权、bootstrap 与应急说明</code></pre>
+<pre><code># envs/prod/main.tf
+terraform {
+  required_version = "&gt;= 1.6.0"
+  required_providers {
+    aws = { source = "hashicorp/aws", version = "~&gt; 5.0" }
+  }
+  backend "s3" {
+    bucket         = "acme-tfstate-prod"
+    key            = "prod/app/terraform.tfstate"
+    region         = "ap-east-1"
+    encrypt        = true
+    dynamodb_table = "acme-tfstate-lock"   # 并发 apply 互斥，防止状态互相覆盖
+  }
+}
+
+provider "aws" { region = var.region }
+
+variable "env" { type = string }
+variable "vpc_cidr" { type = string }
+
+locals {
+  name = "acme-${var.env}"
+  tags = { Project = "acme", Env = var.env, ManagedBy = "terraform" }
+}
+
+module "network" {
+  source   = "../../modules/network"
+  name     = local.name
+  vpc_cidr = var.vpc_cidr
+  tags     = local.tags
+}
+
+resource "aws_security_group" "app" {
+  name        = "${local.name}-app"
+  description = "App tier: only from internal ALB subnet"
+  vpc_id      = module.network.vpc_id
+  tags        = local.tags
+
+  ingress {
+    description = "HTTPS from internal network"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = [module.network.vpc_cidr]  # 禁止 0.0.0.0/0
+  }
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+module "app_stack" {
+  source            = "../../modules/app-stack"
+  name              = local.name
+  vpc_id            = module.network.vpc_id
+  subnet_ids        = module.network.private_subnet_ids
+  app_sg_id         = aws_security_group.app.id
+  instance_type     = var.instance_type
+  min_size          = var.min_size
+  max_size          = var.max_size
+  tags              = local.tags
+}
+
+output "app_endpoint" {
+  value       = module.app_stack.alb_dns_name
+  description = "Internal ALB DNS for app tier"
+}</code></pre>
+<pre><code># 标准执行流程（本地或 CI 都相同；生产在 CI 中执行）
+terraform init -backend-config=backend.hcl          # 初始化 Provider 与远程 State
+terraform fmt -check -recursive                     # 格式检查
+terraform validate                                  # 语法/类型校验
+terraform plan -out=tfplan                          # 生成计划：必须人工审阅
+terraform show -no-color tfplan                     # 在 CI 日志/PR 评论中展示
+terraform apply tfplan                              # 应用已审阅的计划（非交互）
+
+# 漂移检测：没有资源变更 exits 0，有变更 exits 2，出错 exits 1
+terraform plan -refresh-only -detailed-exitcode
+
+# 纳管已存在资源（先补 HCL，再导入；不要手工改 state）
+terraform import aws_security_group.app sg-0123456789abcdef0
+
+# 重构模块地址：用 moved 块避免 destroy/create
+# moved {
+#   from = module.app.aws_instance.old
+#   to   = module.app.aws_instance.web
+# }</code></pre>
+<table>
+  <tr><th>设计点</th><th>为什么</th><th>不做会怎样</th></tr>
+  <tr><td>每个环境独立 State（更推荐独立云账号/项目）</td><td>隔离爆炸半径与权限；prod 的 state 不能被 dev 的流水线误改</td><td>一个 apply 误删生产；权限边界不清；workspace 切换失误影响生产</td></tr>
+  <tr><td>远程 backend + 版本控制 + 加锁</td><td>团队共享权威 State，并发 apply 串行化，历史版本可恢复</td><td>本地状态丢失/重复建资源；两人同时 apply 互相覆盖</td></tr>
+  <tr><td>Plan 文件先审后 apply</td><td>把“变更内容”变成可评审对象；避免审阅与实际执行之间状态变化</td><td>带 destroy 的计划直接执行；PR 看的和实际跑的不一致</td></tr>
+  <tr><td>Provider 与模块版本锁定</td><td>可复现构建，升级可控</td><td>自动升到不兼容版本，plan 出现大面积意外重建</td></tr>
+  <tr><td><code>moved</code> / <code>import</code> / <code>prevent_destroy</code></td><td>资源改名不重建；旧资源纳管；核心库/桶防误删</td><td>改个模块名导致实例/RDS 被销毁重建；生产数据事故</td></tr>
+  <tr><td>不要提交 tfstate / 明文密钥</td><td>State 含敏感信息；Git 历史难彻底清除</td><td>凭证泄露；state 冲突时有人直接改文件导致 mapping 错乱</td></tr>
+</table>
+
+<h3>3.2 Ansible：幂等配置，而不是「登录服务器执行命令」</h3>
+<pre><code># playbooks/site.yml
+- name: Configure app web tier
+  hosts: web
+  become: true
+  serial: "25%"                 # 滚动：一批失败就停止，不一次性全量变更
+  max_fail_percentage: 0
+  vars:
+    app_domain: "{{ inventory_hostname }}"
+    nginx_worker_processes: 4
+  tasks:
+    - name: Install nginx
+      ansible.builtin.apt:
+        name: nginx
+        state: present
+        update_cache: true
+
+    - name: Render nginx site config (idempotent template)
+      ansible.builtin.template:
+        src: templates/site.conf.j2
+        dest: /etc/nginx/sites-enabled/app.conf
+        owner: root
+        group: root
+        mode: "0644"
+        backup: true
+      notify: Reload nginx        # 只有文件内容变化时才触发
+
+    - name: Ensure nginx is enabled and running
+      ansible.builtin.service:
+        name: nginx
+        state: started
+        enabled: true
+
+  handlers:
+    - name: Reload nginx
+      ansible.builtin.service:
+        name: nginx
+        state: reloaded
+
+# 执行方式
+# ansible-playbook -i inventories/prod/hosts.ini playbooks/site.yml --syntax-check
+# ansible-playbook -i inventories/prod/hosts.ini playbooks/site.yml --check --diff --limit web
+# ansible-playbook -i inventories/prod/hosts.ini playbooks/site.yml --limit web</code></pre>
+<table>
+  <tr><th>写法</th><th>是否幂等</th><th>问题 / 正确替代</th></tr>
+  <tr><td><code>shell: echo "..." &gt;&gt; /etc/nginx/nginx.conf</code></td><td>否，每次追加</td><td>重复执行产生重复配置甚至服务启动失败；用 <code>template</code> 整体渲染，或 <code>lineinfile</code> 精确管理单行</td></tr>
+  <tr><td><code>shell: systemctl restart nginx</code></td><td>否，每次都重启</td><td>无变化也重启造成中断；用 <code>service</code> 模块 + handler（仅在 changed 时触发）</td></tr>
+  <tr><td><code>shell: make install ...</code></td><td>否</td><td>无法判断变化；尽量用包管理/模板/文件模块；确需 shell 时加 <code>creates</code>/<code>removes</code> 与 <code>changed_when</code>，并在 check 模式验证</td></tr>
+  <tr><td><code>template</code> + <code>notify</code> handler</td><td>是</td><td>配置内容不变不触发重启/重载；变更前自动备份，check+diff 能看到具体差异</td></tr>
+  <tr><td>一次全量执行</td><td>—</td><td>失败影响全部主机；用 <code>serial</code> 滚动发布、健康检查、失败即停</td></tr>
+</table>
+<p>Ansible 的职责边界要清楚：它适合“机器上装什么、配置什么、启停什么服务”，不负责创建 VPC/RDS 这类云资源生命周期（交给 Terraform），也不建议长期靠它管理容器编排（交给 K8s）。静态 Inventory 对少量机器足够；机器数量大、频繁弹性伸缩时，用动态 Inventory 从云/CMDB 获取主机，并结合标签/角色分组。密钥和密码不要写进明文 playbook 或 Git，使用 Ansible Vault / SOPS / 外部密钥服务，并限制 vault 密码的 CI 访问。</p>
+
+<h3>3.3 GitOps 与 CI：所有变更从 PR 开始，生产从批准的计划落地</h3>
+<pre>GitOps / IaC 变更流水线
+
+ 开发者分支 ──PR──▶ CI：
+     1) terraform fmt / validate / tflint / checkov（策略扫描，如发现公网开放/未加密即失败）
+     2) 用只读凭证生成 plan（OIDC 短期凭证，不存长期 AK）
+     3) 把 plan 摘要与成本估算（如 Infracost）贴到 PR，至少 1 名 Owner 审批
+     4) 合并到 main
+          │
+          ▼
+ 生产部署流水线（受保护环境，需人工批准）：
+     apply 已保存的 plan / 在 main 上重新 plan 并展示后再 apply
+     状态锁防并发；apply 后跑冒烟测试、健康检查与关键指标观察
+     失败：自动停止后续变更；基础设施回滚靠 Git revert + apply（注意不是所有云资源都能无损回滚）
+
+ Kubernetes 层（GitOps 控制器：Argo CD / Flux）
+   Git 中的应用清单/Helm values ──▶ 控制器持续比较集群实际状态
+   同步（Sync）与漂移（OutOfSync）可见；自愈或仅告警按策略配置
+   生产环境可配置手动 Sync；密钥用 External Secrets/Sealed Secrets，不提交明文
+
+ 漂移巡检（每日/每小时）：
+   terraform plan -refresh-only -detailed-exitcode → 有差异告警并创建工单
+   Argo CD OutOfSync 告警；K8s 审计日志记录 kubectl 手工变更</pre>
+<table>
+  <tr><th>层</th><th>管什么</th><th>推荐工具/方式</th><th>不要做什么</th></tr>
+  <tr><td>云账号/VPC/网络/数据库/权限基线</td><td>资源生命周期、网络隔离、加密、标签</td><td>Terraform（或 Pulumi/CDK），远程 State，环境独立账号</td><td>控制台点资源；把生产 state 和 dev 混在一起</td></tr>
+  <tr><td>K8s 集群内工作负载与配置</td><td>Deployment、Service、Ingress、HPA、配置</td><td>Helm/Kustomize + GitOps（Argo CD/Flux）；与 15 章衔接</td><td>用 kubectl edit 改生产；手工改 ConfigMap 后不回流 Git</td></tr>
+  <tr><td>虚拟机/传统服务器配置</td><td>OS 包、Nginx、agent、定时任务</td><td>Ansible 角色 + 模板 + 滚动执行</td><td>每次 SSH 上去改文件；用追加式 shell 当配置管理</td></tr>
+  <tr><td>镜像与发布</td><td>构建、测试、扫描、部署、回滚</td><td>CI/CD（手册 14）；镜像不可变，环境通过变量/配置区分</td><td>为每个环境手工构建不同镜像；把密钥打进镜像</td></tr>
+</table>
+
+<h3>3.4 密钥、权限与环境隔离：IaC 最容易泄露的地方</h3>
+<ul>
+  <li><strong>人类与 CI 都不该长期持有云 AK/SK</strong>：CI 使用 OIDC 与云角色临时凭证，限定仓库、分支、环境；生产 apply 角色只允许受保护流水线代入；本地开发使用短期 SSO 凭证。</li>
+  <li><strong>State 与 plan 里可能有密文/敏感信息</strong>：远程 State 桶禁止公网访问、开启服务端加密与版本控制、单独 KMS key、最小权限；CI 日志里的 plan 注意脱敏，禁止在 PR 里公开敏感输出。</li>
+  <li><strong>应用密钥不写进 Terraform 变量明文</strong>：数据库密码、第三方 API Key 放 Secrets Manager/Vault，Terraform 只管理密钥资源与访问策略（或引用现有密钥 ARN）；K8s 使用 External Secrets 从密钥服务同步。</li>
+  <li><strong>环境隔离优先用独立账号/项目</strong>：dev/staging/prod 分账号（或至少分项目+网络+权限边界），生产审批与权限独立；比仅用 Terraform workspace 隔离更安全，因为 workspace 仍在同一凭证与权限域内。</li>
+  <li><strong>标签与成本归属</strong>：统一标签（env、owner、cost-center、managed-by）；PR 阶段做成本估算，定期清理无人认领资源；有标签才能回答“这个账单是谁的”。</li>
+</ul>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：State 丢失后重新 apply，重复创建了一套资源</h4>
+  <p><span class="stage">现象</span>原负责人在本地执行 Terraform 管理测试环境；他换电脑后没有拷贝 <code>terraform.tfstate</code>，新同事直接执行 <code>terraform apply</code>，云上多出一套 EIP、负载均衡和实例，账单上涨；部分同名安全组/桶因名称冲突失败，整条流水线处于半成功状态。</p>
+  <p><span class="stage">原因</span>State 存在个人电脑而非远程后端；没有锁与版本管理；团队没有约定“唯一执行入口”；也没有区分“创建新资源”和“纳管已有资源”。Terraform 通过 State 知道资源已存在，State 丢失后它认为云上什么都没有，于是按代码重新创建。</p>
+  <p><span class="stage">修复</span>立即停止后续 apply，使用云资源清单与 Terraform <code>import</code> 把已有资源逐一纳管（先补 HCL，再 import，再 plan 确认无 diff）；多余的新资源在确认无流量后通过代码删除或谨慎清理；把 backend 改为远程加密存储 + 版本控制 + 锁，禁止本地 state，流水线成为唯一 apply 入口；给核心资源加 <code>prevent_destroy</code> 与变更审批；把 bootstrap（创建 state 存储桶/锁表）的步骤文档化，确保任何人可重建管理能力。</p>
+</div>
+
+<div class="debug">
+  <h4>现场二：控制台手工改安全组，下一次流水线把它删了 / 或者一直没人发现</h4>
+  <p><span class="stage">现象</span>排障时工程师在控制台临时给数据库安全组加了办公室 IP 放行，忘了记录；两周后安全扫描发现异常，或者下一次 Terraform apply 把这条例外规则删除导致某人连不上，或者因为没人再 apply，这条例外存在了半年成为隐患。两种情况都出现过。</p>
+  <p><span class="stage">原因</span>控制台和 Git 两个写入口并存，没有漂移检测，也没有受控的临时访问机制；手工改动没有记录、没有到期时间、没有审计到人。Terraform 的期望状态与真实状态分叉。</p>
+  <p><span class="stage">修复</span>关闭日常人工写权限（生产资源写操作仅流水线角色，人类通过受控 break-glass 流程临时提权并留痕）；每日跑 <code>terraform plan -refresh-only -detailed-exitcode</code> 或云配置审计，发现漂移自动开单/告警；确需临时放行用代码/参数化规则并走 PR + 过期自动回收；即使使用 break-glass，事后也要把变更回写到代码或恢复原状。对 <code>0.0.0.0/0</code>、公开桶、未加密盘等用策略即代码（OPA/Checkov）在 PR 阶段阻断。</p>
+</div>
+
+<div class="debug">
+  <h4>现场三：Ansible 追加配置，第三次发布后 Nginx 启动失败</h4>
+  <p><span class="stage">现象</span>一个“优化连接数”的变更用 Ansible <code>shell</code> 往 <code>/etc/nginx/nginx.conf</code> 末尾追加 <code>worker_processes 8;</code>。第一次发布正常，第二次发布后 Nginx 重载失败（配置里出现两个 worker_processes 指令/位置不合法），回滚脚本又不知道追加了多少行，最后人工登录每台机器清理。</p>
+  <p><span class="stage">原因</span>使用非幂等 shell 追加，而不是模板整体管理配置；没有在测试环境验证重复执行；<code>shell</code> 在 check 模式下不能安全预演；没有 handler 按变化触发重载，或不必要地全量重启。</p>
+  <p><span class="stage">修复</span>把 <code>nginx.conf</code> 与站点配置都改成 <code>template</code>（模板里读取变量），由 Ansible 保证目标文件与模板完全一致；变更仅在内容变化时 <code>notify</code> reload；先跑 <code>--check --diff</code> 在预发验证，再滚动执行；对确实只能用命令的步骤使用 <code>creates</code>/<code>removes</code>/<code>changed_when</code> 写成幂等；回滚即回滚模板版本重新执行。</p>
+</div>
+
+<h2 id="terms">五、名词对照：它到底解决什么问题</h2>
+<table>
+  <tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+  <tr><td><span class="term">IaC（基础设施即代码）</span></td><td>环境靠人肉记忆和控制台点击，不可复现、不可审计、不可回滚</td><td>所有云资源、网络、权限与环境配置</td><td>以为写个 Shell 脚本就是 IaC；脚本不会自动具备 State、幂等和 Diff</td></tr>
+  <tr><td><span class="term">声明式 vs 命令式</span></td><td>命令执行多次结果不同，无法判断系统是否已达成目标状态</td><td>资源生命周期用声明式（Terraform/K8s）；机器初始化步骤可用过程式 + 幂等模块（Ansible）</td><td>混淆两者适用边界；用过程式脚本硬做资源销毁/重建与状态对账</td></tr>
+  <tr><td><span class="term">Terraform State</span></td><td>不知道代码里的资源和云上哪个 ID 对应，导致重复创建或误删</td><td>所有 Terraform 管理的资源；必须远程、加密、加锁、备份</td><td>把 State 当“真实状态缓存”而忽略其敏感性；提交到 Git；手改 JSON</td></tr>
+  <tr><td><span class="term">Plan / Apply</span></td><td>变更前不知道会改/删什么，生产事故难以预防</td><td>每个环境变更；生产必须先看计划再批准执行</td><td>只看“创建 N 个”不看销毁项；审批的 plan 与实际 apply 的代码/状态不一致</td></tr>
+  <tr><td><span class="term">Remote Backend / 状态锁</span></td><td>多人并发 apply 互相覆盖，状态丢失后重复创建资源</td><td>团队协作与 CI 执行 Terraform</td><td>只用本地 state 加聊天约定“我来 apply”；锁表没配导致并发</td></tr>
+  <tr><td><span class="term">Module</span></td><td>每个环境/团队复制粘贴网络和资源代码，标准不一致</td><td>跨环境/跨团队复用有边界的资源组</td><td>模块粒度太大（整个平台一个模块）或太碎；模块里写死环境参数</td></tr>
+  <tr><td><span class="term">Drift（配置漂移）</span></td><td>控制台手工改动长期存在或下次 apply 被意外覆盖</td><td>所有 IaC 管理资源；定期 plan-refresh 或 GitOps OutOfSync 告警</td><td>发现漂移就无脑 apply 覆盖，没确认手工改动是否有业务原因</td></tr>
+  <tr><td><span class="term">幂等</span></td><td>脚本重复执行产生重复用户/重复配置/重复实例</td><td>Ansible 任务、初始化脚本、发布任务</td><td>用 <code>shell</code> 代替模块；以为命令“看起来无害”就幂等</td></tr>
+  <tr><td><span class="term">Ansible Playbook / Role / Handler</span></td><td>服务器配置靠人工 SSH 和文档，环境不一致</td><td>VM/裸机软件安装、配置收敛、滚动变更</td><td>把 Ansible 当云资源编排器；全量同时执行不滚动；handler 当普通任务每轮都跑</td></tr>
+  <tr><td><span class="term">GitOps</span></td><td>K8s 集群实际状态与 Git 不一致，无法知道谁改了什么</td><td>K8s 应用与配置持续同步（Argo CD/Flux）</td><td>以为 GitOps 只用于 K8s；允许 kubectl 随意改生产且不回写 Git</td></tr>
+  <tr><td><span class="term">Policy as Code</span></td><td>安全规范靠口头/文档，PR 里出现公网开放、未加密资源才发现已晚</td><td>PR 阶段自动检查 Terraform plan/K8s 清单（OPA、Checkov、Kyverno 等）</td><td>策略写得过多过死阻塞交付；只有警告没有阻断；不区分环境</td></tr>
+  <tr><td><span class="term">不可变基础设施</span></td><td>长期登录机器热修，配置漂移严重，无法复现故障</td><td>容器/镜像/VM 镜像重建与蓝绿/滚动替换</td><td>只改名字，实际仍频繁 SSH 改生产；没有构建与镜像扫描流程</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：分层治理、状态布局与成本/恢复</h2>
+<h3>6.1 工具分工与边界</h3>
+<table>
+  <tr><th>场景</th><th>首选</th><th>理由</th><th>不推荐</th></tr>
+  <tr><td>云账号、VPC、子网、安全组、RDS、Redis、IAM 基线</td><td>Terraform（或 Pulumi/CDK）</td><td>资源生命周期清晰、Plan 可审、Provider 生态成熟、State 可管理依赖</td><td>控制台手工点击；用 Ansible 管云资源销毁与状态</td></tr>
+  <tr><td>操作系统包、Nginx、agent、传统 VM 应用</td><td>Ansible</td><td>幂等模块、模板、滚动执行、无需代理</td><td>每台机器手改；用 Terraform 管机内软件配置</td></tr>
+  <tr><td>K8s 工作负载、Ingress、HPA、配置</td><td>Helm/Kustomize + GitOps</td><td>声明式调谐、差异可见、发布可审计</td><td>kubectl 直接改生产；用 Ansible 逐台管理 Pod</td></tr>
+  <tr><td>应用构建、测试、镜像、部署准入</td><td>CI/CD（手册 14）</td><td>可重复构建、门禁、密钥隔离、审计</td><td>本地打包上传；把部署脚本放在某台跳板机</td></tr>
+</table>
+<p>边界原则：<strong>同一资源只能有一个生命周期管理者</strong>。如果 Terraform 创建了 K8s 集群和节点组，集群内的 Deployment 就交给 GitOps，不要再让 Terraform 同时管理 Deployment；如果 Ansible 要改某台机器上的配置，就不再让 Terraform 初始化脚本也改同一文件。否则两个控制器会互相覆盖，出现“谁最后运行谁正确”的混乱。</p>
+
+<h3>6.2 仓库、State 与环境布局：按爆炸半径拆</h3>
+<pre>推荐布局（中大型团队示例）
+
+repo: platform-infra
+├── bootstrap/                  # 仅人工执行一次：创建 state 桶、锁表、CI OIDC 角色
+├── modules/                    # 内部标准模块（带版本 tag 与文档）
+│   ├── network/
+│   ├── k8s-cluster/
+│   └── rds/
+├── accounts/
+│   ├── dev/       (state: s3://acme-tfstate-dev/...)
+│   ├── staging/   (state: s3://acme-tfstate-staging/...)
+│   └── prod/
+│       ├── network/
+│       ├── data/       # RDS/Redis 单独 state，变更频率低、保护更强
+│       └── k8s/        # 集群与节点池，独立 state 避免与网络变更耦合
+└── policy/                     # OPA/Checkov 策略与例外审批
+
+拆分原则：
+  - 按环境拆（独立账号/项目、独立 state、独立权限）
+  - 按生命周期/变更频率拆（网络很少变，数据层需防误删，应用集群频繁变）
+  - 按团队所有权拆（每个 state 有明确 Owner 与审批人）
+  - State 之间用 output/remote state 引用，不要在代码里复制资源 ID</pre>
+<table>
+  <tr><th>环境策略</th><th>优点</th><th>缺点 / 注意</th><th>适用</th></tr>
+  <tr><td>独立云账号/项目 + 独立 State（推荐）</td><td>最强隔离：爆炸半径、权限、账单、配额互不影响</td><td>账号治理与跨账号角色需设计；bootstrap 要管理好</td><td>中大型团队、生产系统</td></tr>
+  <tr><td>同账号不同目录 + 独立 State</td><td>简单，隔离 State 并发与部分权限</td><td>IAM/网络/配额仍共享，误操作影响面较大</td><td>小团队、dev/staging</td></tr>
+  <tr><td>Terraform Workspace</td><td>同一份代码切换变量很方便</td><td>共享凭证与配置，切换错 workspace 可能误操作生产；不推荐作为唯一生产隔离</td><td>临时/低风险环境</td></tr>
+</table>
+
+<h3>6.3 变更与恢复：IaC 自己的灾备</h3>
+<ul>
+  <li><strong>基础设施回滚不是免费的</strong>：回滚代码再 apply 只对“Declarative 可逆”的变更有效；删除数据库、改名导致重建、不可逆迁移没有自动回滚。变更设计要优先可逆（蓝绿/新建再切流/保留旧资源一段时间），破坏性变更要求备份、审批与维护窗口。</li>
+  <li><strong>State 的灾备</strong>：State 桶开启版本控制、跨区域复制/备份、删除保护（MFA Delete 或合规保留）；定期验证能从历史版本恢复 State；不要只存在一个区域。账本丢了，即使云上资源还在，自动化能力也会瘫痪。</li>
+  <li><strong>Bootstrap 的鸡生蛋问题</strong>：创建 State 桶、锁表、CI 角色本身也需要代码/流程；把它们放在独立的 bootstrap 仓库/步骤，使用长期受保护的 break-glass 管理员执行，文档化重建步骤，并定期在隔离账号演练。</li>
+  <li><strong>权限最小化与职责分离</strong>：PR CI 只读+plan 权限；apply 角色仅受保护分支/环境可代入；生产数据删除/权限变更需第二人审批；人类日常只读，break-glass 临时提权并自动过期。</li>
+  <li><strong>成本与容量</strong>：PR 阶段估算增量成本（如 Infracost），用标签分配成本中心；环境闲置自动关停；IaC 管理不等于自动省钱，但能让“谁创建、何时创建、是否还需要”变得可追踪。</li>
+</ul>
+
+<h3>6.4 落地路线与反模式</h3>
+<pre>从 0 到 1 的落地顺序（避免大爆炸迁移）
+
+第 1 步：止血
+  - 禁止提交 tfstate/密钥；建远程 State、锁、版本控制、Owner 清单
+  - 盘点控制台资源与手工脚本，标出高风险（公网开放、单点、无备份）
+第 2 步：选一个低风险、边界清晰的环境/模块试点
+  - 如 dev 的 VPC/安全组或一个新服务，全流程走 PR + plan + 审计
+  - 把已有资源 import，plan 达到 no-diff
+第 3 步：标准化与门禁
+  - 内部模块、命名/标签规范、策略即代码、成本估算、审批流
+  - Ansible 先模板化 + check/diff，再滚动执行；删掉追加式 shell
+第 4 步：推广与漂移治理
+  - 新资源必须 IaC；手工变更需申请与回写
+  - 定期漂移巡检、恢复演练、模块版本升级节奏
+第 5 步：持续改进
+  - 模块 owner、变更失败率/恢复时间、云成本与环境一致性纳入度量</pre>
+<ul>
+  <li><strong>反模式：把控制台当第二写入口</strong>：漂移不可避免；应关闭日常写权限并定义 break-glass。</li>
+  <li><strong>反模式：一个巨大 State 管所有环境/团队</strong>：任何小改动都要锁全量、plan 极慢、爆炸半径巨大；按环境/生命周期/所有权拆。</li>
+  <li><strong>反模式：IAM 给 AdministratorAccess 省事</strong>：一次误操作或凭证泄露影响整个账号；按最小权限与职责分离设计角色。</li>
+  <li><strong>反模式：只写代码不验证</strong>：没有 plan 审核、没有策略扫描、没有漂移检测、没有恢复演练的 IaC，只是把手工事故自动化了。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise">
+  <strong>题 1｜State 与并发安全</strong>
+  <p>一个 5 人团队用 Terraform 管 dev/staging/prod 三个环境。目前每人本地都有 state，执行前在群里喊一句“我来 apply”。请指出至少 4 个风险，并设计新的状态与执行流程。</p>
+</div>
+<div class="answer">
+  <strong>参考答案：</strong>
+  <p>风险：① 本地 state 不同步，可能重复创建/误删资源；② 两人同时 apply 冲突或互相覆盖；③ 某人电脑丢失/离职导致 state 不可用；④ 本地凭证权限过大，误操作生产；⑤ state 含敏感信息泄露；⑥ 无法审计谁在何时改了什么。新流程：dev/staging/prod 分独立云账号/项目与独立远程 backend（S3 + 加密 + 版本控制 + DynamoDB 锁，或等价方案），state 禁止提交；人类只读，apply 仅由 CI 受保护环境执行；CI 用 OIDC 临时凭证，生产 apply 角色仅允许 main 分支+审批后代入；PR 阶段只读 plan 并帖结果，合并后对已审计划/重算计划 apply；生产变更需 Owner 审批，破坏性变更加 <code>prevent_destroy</code> 与备份确认；定期 <code>plan -refresh-only</code> 检漂移；state 桶开启版本控制并演练恢复；bootstrap 与 break-glass 流程文档化。</p>
+</div>
+
+<div class="exercise">
+  <strong>题 2｜把追加式脚本改成幂等 Ansible</strong>
+  <p>现有脚本在 20 台 Web 机器上执行：<code>ssh $host "echo 'client_max_body_size 20m;' &gt;&gt; /etc/nginx/conf.d/app.conf &amp;&amp; nginx -s reload"</code>。请列出问题，并改写成幂等的 Ansible 任务与验证方式。</p>
+</div>
+<div class="answer">
+  <strong>参考答案：</strong>
+  <p>问题：重复执行会重复追加配置；没有配置模板与差异审阅；每次无条件 reload 造成不必要中断；逐台 SSH 没有失败即停与滚动控制；无法审计、回滚；目标文件可能被其他内容覆盖或缺失。改写：用 <code>template</code> 模块整体管理 <code>/etc/nginx/conf.d/app.conf</code>（模板中可包含 <code>client_max_body_size 20m;</code>），设置 owner/group/mode，<code>notify: Reload nginx</code>；handler 用 <code>service: name=nginx state=reloaded</code>，仅内容变化才触发；先执行 <code>ansible-playbook --syntax-check</code>，再在预发/单台用 <code>--check --diff</code> 查看差异；生产用 <code>serial: "25%"</code> 滚动并配置健康检查/失败上限；配置回滚通过 Git 回退模板版本重新执行。若必须修改单行且不适合整文件模板，使用 <code>lineinfile</code> 精确匹配并保证幂等，但通常模板更清晰可审。</p>
+</div>
+
+<div class="exercise">
+  <strong>题 3｜多环境多团队仓库设计</strong>
+  <p>公司有 3 个环境（dev/staging/prod）、2 个地域（华东、华北）、4 个团队各管一块基础设施（网络、数据、应用集群、可观测性），要求生产变更可审计、故障互不影响、State 可恢复。请给出仓库/State 划分原则与一条生产变更流程。</p>
+</div>
+<div class="answer">
+  <strong>参考答案：</strong>
+  <p>划分：环境用独立云账号/项目（至少 prod 完全独立）+ 独立 State；地域作为环境下的目录/stack（如 prod/ap-east/network、prod/ap-north/network），避免一个 State 跨地域；团队按资源所有权拆 stack（network、data、k8s、observability），每个 stack 有 Owner、审批人、State 与权限角色；跨 stack 通过 output/remote state 引用，不复制资源 ID；共享内部模块版本化。流程：工程师提 PR（含变更说明与影响评估）→ CI 运行 fmt/validate/策略扫描（拒绝公网公开、未加密、缺少标签等）与只读 plan，自动展示销毁项与成本 → 对应团队 Owner 与平台/SRE 审批（数据层额外 DBA/安全审批）→ 合并 main → 受保护流水线用 OIDC 临时凭证重新 plan 并人工批准 apply → 状态锁确保串行 → 应用后验证健康检查/核心指标 → 破坏性变更需维护窗口与备份/回滚方案 → 定期漂移检测与 State 版本恢复演练。State 存储桶独立账号、开启版本控制+跨区域复制+删除保护；bootstrap 与 break-glass 流程文档化并演练。</p>
+</div>
+
+<h2 id="check">八、自检：你能用自己的话解释吗</h2>
+<ul>
+  <li>Terraform 和 Ansible 分别适合管理什么？为什么用 Ansible 管理云资源生命周期或用 Terraform 管机内配置通常不合适？</li>
+  <li>Terraform State 是什么？为什么必须远程、加密、加锁、版本化？State 丢失后正确恢复步骤是什么？</li>
+  <li>什么是配置漂移？控制台手工改动为什么危险？如何检测和治理漂移而不阻断合理应急？</li>
+  <li>Ansible 的幂等如何实现？为什么 <code>shell</code> 追加内容不幂等，而 <code>template</code> + <code>notify</code> 更可靠？</li>
+  <li>GitOps 如何管理 Kubernetes 集群？IaC 自身的灾备（bootstrap、State、权限）为什么不能忽略？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>基础设施代码最终要进入发布流程并接受安全与稳定性的检验。接下来读 <a href="./14-Jenkins与CICD.html">14 Jenkins 与 CI/CD</a>，把 plan/策略扫描/审批/部署放进流水线；读 <a href="./15-Kubernetes云原生.html">15 Kubernetes 与云原生</a> 理解 GitOps 调谐的运行时底座；读 <a href="./19-安全架构与认证授权.html">19 安全架构与认证授权</a> 设计最小权限、OIDC 与密钥管理；读 <a href="./20-高可用容灾与稳定性工程.html">20 高可用、容灾与稳定性工程</a> 把基础设施重建与容灾演练纳入稳定性体系。最后回到 <a href="./00-后端架构师技能地图.html">技能地图</a> 对照成长路线。</p>
+
+<footer>后端架构师学习手册 · 24/25 · 基础设施即代码与配置管理</footer>
+</div>
+</body>
+</html>

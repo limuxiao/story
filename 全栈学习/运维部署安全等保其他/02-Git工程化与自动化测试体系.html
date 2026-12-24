@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>02 · Git 工程化与自动化测试体系｜运维部署安全等保其他</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">OPS · ENGINEERING · QUALITY</span>
+  <h1>Git 工程化与自动化测试体系</h1>
+  <p class="lead">「这个 commit 是谁改的、什么时候上线的？」查不出来；主干被一个未评审的提交弄挂，全组停摆；修复一个 bug 引发三个回归，因为没人敢改老代码；用了 AI 辅助编程，代码产出翻倍，线上缺陷也翻倍。招聘要求里明确写着「熟悉 Git、能组织自动化测试与跨模块排障、使用 AI 辅助编程并验证代码质量」——这些不是软技能，是一套<strong>可落地的工程纪律与门禁</strong>。</p>
+  <div class="pills">
+    <span class="pill pi">前置：后端 14 CI/CD · 前端 12 测试门禁</span>
+    <span class="pill pg">产出：能建立分支/评审/测试/质量门禁体系</span>
+    <span class="pill pa">关键词：分支策略 · 提交规范 · 评审 · 测试金字塔 · 质量门禁 · AI 辅助验证</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>「主干绿不绿，全靠运气」</h4>
+  <p>一个 15 人团队：所有人直接往 <code>main</code> 推代码，没有评审、没有自动化检查；测试是上线前手工点一遍，每次发版通宵；线上出事后回滚不知道该退到哪个 commit；有人用 AI 一次生成 500 行代码，自己没细看就提交，引入了一个并发竞态。复盘发现：没有分支保护、没有提交规范、没有可信的测试门禁、没有把「AI 生成代码」当普通代码一样验证。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>根据团队规模与交付节奏选择分支策略与提交/版本规范。</li>
+  <li>设计高效的评审流程与受保护分支门禁，让主干始终可发布。</li>
+  <li>组织跨语言测试金字塔（单元/集成/契约/E2E）与覆盖率/质量度量。</li>
+  <li>建立 AI 辅助编程的代码验证流程与跨模块排障方法。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：Git 是「时间机器 + 协作契约」，测试是「安全网」</h2>
+<div class="model">
+  <p>把 Git 想成<strong>带完整因果链的时间机器</strong>：每次提交记录「改了什么、为什么、谁评审过、对应哪个需求」，任何时刻都能定位、回滚、追溯。把自动化测试想成<strong>安全网</strong>：让团队敢改、敢重构、敢让 AI 生成代码，因为错误会在合并前被拦住，而不是到用户面前才爆发。两者结合，才构成「可持续交付」的地基。</p>
+  <pre>从提交到发布的工程流水线
+
+  本地开发 ──▶ 分支(feature) ──▶ PR/MR ──▶ 自动化门禁 ──▶ 评审 ──▶ 合并 main
+                                              │                        │
+                        ┌─────────────────────┴──────┐           自动触发
+                        ▼                            ▼              ▼
+                 快检查(秒~分钟)                 质量扫描        CD 部署(灰度)
+                 - 格式化/lint                  - 依赖/密钥      - 冒烟测试
+                 - 类型检查                     - 漏洞/SBOM      - 观察窗口
+                 - 单元/组件测试(affected)      - 契约校验       - 异常回滚
+                 - 变更说明/规范校验
+  主干保护：禁止直推、必须评审、CI 全绿、线性或可追溯历史、标签对应发布版本</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>分支策略按节奏选</h4><p>小团队持续交付用「主干开发 + 短生命周期特性分支 + 分支保护」最简；需多版本并行维护再考虑 release 分支；GitFlow 流程重，适合发布周期长的场景，别盲目照搬。</p></div>
+  <div class="mini"><h4>提交规范服务「可追溯」</h4><p>Conventional Commits（<code>feat/fix/docs/refactor</code>）配合需求单号，能自动生成变更日志、关联需求与版本，出事可快速定位引入提交。</p></div>
+  <div class="mini"><h4>评审看「风险」不是「挑刺」</h4><p>重点看正确性、边界与异常、权限与幂等、安全与性能、测试覆盖、可维护性；小 PR（建议 &lt; 400 行）评审更快更准，清单化减少遗漏。</p></div>
+  <div class="mini"><h4>AI 生成代码 ≠ 免检代码</h4><p>AI 提高产出速度，也更容易漏非功能约束；必须过同一套测试、静态检查与评审清单，且关键安全/资金逻辑人工重点复核。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.1 分支保护与提交规范</h3>
+<pre><code># 分支与保护规则（示意）
+main: 受保护，禁止直接 push，删除需权限；合并要求：
+  - 至少 1~2 名评审通过（核心模块需 Owner 批准）
+  - 所有必需 CI 检查通过
+  - 线性历史或合并提交可追溯，禁止强制推送
+
+# Conventional Commits 示例
+feat(order): 支持部分退款并校验幂等键 (#TASK-1024)
+fix(auth): 修复 refresh token 并发刷新竞态 (#BUG-887)
+refactor(payment): 用策略模式替换渠道 if-else (#ADR-0007)
+
+# 版本与发布
+- 语义化版本 SemVer：MAJOR.MINOR.PATCH
+- 每个生产发布打 tag（如 v1.4.0），与 CI 构建产物、变更日志、ADR 关联
+- 回滚：优先「回滚发布版本/特性开关」，必要时 git revert（保留历史，不 rewrite）</code></pre>
+<table>
+  <tr><th>机制</th><th>解决什么</th><th>注意</th></tr>
+  <tr><td>分支保护</td><td>防止未评审/未测试代码进主干</td><td>管理员例外也要留审计记录</td></tr>
+  <tr><td>短生命周期分支</td><td>减少合并冲突与评审负担</td><td>长分支每日同步主干，避免「合并地狱」</td></tr>
+  <tr><td>提交规范 + 需求单号</td><td>变更可追溯、可自动生成日志</td><td>用 commitlint 在提交时校验，别靠自觉</td></tr>
+  <tr><td>tag + SemVer</td><td>发布可定位、可回滚</td><td>生产只部署打 tag 的产物，不直接部署分支</td></tr>
+</table>
+
+<h3>3.2 自动化测试金字塔（跨语言）</h3>
+<pre><code># 分层与比例（示意，按风险调整）
+单元测试 (最多、最快)   : 纯函数、状态机、预算/校验、Reducer、工具逻辑
+  Java: JUnit5 + Mockito   Python: pytest   JS/TS: Vitest
+集成/组件测试           : DB/缓存/MQ 交互、FastAPI/Testcontainers、组件行为
+  Testcontainers 起真实依赖；Spring Boot Test；Testing Library + MSW
+契约测试                : OpenAPI/消费者契约，前后端与微服务间校验
+端到端 E2E (最少、最稳)  : Playwright 覆盖核心用户旅程，关键路径冒烟
+非功能测试              : 压测(后端 16)、安全扫描、等保控制项验证(等保 01)
+
+# CI 门禁编排（快的在前，按变更范围增量）
+lint/format → typecheck → unit(affected) → 集成/契约 → build → 安全扫描 → E2E(核心)
+# 质量指标：关键路径覆盖率、测试通过率与 flaky 率、门禁耗时、变更失败率、MTTR</code></pre>
+<table>
+  <tr><th>层级</th><th>验证目标</th><th>稳定性/速度</th></tr>
+  <tr><td>单元</td><td>逻辑正确性、边界</td><td>极快极稳，可大量</td></tr>
+  <tr><td>集成/组件</td><td>模块协作与外部依赖契约</td><td>中速，用容器化依赖保证一致</td></tr>
+  <tr><td>契约</td><td>跨服务/前后端接口兼容</td><td>快，阻断破坏性变更</td></tr>
+  <tr><td>E2E</td><td>核心业务旅程</td><td>慢且较脆，只放关键路径</td></tr>
+</table>
+
+<h3>3.3 AI 辅助编程的验证清单</h3>
+<pre><code># 评审 AI 生成/改动代码时的必查项（固化成 PR 模板）
+[ ] 权限与身份：是否校验服务端身份与对象归属？是否信任了前端/用户传参？
+[ ] 幂等与副作用：写操作是否有幂等键？超时重试是否安全？
+[ ] 超时与预算：外部调用是否有超时、退避、上限？是否纳入总预算？
+[ ] 输入校验与注入：边界校验、参数化查询、输出编码、防注入？
+[ ] 敏感数据与审计：是否脱敏？关键操作是否留痕？
+[ ] 测试：是否有单元/负向/异常路径测试？是否跑了相关门禁？
+[ ] 依赖与许可证：是否引入未评审的新依赖？
+[ ] 可维护性：是否过度抽象？命名与现有风格是否一致？</code></pre>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：直接推主干，线上事故无法定位与回滚</h4>
+  <p><span class="stage">现象</span>线上报错，查不出是哪个提交引入，回滚时把别人的正常功能一起退掉。</p>
+  <p><span class="stage">原因</span>无分支保护、无评审、提交信息随意、发布未打 tag，历史不可追溯。</p>
+  <p><span class="stage">修复</span>开启 main 分支保护（禁直推、必评审、CI 全绿）；强制 commitlint 与需求单号；每次生产发布打 tag 并关联变更日志与构建产物；回滚按 tag/特性开关精确回退，必要时 <code>git revert</code> 而非强推。</p>
+</div>
+<div class="debug">
+  <h4>现场二：测试覆盖率好看，却拦不住回归</h4>
+  <p><span class="stage">现象</span>单元测试覆盖率 80%，但接口字段变更、权限失效、并发竞态都没测出来。</p>
+  <p><span class="stage">原因</span>测试集中在易测的纯逻辑，且大量 mock 掉真实依赖；缺集成/契约与关键路径 E2E；flaky 测试靠重试掩盖。</p>
+  <p><span class="stage">修复</span>按风险分配测试：核心链路补集成+契约+E2E，用 Testcontainers/MSW 验证真实交互；覆盖率仅作参考，以「关键路径有行为断言」为准；治理 flaky（消除 sleep、隔离数据、修根因），记录并限制 flaky 率。</p>
+</div>
+<div class="debug">
+  <h4>现场三：AI 生成代码绕过评审直接上线</h4>
+  <p><span class="stage">现象</span>AI 生成的支付回调代码没做幂等，网络重投造成重复入账。</p>
+  <p><span class="stage">原因</span>把「AI 能生成可运行代码」当作质量通过，未过评审清单与非功能测试。</p>
+  <p><span class="stage">修复</span>AI 代码同样走分支保护、CI 门禁与人工评审；PR 模板内置「幂等/权限/超时/脱敏/测试」清单；支付、权限、数据修改等高风险模块要求 Owner 复核并补负向与并发测试；上线后灰度观察与对账。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">分支保护</span></td><td>未评审代码进主干、主干常红</td><td>所有协作仓库</td><td>管理员绕过不记审计</td></tr>
+<tr><td><span class="term">Conventional Commits</span></td><td>历史难追溯、日志靠手写</td><td>提交规范</td><td>只写「fix bug」无上下文与单号</td></tr>
+<tr><td><span class="term">PR/MR 评审</span></td><td>缺陷与坏设计直接进主干</td><td>每次合并</td><td>只看格式不看权限/幂等/异常</td></tr>
+<tr><td><span class="term">SemVer / Tag</span></td><td>发布与回滚无法精确定位</td><td>版本与发布</td><td>直接部署分支、不关联产物</td></tr>
+<tr><td><span class="term">测试金字塔</span></td><td>E2E 堆成山、慢且脆</td><td>测试规划</td><td>覆盖率当唯一目标</td></tr>
+<tr><td><span class="term">质量门禁</span></td><td>质量靠人盯、时松时紧</td><td>CI</td><td>门禁太慢被绕过，或黄灯长期不修</td></tr>
+<tr><td><span class="term">flaky 测试</span></td><td>CI 不可信、重跑文化</td><td>测试治理</td><td>用无限重试掩盖</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：把工程纪律做成默认</h2>
+<ul>
+  <li><strong>主干随时可发布</strong>：分支保护 + 快而可信的门禁 + 特性开关（未完成功能隐藏而非长分支），让 <code>main</code> 始终处于可发布状态，降低集成与发布风险。</li>
+  <li><strong>门禁 SLA</strong>：PR 反馈 ≤ 5 分钟（增量、并行、缓存），全量与慢测试放合并后/夜间；门禁不可绕过、不可长期黄灯，慢了就优化而不是放开。</li>
+  <li><strong>度量与改进</strong>：跟踪 DORA 四指标（部署频率、变更前置时间、变更失败率、恢复时间）、测试 flaky 率、评审时长与缺陷逃逸率，用数据驱动工程改进（结合后端 25）。</li>
+  <li><strong>AI 时代的质量观</strong>：产出速度不再是瓶颈，验证能力才是；把架构约束（幂等、权限、超时、审计、测试）固化进模板、静态检查与评审清单，让 AI 的产出被门禁可靠过滤。</li>
+  <li><strong>反模式</strong>：直推主干；强推改写历史；巨型 PR；覆盖率 KPI 化；flaky 靠重试；AI 代码免检；门禁慢到没人等。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜分支与发布</strong><p>一个 10 人团队做持续交付、每周多次发布，请设计分支策略、提交规范与回滚流程。</p></div>
+<div class="answer"><strong>参考答案：</strong>主干开发 + 短生命周期特性分支（从 main 拉、1~2 天内合回、每日同步 main）；main 受保护：禁直推、至少 1 名评审、CI 全绿、禁强推；提交用 Conventional Commits 带需求单号，commitlint 校验；未完成功能用特性开关隐藏而非长分支；生产只部署打 SemVer tag 的产物，tag 关联变更日志与构建 SHA；回滚优先关特性开关或重新部署上一个稳定 tag，必要时 <code>git revert</code> 保留历史。无需重型 GitFlow。</div>
+<div class="exercise"><strong>题 2｜测试体系</strong><p>如何设计一套让团队「敢改、改得快、不出回归」的自动化测试体系？</p></div>
+<div class="answer"><strong>参考答案：</strong>按风险建金字塔：大量快速单元测试覆盖纯逻辑与边界；集成/组件测试用 Testcontainers/MSW 验证 DB、MQ、接口契约与组件行为；契约测试阻断前后端与微服务破坏性变更；少量 Playwright E2E 守核心用户旅程；压测与安全/等保扫描纳入发布前检查。CI 按变更范围增量执行、快的在前、门禁 SLA ≤5 分钟；治理 flaky（消除 sleep、隔离数据、修根因）；覆盖率仅作参考，以关键路径行为断言与线上缺陷逃逸率衡量效果。</div>
+<div class="exercise"><strong>题 3｜AI 代码验证</strong><p>团队用 AI 辅助编程，如何防止「生成得快、坏得也快」？</p></div>
+<div class="answer"><strong>参考答案：</strong>① 提供内建幂等、权限、超时、审计、测试的标准模板/脚手架让 AI 在约束内生成；② 所有 AI 代码走同一套分支保护与 CI 门禁（lint/类型/静态检查/密钥扫描/单元与负向测试）；③ PR 模板内置评审清单（服务端身份与归属、幂等键、超时预算、输入校验与脱敏、测试覆盖、依赖准入）；④ 高风险模块（资金/权限/数据修改）强制 Owner 复核与并发/异常测试；⑤ 改 prompt/模型/工具时触发评测门禁（见智能体 06）；⑥ 灰度发布 + 观察窗口与对账，问题回流模板与用例。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>分支策略如何按团队规模与发布节奏选择？为什么要保护主干？</li>
+  <li>提交规范与 SemVer tag 分别解决什么追溯与发布问题？</li>
+  <li>测试金字塔各层测什么？为什么覆盖率不能作为唯一质量目标？</li>
+  <li>flaky 测试为什么危险？如何治理而不是靠重试？</li>
+  <li>AI 辅助编程为什么更需要门禁与评审清单？必查哪些非功能项？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>本目录的等保合规与工程纪律，配合三条架构师主线即可形成完整交付能力：设计看 <a href="../后端架构师/00-后端架构师技能地图.html">后端架构师</a> / <a href="../前端架构师/00-前端架构师技能地图.html">前端架构师</a> / <a href="../智能体架构师/00-智能体架构师技能地图.html">智能体架构师</a>，交付与治理看 <a href="../后端架构师/14-Jenkins与CICD.html">后端 14 CI/CD</a>、<a href="../后端架构师/24-基础设施即代码与配置管理.html">后端 24 IaC</a> 与 <a href="../后端架构师/25-架构师软技能与技术领导力.html">后端 25 架构领导力</a>。也可回 <a href="./00-目录说明与归档索引.html">本目录说明</a> 或 <a href="../00-全栈学习总导航.html">总导航</a>。</p>
+
+<footer>运维部署安全等保其他 · 02/02 · Git 工程化与自动化测试体系</footer>
+</div>
+</body>
+</html>

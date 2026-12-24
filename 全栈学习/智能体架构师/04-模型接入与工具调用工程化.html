@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>04 · 模型接入与工具调用工程化｜智能体架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">AGENT ARCHITECT · 04</span>
+  <h1>模型接入与工具调用工程化</h1>
+  <p class="lead">把模型 SDK 直接写在业务节点里，第一次很爽，第二次就出问题：供应商限流要加重试、主模型挂了要切备用、结构化输出偶尔不合法、工具调用超时把整条链卡死、工具抛异常模型反复重试、月底账单查不出钱烧在哪。模型与工具是智能体的「外部依赖」，必须像对待数据库与第三方 API 一样做<strong>路由、契约、超时、重试、降级、幂等与成本归因</strong>。</p>
+  <div class="pills">
+    <span class="pill pi">前置：Agent-W1/W2 · 01 LangGraph</span>
+    <span class="pill pg">产出：能设计可靠的模型网关与工具执行层</span>
+    <span class="pill pa">关键词：多模型路由 · 结构化输出 · 超时预算 · 重试幂等 · 降级</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>「一次模型抖动，整条业务不可用」</h4>
+  <p>智能客服上线后遇到三连击：① 供应商 A 夜间限流返回 429，代码没有退避，模型节点直接失败，所有会话中断；② 一个「查订单」工具偶尔超时 8 秒，模型节点干等，用户以为死机；③ 让模型输出 JSON 做路由决策，它偶尔返回带多余文字的 JSON，解析失败后整条流程崩。更糟的是模型调用散落在 8 个节点，无法统一加超时、统计 token 成本或一键切备用模型。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>设计统一模型接入层：多模型路由、故障切换、超时预算与重试退避。</li>
+  <li>用结构化输出与校验保证模型结果可解析，失败有确定降级。</li>
+  <li>设计工具执行层：超时、重试与幂等、错误反馈给模型、权限与审计。</li>
+  <li>做 token/成本的按用户、按节点、按流程归因与预算控制。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：模型与工具都是「不可靠的外部依赖」</h2>
+<div class="model">
+  <p>把模型与工具想成<strong>外部供应商</strong>：会限流、会超时、会偶尔返回脏数据、会涨价。架构做法和调用任何外部系统一样——<strong>统一入口（网关）+ 明确契约 + 超时与重试预算 + 故障降级 + 可观测与成本归因</strong>。区别在于模型输出是概率性的，所以还要多一层「结构化校验 + 结果不确定时的确定降级」，并且工具副作用必须幂等，因为失败重试和模型自主重调都可能让工具执行多次。</p>
+  <pre>统一模型/工具接入层
+
+  图节点 ──▶ ModelGateway.invoke(task, budget)
+                 ├─ 路由：按任务类型/成本/延迟选模型（主/备）
+                 ├─ 超时：单次 + 总预算(asyncio.wait_for)
+                 ├─ 重试：429/5xx 指数退避+抖动；4xx 不重试
+                 ├─ 结构化：Pydantic/JSON Schema 解析校验，失败重试或降级
+                 ├─ 降级：主模型失败切备用；再失败返回确定兜底
+                 └─ 归因：记录 user/flow/node/token/费用/traceId
+  图节点 ──▶ ToolRegistry.call(tool, args, idempotency_key)
+                 ├─ 权限校验 + 参数校验
+                 ├─ 超时 + 幂等键 + 重试上限
+                 ├─ 结果/错误结构化回传模型（让模型能自我纠正）
+                 └─ 审计日志：谁、何时、调了什么工具、结果</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>超时预算要逐层递减</h4><p>用户请求 30s ＞ 图总预算 25s ＞ 单节点 10s ＞ 单次模型/工具 5s；内层短于外层，避免外层已放弃内层还在烧钱。</p></div>
+  <div class="mini"><h4>重试的前提是幂等 + 可重试错误</h4><p>只对 429/超时/5xx 退避重试；参数错误、权限拒绝不重试；有副作用的工具带幂等键。</p></div>
+  <div class="mini"><h4>结构化输出要校验而非相信</h4><p>用 JSON Schema / Pydantic / 工具调用约束输出，解析失败按策略重试一次或走确定降级，绝不让脏 JSON 崩流程。</p></div>
+  <div class="mini"><h4>错误要「可被模型理解」地回传</h4><p>工具失败时返回结构化错误（原因、可重试与否、建议），让模型决定改参数或放弃，而不是抛裸异常终止全图。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.1 统一模型网关（路由 + 超时 + 退避 + 降级 + 归因）</h3>
+<pre><code>from tenacity import retry, stop_after_attempt, wait_exponential_jitter, retry_if_exception_type
+import asyncio, time
+
+class ModelGateway:
+    def __init__(self, primary, fallback, cost_table):
+        self.primary, self.fallback, self.cost_table = primary, fallback, cost_table
+
+    @retry(stop=stop_after_attempt(2), wait=wait_exponential_jitter(initial=0.5, max=4),
+           retry=retry_if_exception_type((RateLimitError, TimeoutError)))
+    async def _call(self, client, messages, timeout_s):
+        return await asyncio.wait_for(client.complete(messages), timeout=timeout_s)
+
+    async def invoke(self, messages, *, task: str, ctx: dict, timeout_s: float = 5.0):
+        model = self.primary if task not in ("cheap_classify",) else self.fallback
+        t0 = time.monotonic()
+        try:
+            resp = await self._call(model, messages, timeout_s)
+        except (RateLimitError, TimeoutError, ProviderError):
+            model = self.fallback if model is self.primary else model
+            resp = await self._call(model, messages, timeout_s)   # 降级到备用
+        except Exception:
+            resp = FALLBACK_ANSWER                                # 确定兜底，不带脏数据
+        usage = resp.usage
+        self._record_cost(ctx, model.name, usage, (time.monotonic() - t0) * 1000)
+        return resp.text
+
+    def _record_cost(self, ctx, model, usage, latency_ms):
+        cost = usage.input_tokens * self.cost_table[model]["in"] + usage.output_tokens * self.cost_table[model]["out"]
+        metrics.observe(model=model, user=ctx["user_id"], flow=ctx["thread_id"],
+                        token_in=usage.input_tokens, token_out=usage.output_tokens,
+                        cost=cost, latency_ms=latency_ms)          # 供 07 预算与账单归因</code></pre>
+<table>
+  <tr><th>机制</th><th>解决什么</th><th>注意</th></tr>
+  <tr><td>统一入口</td><td>超时/重试/降级/成本一处治理</td><td>禁止各节点直接 import 模型 SDK</td></tr>
+  <tr><td>按任务路由</td><td>简单分类用便宜模型，复杂推理用强模型</td><td>路由规则可基于评测结果调整（见 06）</td></tr>
+  <tr><td>指数退避 + 抖动</td><td>吸收 429/瞬时抖动，避免同步重试风暴</td><td>限制次数，4xx 不重试</td></tr>
+  <tr><td>成本归因</td><td>按用户/流程/节点定位账单</td><td>记录 token 与单价，单价表随供应商调整</td></tr>
+</table>
+
+<h3>3.2 结构化输出与工具执行层</h3>
+<pre><code>from pydantic import BaseModel
+
+class RouteDecision(BaseModel):
+    action: str
+    reason: str
+
+async def structured_decide(gw, messages, ctx):
+    for attempt in range(2):
+        raw = await gw.invoke(messages + [{"role": "system", "content": "只输出符合 JSON Schema 的对象"}], ctx=ctx)
+        try:
+            return RouteDecision.model_validate_json(raw)
+        except ValidationError:
+            messages.append({"role": "assistant", "content": raw})
+            messages.append({"role": "user", "content": "输出不是合法 JSON，请仅返回对象"})
+    return RouteDecision(action="fallback", reason="结构化输出校验失败")  # 确定降级
+
+async def call_tool(tool, args, ctx, idempotency_key):
+    if not authz.can_call_tool(ctx["user_id"], tool.name):          # 权限校验
+        return {"ok": False, "error": "FORBIDDEN", "retryable": False}
+    try:
+        data = await asyncio.wait_for(tool.run(args, idempotency_key=idempotency_key), timeout=3.0)
+        audit(ctx, tool.name, args, "OK")                            # 审计
+        return {"ok": True, "data": data}
+    except asyncio.TimeoutError:
+        audit(ctx, tool.name, args, "TIMEOUT")
+        return {"ok": False, "error": "TOOL_TIMEOUT", "retryable": True}
+    except Exception as e:
+        audit(ctx, tool.name, args, "ERROR")
+        return {"ok": False, "error": str(e)[:200], "retryable": False}  # 结构化错误回传模型</code></pre>
+<p>工具幂等键建议由「thread_id + 节点执行序号 + 工具名」确定，而不是让模型自己生成，避免模型重调时生成不同键。高风险工具（下单、退款、发消息）在权限与审计上按 07 的标准加二次校验。</p>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：供应商 429 无退避，全站中断</h4>
+  <p><span class="stage">现象</span>夜间供应商限流，10 分钟内所有智能体会话失败，重试请求反而加剧限流。</p>
+  <p><span class="stage">原因</span>模型调用没有退避与抖动，失败直接抛错终止图；无备用模型与熔断。</p>
+  <p><span class="stage">修复</span>模型网关对 429/5xx 做指数退避 + 抖动重试（限次数），超限切备用模型，再失败返回确定兜底；加熔断与全局并发上限，防止重试风暴；用限流指标与供应商 SLA 做容量规划。</p>
+</div>
+<div class="debug">
+  <h4>现场二：工具超时拖垮整条链</h4>
+  <p><span class="stage">现象</span>某个外部查询工具偶发 8 秒，用户请求 30 秒才返回且日志无上下文。</p>
+  <p><span class="stage">原因</span>工具调用无超时，且异常以裸栈抛到图顶层，模型没有机会纠正。</p>
+  <p><span class="stage">修复</span>每个工具设独立超时并纳入全链路预算；超时返回结构化错误（可重试标志）给模型，让其改用缓存或告知用户；记录工具级耗时与失败率告警。</p>
+</div>
+<div class="debug">
+  <h4>现场三：模型重复调用退款工具，重复退款</h4>
+  <p><span class="stage">现象</span>工具超时后模型重试，加上图的断点恢复，同一笔订单被退款两次。</p>
+  <p><span class="stage">原因</span>退款工具无幂等键，超时并不代表失败，重试造成重复副作用。</p>
+  <p><span class="stage">修复</span>写类工具强制幂等键（由 thread_id + 节点序号 + 工具名确定性生成），业务侧唯一约束兜底；超时后先查询执行结果再决定是否重调；高风险写操作加人工确认（见 02、07）与对账。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">模型网关</span></td><td>调用散落，无法统一超时/降级/计费</td><td>所有模型调用</td><td>直接各处 SDK 调用</td></tr>
+<tr><td><span class="term">多模型路由 / 降级</span></td><td>单供应商故障即全站不可用</td><td>生产可用性要求</td><td>备用模型提示词/能力不兼容却直接切</td></tr>
+<tr><td><span class="term">结构化输出</span></td><td>JSON 解析失败崩流程</td><td>决策、抽取、分类</td><td>正则从自由文本里抠 JSON</td></tr>
+<tr><td><span class="term">超时预算</span></td><td>内层比外层长，白烧 token</td><td>全链路调用</td><td>只设一个总超时，无逐层预算</td></tr>
+<tr><td><span class="term">幂等键</span></td><td>重试/恢复造成重复副作用</td><td>所有写类工具</td><td>让模型自己生成幂等键</td></tr>
+<tr><td><span class="term">成本归因</span></td><td>账单失控却查不出来源</td><td>多用户/多流程</td><td>只看供应商总账单，不做按用户分摊</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：模型与工具的治理</h2>
+<ul>
+  <li><strong>契约与版本</strong>：提示词、模型版本、工具 schema 都纳入版本管理与回归评测（见 06）；换模型或改提示词需跑评测集，不能凭感觉上线。</li>
+  <li><strong>成本与性能分层</strong>：按任务难度路由模型；缓存高频确定性问答与工具结果；对长上下文做压缩（W6）；为每用户/每流程设 token 预算与熔断（见 07）。</li>
+  <li><strong>安全边界</strong>：工具注册表按角色授权，参数白名单校验，出站域名白名单防 SSRF；所有工具调用可审计、可追溯。</li>
+  <li><strong>反模式</strong>：模型 SDK 散落业务代码；无超时无退避；相信模型自由文本 JSON；写工具无幂等；错误裸抛不给模型纠正机会；无成本归因。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜超时预算</strong><p>用户请求 30s、图总预算 25s、一个节点内要串行调用「模型分类 + 查询工具 + 模型生成」。请分配超时预算并说明重试如何不超总预算。</p></div>
+<div class="answer"><strong>参考答案：</strong>网关 30s ＞ 图总 25s ＞ 节点 20s ＞ 单次调用：分类模型 3s、查询工具 3s、生成模型 12s，另留 2s 余量；每次重试的等待与执行都受同一个 deadline 约束（用 <code>asyncio.timeout(total_deadline)</code> 包裹整个节点，重试前检查剩余时间，不足则不重试直接降级）。内层短于外层，重试预算计入总预算，避免外层已超时内层仍烧 token。</div>
+<div class="exercise"><strong>题 2｜结构化输出</strong><p>模型需要在三个动作里选一个并给理由，如何保证下游代码拿到的永远是合法结构？</p></div>
+<div class="answer"><strong>参考答案：</strong>用 Pydantic/JSON Schema 定义 <code>RouteDecision(action: Literal['a','b','c'], reason: str)</code>，通过工具调用或结构化输出能力约束模型；用 <code>model_validate_json</code> 校验，不合法时把错误回传让模型修正一次；仍失败则返回确定兜底 <code>action='fallback'</code>。下游只接受校验后的对象，绝不直接解析自由文本。并将解析失败率纳入监控与回归评测。</div>
+<div class="exercise"><strong>题 3｜幂等工具</strong><p>为什么幂等键不该由模型生成？应如何生成？</p></div>
+<div class="answer"><strong>参考答案：</strong>模型是概率性的，重试或断点恢复时可能生成不同键，导致同一业务操作被当成两次；且模型无法可靠保证唯一性。幂等键应由确定性上下文生成：<code>thread_id + 节点执行序号 + 工具名 + 业务对象ID</code>，在工具执行层计算，业务侧用唯一约束兜底，超时后先按幂等键查询结果再决定是否重调。这样无论模型怎么重试、图怎么恢复，同一操作只生效一次。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>为什么要把模型与工具当「不可靠外部依赖」治理？统一网关带来哪些收益？</li>
+  <li>全链路超时预算为什么要逐层递减？重试如何不突破总预算？</li>
+  <li>结构化输出校验失败时如何处理？为什么不能让脏 JSON 崩流程？</li>
+  <li>为什么写类工具必须幂等？幂等键由谁生成更可靠？</li>
+  <li>成本归因应该记录哪些维度？它如何支撑预算与路由优化？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>模型与工具可靠了，接下来把知识库做扎实：<a href="./05-RAG知识库与检索工程.html">05 RAG 知识库与检索工程</a>；用评测验证效果：<a href="./06-智能体效果评测与回归.html">06 智能体效果评测与回归</a>；安全与成本控制见 <a href="./07-智能体安全审计与成本控制.html">07 智能体安全审计与成本控制</a>。也可回 <a href="./00-智能体架构师技能地图.html">技能地图</a>。</p>
+
+<footer>智能体架构师学习手册 · 04/09 · 模型接入与工具调用工程化</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>05 · 数据库设计与 SQL 优化｜后端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">BACKEND ARCHITECT · 05</span>
+  <h1>数据库设计与 SQL 优化</h1>
+  <p class="lead">同一条 SQL，测试库 2 万行时 8ms，生产 1200 万行时 4.2 秒，数据库 CPU 打满，DBA 把慢查询日志甩到你桌上。索引、事务、分页、锁，每一个决定都在数据量放大十倍后收利息。</p>
+  <div class="pills">
+    <span class="pill pi">MySQL 8.0 · InnoDB</span>
+    <span class="pill pg">索引 · 执行计划 · 事务与锁 · 容量</span>
+    <span class="pill pa">含 100 万行实测脚本与 EXPLAIN 对比</span>
+  </div>
+  <nav>
+    <a href="#problem">问题</a>
+    <a href="#model">心智模型</a>
+    <a href="#walk">从零跑通</a>
+    <a href="#debug">失败现场</a>
+    <a href="#terms">名词对照</a>
+    <a href="#architect">架构师视角</a>
+    <a href="#exercise">练习</a>
+    <a href="#check">自检</a>
+    <a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>现场：一条从 80ms 变成 4.2 秒的订单列表 SQL</h4>
+  <p>商家后台的订单列表原本很快：测试库 2 万行数据，接口 P99 只有 80ms。上线三个月后，订单表涨到 1200 万行，运营反馈「筛选已支付订单要转好几秒」，监控显示订单库 CPU 持续 90%，慢查询日志每分钟新增几十条：</p>
+  <p><code>SELECT * FROM t_order WHERE status = 1 AND user_id = 1001 ORDER BY created_at DESC LIMIT 20</code>；<code>EXPLAIN</code> 一看 <code>type=ALL</code>、<code>rows=12000000</code>、<code>Extra=Using where; Using filesort</code>。团队给 <code>status</code> 单独加了个索引，结果优化器根本不用它——因为要按 <code>created_at</code> 排序，回表 600 万次比全表扫还贵。</p>
+  <p>紧接着又冒出两个问题：报表导出用 <code>LIMIT 150000, 20</code> 翻页，越翻越慢，最后一页要 6 秒；晚高峰两个「取消订单」请求互相等待对方的行锁，<code>SHOW ENGINE INNODB STATUS</code> 里躺着一条死锁记录，<code>innodb_lock_wait_timeout</code> 超时把接口拖到 50 秒。DBA 转来一句话：「你们的表没有主键设计，索引只有单列，事务还包着 RPC，先自己看看执行计划吧。」</p>
+</div>
+<p>学完这一章，你应该能做到：</p>
+<ul>
+  <li>为一个业务表选出合理的主键、字段类型与索引，并说清「为什么不是每列都建索引」；</li>
+  <li>读懂 <code>EXPLAIN</code> 的 <code>type / key / rows / Extra</code>，判断一条 SQL 是走索引、回表、文件排序还是全表扫描；</li>
+  <li>用延迟关联、游标分页改写深分页，知道各自适用与不可用的场景；</li>
+  <li>说清事务隔离级别、MVCC、行锁/间隙锁与死锁的关系，能定位并修复锁等待；</li>
+  <li>做出「先优化、再归档、最后才分库分表」的容量判断，并估算单表膨胀后的存储与索引高度。</li>
+</ul>
+
+<h2 id="model">二、心智模型</h2>
+<div class="model">
+  <h4>比喻：InnoDB 是一座按「书号」排架的图书馆</h4>
+  <p><strong>聚簇索引就是书库本身</strong>：书按主键（书号）顺序一本本排好，每一本书里就是完整的一行数据，查到书号就拿到了整行。<strong>二级索引是目录卡片</strong>：卡片按你指定的列排序（比如「用户 + 状态 + 下单时间」），但卡片上只写「这些列的值 + 书号」，不写整本书。所以按目录找到书号后，还要<strong>回表</strong>去书库取整本书；如果卡片上已经写全了你想要的答案，就不用跑书库，这叫<strong>覆盖索引</strong>。<strong>B+ 树是多级目录</strong>：目录页只记「从哪个号起去哪一页」，叶子层装着卡片或书；树高通常只有 3–4 层，找一本书最多 3–4 次页读取。事务与锁则像阅览室的借阅规则：MVCC 让每个读者看到自己进来时的快照，行锁只让「要改同一本书」的人排队。</p>
+<pre><code>                        [根页：键范围 → 子页]                        (常驻 Buffer Pool)
+                    ┌───────────────┴───────────────┐
+              [非叶子页]                       [非叶子页]
+            ┌──────┴──────┐                 ┌──────┴──────┐
+        [叶子页]       [叶子页]  ←→ 双向链表  [叶子页]       [叶子页]
+   聚簇索引叶子 = 整行数据     二级索引叶子 = (user_id, status, created_at, id) ──回表──▶ 聚簇索引按 id 取整行
+   （按主键 id 排序）          （按索引列排序；InnoDB 自动在末尾补上主键 id）
+
+  一次查询的旅程：SQL ▶ 解析(Parse) ▶ 优化器(Optimizer：选索引、估 cost、决定 join 顺序)
+                        ▶ 执行器(Executor) ▶ InnoDB Buffer Pool（16KB 页）
+                        ▶ B+ 树 root→非叶子→叶子 ▶ 需要时回表 ▶ 返回 / filesort / 临时表
+   记法：先看「过滤列、排序列、返回列」，再决定走哪个索引、会不会回表、会不会 filesort。</code></pre>
+  <h4>关键角色如何协作</h4>
+  <ul>
+    <li><strong>优化器</strong>不看你写的 SQL 好不好看，它按统计信息（索引基数、行数估算）算「走索引回表 + filesort」和「全表扫描」谁更便宜，然后选一个。统计信息不准或索引写错顺序时，它会选错。</li>
+    <li><strong>B+ 树索引</strong>解决的是「等值 + 范围 + 排序」；它能用的前提是<strong>最左前缀</strong>连续命中，遇到范围条件后面的列只能做过滤，排序也会跟着断掉。</li>
+    <li><strong>Buffer Pool</strong> 是 16KB 页的缓存池，索引页和被访问的数据页都靠它。缓存住的热页直接命中，没命中的走磁盘 IO——所以「让 SQL 少扫页」比「让 SQL 少写几行」重要得多。</li>
+    <li><strong>MVCC + 锁</strong>：普通 <code>SELECT</code> 是快照读，靠 undo log 版本链和 ReadView 实现；<code>UPDATE / DELETE / SELECT ... FOR UPDATE</code> 是当前读，会加行锁，RR 下还会加间隙锁，两个事务锁的顺序不一致就会死锁。</li>
+  </ul>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<p>以下都在 MySQL 8.0 里执行。先建一张 100 万行的订单表，再用 <code>EXPLAIN</code> 对比「错误索引 / 正确联合索引 / 覆盖索引」，最后改写深分页。</p>
+
+<h3>1. 建表：主键、字段类型与联合索引</h3>
+<pre><code>CREATE TABLE t_order (
+  id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '自增主键，聚簇索引键',
+  order_no       CHAR(24)        NOT NULL,
+  user_id        BIGINT UNSIGNED NOT NULL,
+  shop_id        BIGINT UNSIGNED NOT NULL,
+  status         TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '0待支付 1已支付 2已发货 3已完成 4已取消',
+  pay_amount     DECIMAL(12,2)   NOT NULL DEFAULT 0.00,
+  receiver_phone VARCHAR(20)     NOT NULL,
+  created_at     DATETIME(3)     NOT NULL,
+  updated_at     DATETIME(3)     NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_order_no (order_no),
+  KEY idx_user_status_ct (user_id, status, created_at),   -- 等值列在前，范围/排序列在后
+  KEY idx_shop_ct (shop_id, created_at)                   -- 商家后台：按店铺 + 时间排序
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='订单主表';</code></pre>
+<pre><code>-- 灌 100 万行测试数据（约 10–40 秒；线上压测请用 sysbench 或 LOAD DATA）
+SET SESSION cte_max_recursion_depth = 1000000;
+INSERT INTO t_order(order_no, user_id, shop_id, status, pay_amount, receiver_phone, created_at, updated_at)
+WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n &lt; 1000000)
+SELECT CONCAT('SO', LPAD(n, 22, '0')), 1001 + (n % 5000), 200 + (n % 5), n % 5,
+       ROUND(10 + (n % 10000) / 100, 2), CONCAT('138', LPAD(n % 100000000, 8, '0')),
+       TIMESTAMP('2026-01-01') + INTERVAL (n % 2592000) SECOND, NOW(3)
+FROM seq;
+ANALYZE TABLE t_order;   -- 刷新统计信息，别让优化器拿旧基数猜</code></pre>
+
+<h3>2. EXPLAIN 对比：索引顺序、覆盖索引与深分页</h3>
+<pre><code>-- ① 正确：user_id 等值 + status 等值 + created_at 排序，完全贴合 idx_user_status_ct
+EXPLAIN SELECT id, order_no, pay_amount, created_at FROM t_order
+WHERE user_id = 1001 AND status = 1 ORDER BY created_at DESC LIMIT 20;
+-- type=ref  key=idx_user_status_ct  key_len=9  rows≈40  Extra=Backward index scan（索引倒序，无 filesort）
+
+-- ② 错误：只有单列索引 status 时，排序断掉，优化器退回全表扫描 + 文件排序
+EXPLAIN SELECT * FROM t_order WHERE status = 1 AND user_id = 1001 ORDER BY created_at DESC LIMIT 20;
+-- type=ALL  key=NULL  rows≈1000000  Extra=Using where; Using filesort
+
+-- ③ 覆盖索引：只取索引里已有的列，Extra=Using index，不用回表
+EXPLAIN SELECT id, created_at FROM t_order
+WHERE user_id = 1001 AND status = 1 ORDER BY created_at DESC LIMIT 20;
+-- type=ref  key=idx_user_status_ct  rows≈40  Extra=Using index; Backward index scan
+
+-- ④ 深分页：shop 201 有约 20 万单，翻到第 15 万行；每行都要回表，再丢掉 15 万行
+EXPLAIN SELECT * FROM t_order WHERE shop_id = 201 ORDER BY created_at DESC LIMIT 150000, 20;
+-- type=ref  key=idx_shop_ct  rows≈150020  Extra=Using index condition   （扫描并回表约 15 万行）
+
+-- 真正看「实际耗时/实际行数」用 EXPLAIN ANALYZE（MySQL 8.0.18+，会真正执行语句）
+EXPLAIN ANALYZE SELECT * FROM t_order WHERE shop_id = 201 ORDER BY created_at DESC LIMIT 150000, 20;</code></pre>
+<pre><code>-- ⑤ 延迟关联：子查询只查索引里的 id（覆盖索引，不回表），外层只回表 20 次
+SELECT o.* FROM t_order o
+JOIN (SELECT id FROM t_order WHERE shop_id = 201 ORDER BY created_at DESC LIMIT 150000, 20) t
+  ON o.id = t.id
+ORDER BY o.created_at DESC;
+
+-- ⑥ 游标分页（连续下拉/无限滚动）：不用 OFFSET，从上一页最后一条的 (created_at, id) 往后取
+--    idx_shop_ct(shop_id, created_at) 末尾隐含主键 id，等价于 (shop_id, created_at, id)
+SELECT * FROM t_order
+WHERE shop_id = 201 AND (created_at, id) &lt; ('2026-01-20 12:00:00.000', 900000)
+ORDER BY created_at DESC, id DESC LIMIT 20;   -- 只扫 20 行，耗时与页码无关</code></pre>
+
+<table>
+<thead>
+<tr><th>代码/命令</th><th>为什么这么写</th><th>不这么写会怎样</th></tr>
+</thead>
+<tbody>
+<tr><td>id BIGINT UNSIGNED AUTO_INCREMENT 主键</td><td>自增单调，聚簇索引顺序追加，页填充率高；8 字节够用到天荒地老</td><td>用随机 UUID 当主键：插入落在随机页，频繁页分裂、索引膨胀、范围查询变慢；用 INT 可能几年后溢出</td></tr>
+<tr><td>pay_amount DECIMAL(12,2)</td><td>定点数精确表示分，对账不差一分钱</td><td>FLOAT/DOUBLE 有二进制舍入误差，0.1 + 0.2 比较不相等；用 VARCHAR 存金额无法做 SUM 与比较</td></tr>
+<tr><td>created_at DATETIME(3)</td><td>毫秒精度，到 9999 年；排序、范围比较语义清晰</td><td>用 INT 存秒级时间戳：可读性差、排序靠猜；TIMESTAMP 有 2038 年上限与时区转换</td></tr>
+<tr><td>status TINYINT UNSIGNED + 中文 COMMENT</td><td>1 字节，枚举值在注释和代码里定义，索引小、传输省</td><td>用 VARCHAR 存 'PAID'：索引变宽 5–10 倍，改文案就改数据；用 ENUM 增删值要 DDL</td></tr>
+<tr><td>uk_order_no (order_no)</td><td>业务唯一键交给唯一索引，重复下单由数据库兜底，幂等不靠先查后插</td><td>只靠应用层判重：并发下两笔同号订单都写进去，对账才发现</td></tr>
+<tr><td>idx_user_status_ct (user_id, status, created_at)</td><td>等值列放最左，范围/排序列放最后；三列刚好连成 (等值, 等值, 排序)</td><td>建 (status, created_at, user_id) 或单列索引：用户等值后无法直接利用排序，要么大范围扫描要么 filesort</td></tr>
+<tr><td>EXPLAIN 看 type/key/rows/Extra</td><td>type=ref 或 range、key 命中预期索引、Extra 无 filesort/temporary 才算基本合格</td><td>凭感觉加索引：优化器不选等于白加；看错 rows 估算而不会用 EXPLAIN ANALYZE 看实际值，误判优化效果</td></tr>
+<tr><td>覆盖索引 Extra=Using index</td><td>查询列都在索引里，不用回表；分页/列表只 select 必要列</td><td>SELECT * 把大字段（地址、备注、JSON）也带出来回表 15 万次，IO 放大几十倍</td></tr>
+<tr><td>延迟关联（子查询先取 id 再 join）</td><td>把「回表」推迟到分页后，只回表 LIMIT 条数；适用于必须跳页的后台列表</td><td>直接 LIMIT 150000, 20：先回表 15 万行再丢掉，越翻越慢，最后一页能到几秒</td></tr>
+<tr><td>游标分页 WHERE (created_at, id) &lt; (?, ?)</td><td>走索引范围扫描，只读一页；翻页耗时与页码无关；用 id 做稳定 tie-breaker</td><td>只按 created_at 比较：同一毫秒多条会漏数据或重复；用 OFFSET 做滚动加载，数据越深越慢</td></tr>
+<tr><td>ANALYZE TABLE 刷新统计</td><td>让优化器知道真实基数，索引选择才靠谱</td><td>大批量导入后统计信息是旧的，优化器按小表估算，索引说不用就不用</td></tr>
+</tbody>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场 1｜索引明明建了，为什么没用上</h4>
+  <p><span class="stage">现象</span>给 <code>receiver_phone</code> 建了索引，客服按手机号查订单仍要 2 秒；报表按 <code>DATE(created_at) = '2026-03-01'</code> 查一天数据全表扫；运营搜备注 <code>LIKE '%加急%'</code> 把库拖慢；还有一条 <code>WHERE user_id = 1001 AND status &gt; 0 AND created_at &gt; '2026-03-01'</code> 只用了 <code>user_id</code>，<code>created_at</code> 完全没用上。</p>
+  <p><span class="stage">原因</span>五类经典失效：① <strong>隐式类型转换</strong>：<code>receiver_phone</code> 是 VARCHAR，前端传数字 <code>WHERE receiver_phone = 13800138000</code>，MySQL 把所有行转成数字再比，索引失效（反之数字列传字符串可以走索引）；② <strong>对列做函数/运算</strong>：<code>DATE(created_at)</code> 破坏了索引的有序性；③ <strong>前导模糊</strong> <code>LIKE '%xx%'</code> 无法定位 B+ 树起点；④ <strong>范围条件中断最左前缀</strong>：<code>status &gt; 0</code> 是范围，后面的 <code>created_at</code> 无法继续用于定位与排序；⑤ <strong>OR 连了无索引列、字符集/排序规则不一致</strong>（utf8 与 utf8mb4 关联时列被转换）。</p>
+  <p><span class="stage">修复</span>原则：<strong>把对列的计算改成对常量的计算，让每个 WHERE 条件都能对齐索引列。</strong></p>
+<pre><code>-- ① 参数类型与列类型一致：传字符串，或显式 CAST（Java 侧用 String 传 phone）
+SELECT id, order_no, status FROM t_order WHERE receiver_phone = '13800001380';
+-- ② 列上不做函数：改成左闭右开的时间范围，命中 (user_id, status, created_at)
+SELECT id, order_no FROM t_order
+WHERE user_id = 1001 AND status = 1
+  AND created_at &gt;= '2026-03-01 00:00:00' AND created_at &lt; '2026-03-02 00:00:00';
+-- ③ 前导模糊改后缀匹配（可走索引），或引入 ES / ngram 全文索引做搜索
+SELECT id FROM t_order WHERE remark LIKE '加急%';
+-- ④ 范围列放最后 / 拆查询：status 范围与 created_at 范围二选一做索引驱动，另一列交给索引下推过滤
+ALTER TABLE t_order ADD KEY idx_user_ct (user_id, created_at);</code></pre>
+
+  <h4>现场 2｜深分页：第 1 页 30ms，第 7500 页 6 秒</h4>
+  <p><span class="stage">现象</span>商家后台订单列表支持跳页，<code>SELECT * FROM t_order WHERE shop_id = 201 ORDER BY created_at DESC LIMIT 150000, 20</code> 从第 1 页的 30ms 线性涨到 2.8 秒；改成 <code>LIMIT 1, 20</code> 的导出任务也慢，因为导出游标同样在不断加深。数据库 CPU 被打高，<code>Handler_read_rnd_next</code> 飙升。</p>
+  <p><span class="stage">原因</span><code>LIMIT offset, n</code> 不是「跳到第 offset 行」，而是<strong>先读出并回表 offset + n 行，再丢掉前 offset 行</strong>。offset 越大，扫的索引页、回表的聚簇索引页越多，成本线性增长；回表还是随机 IO，Buffer Pool 热不起来时直接打磁盘。带 <code>ORDER BY</code> 时成本还要叠加排序。</p>
+  <p><span class="stage">修复</span>先分清场景：<strong>连续下拉/滚动加载</strong>用游标分页，彻底去掉 OFFSET；<strong>后台必须跳页</strong>用延迟关联，把回表压到 n 行，但扫描仍是 O(offset)，极深页要配合预计算表或 ES；<strong>导出</strong>用主键游标分批 <code>WHERE id &gt; ? ORDER BY id LIMIT 1000</code>，不要用 OFFSET 推进。</p>
+<pre><code>-- 场景 A：后台跳页 —— 延迟关联 + 先取 id（id 在二级索引里，子查询覆盖索引不回表）
+SELECT o.* FROM t_order o
+JOIN (SELECT id FROM t_order WHERE shop_id = 201 ORDER BY created_at DESC LIMIT 150000, 20) t
+  ON o.id = t.id
+ORDER BY o.created_at DESC;
+
+-- 场景 B：滚动加载 —— 游标分页，用上一页最后一条的 (created_at, id) 做锚点
+SELECT * FROM t_order
+WHERE shop_id = 201 AND (created_at, id) &lt; ('2026-01-20 12:00:00.000', 900000)
+ORDER BY created_at DESC, id DESC LIMIT 20;
+
+-- 场景 C：导出 —— 主键游标，按 id 顺序分批拉，每批走聚簇索引范围，避免重复/遗漏
+SELECT id, order_no, pay_amount, created_at FROM t_order
+WHERE id &gt; :lastId ORDER BY id ASC LIMIT 1000;</code></pre>
+
+  <h4>现场 3｜长事务、锁等待与死锁</h4>
+  <p><span class="stage">现象</span>晚高峰「取消订单」偶发超时 50 秒，日志里是 <code>Lock wait timeout exceeded; try restarting transaction</code>；另一些请求直接报 <code>Deadlock found when trying to get lock; try restarting transaction</code>。排查发现一个事务里「锁订单 → 调支付网关退款（300ms）→ 更新库存 → 写日志表」，而另一个批处理任务按 <code>WHERE user_id = 1001 AND status = 0</code> 没有命中合适索引地批量更新。</p>
+  <p><span class="stage">原因</span>① <strong>长事务</strong>：事务里调 RPC/发 MQ，行锁拿着不放，undo log 不能及时清理，锁等待时间被网络 RT 放大；② <strong>无索引更新</strong>：<code>UPDATE ... WHERE status = 5</code> 走全表扫，RR 下每扫到一行都加 next-key 锁，等于锁了整张表，所有写请求排队；③ <strong>加锁顺序不一致</strong>：事务 A 先锁订单 1001 再锁 1002，事务 B 反过来，形成循环等待，InnoDB 检测到后回滚其中一个（错误码 1213）；④ <code>innodb_lock_wait_timeout</code> 默认 50 秒，只是兜底，不是等这么久才合理。</p>
+  <p><span class="stage">修复</span>把事务缩到只包 DB 写；按索引更新；多行加锁按主键排序；捕获死锁/锁超时后回滚重试。下面是一个「按 id 排序 + 短事务」的取消实现，以及排查命令。</p>
+<pre><code>-- 错误：按没有索引的 status 批量取消，全表扫描并锁住扫描到的所有行
+UPDATE t_order SET status = 4 WHERE status = 0 AND shop_id = 201;
+-- 正确：走 idx_shop_ct / 主键范围，且先取出主键升序，逐行更新（加锁顺序一致）
+SELECT id FROM t_order WHERE shop_id = 201 AND status = 0 ORDER BY id LIMIT 200;   -- 先查主键
+UPDATE t_order SET status = 4, updated_at = NOW(3) WHERE id = ? AND status = 0;  -- 按主键更新
+
+-- 排查：当前锁等待、最近一次死锁、长事务
+SELECT trx_id, trx_state, trx_started, trx_rows_locked, trx_query FROM information_schema.innodb_trx
+ORDER BY trx_started LIMIT 5;
+SHOW ENGINE INNODB STATUS\G   -- 看 LATEST DETECTED DEADLOCK 段的 HOLD/WAIT 锁
+
+-- Java 侧：对 1213（死锁）/ 1205（锁等待超时）做有限次重试，且重试前确保无副作用
+for (int i = 0; i &lt; 3; i++) {
+    try { cancelTxService.cancelLocal(orderNo, userId); return; }
+    catch (DeadlockLoserDataAccessException e) { sleep(20L * (i + 1)); }   // 指数退避，重新开启事务
+}</code></pre>
+  <p class="note">参数取舍：<code>READ COMMITTED</code> + <code>binlog_format=ROW</code> 能减少间隙锁和死锁、适合高并发写，但失去 RR 的可重复读；<code>innodb_lock_wait_timeout</code> 可降到 5–10 秒让请求快速失败并重试；核心原则永远是「短事务 + 走索引 + 固定加锁顺序」。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<thead>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+</thead>
+<tbody>
+<tr><td>聚簇索引</td><td>不知道表数据按什么顺序存，主键选错导致插入抖动、页分裂</td><td>InnoDB 每张表必有且仅有一个，默认主键；无主键时用第一个非空唯一索引或隐藏 row_id</td><td>以为聚簇索引是「另一个索引」；它就是表的存储结构，二级索引最后都要回到它</td></tr>
+<tr><td>二级索引与回表</td><td>以为索引里有整行数据；SELECT * 让每次查询多一次随机 IO</td><td>二级索引叶子只存索引列 + 主键；需要其他列时按主键回表</td><td>「索引越多查询越快」——写放大、优化器选择变难、Buffer Pool 被无关索引挤占</td></tr>
+<tr><td>覆盖索引（Using index）</td><td>列表查询把整行拉出来回表十几万次，IO 放大几十倍</td><td>查询列全部落在索引中：只取必要列、延迟关联子查询、count 走索引</td><td>以为 SELECT * 也能覆盖；只要有一列不在索引里就要回表</td></tr>
+<tr><td>最左前缀</td><td>索引列顺序乱排，(a,b,c) 用不到 b、c 的条件，排序也断掉</td><td>等值列在前、范围列与排序列在后；设计索引前先列出查询模式</td><td>「WHERE 里写了这三列就能用联合索引」——跳过 a 直接查 b 用不了；范围后的列不能定位</td></tr>
+<tr><td>索引下推（Using index condition）</td><td>非最左列的条件等回表后再过滤，白读大量整行</td><td>MySQL 5.6+ 默认开启，把 WHERE 中索引列部分的过滤下推到存储引擎</td><td>把它当成「覆盖索引」；ICP 仍然要回表，只是回表前先过滤掉不匹配的行</td></tr>
+<tr><td>EXPLAIN 与 EXPLAIN ANALYZE</td><td>凭感觉优化，加了索引却不知道优化器有没有用</td><td>上线前查执行计划；怀疑估算不准或要看真实耗时时用 EXPLAIN ANALYZE</td><td>只看 type 不看 Extra：Using filesort、Using temporary、Using index 才是关键信号；rows 是估算不是实际</td></tr>
+<tr><td>MVCC 与 ReadView</td><td>不知道普通 SELECT 为什么不会阻塞 UPDATE；RR 与 RC 的行为说不清</td><td>快照读（普通 SELECT）靠 undo 版本链 + ReadView 判断可见性</td><td>以为 MVCC 解决了所有幻读；当前读（FOR UPDATE、UPDATE）靠的是锁，不是快照</td></tr>
+<tr><td>行锁、间隙锁与临键锁</td><td>一条没走索引的 UPDATE 锁住全表扫描行，死锁与超时频发</td><td>RR 下 next-key lock = 记录锁 + 间隙锁，防止幻读；唯一索引等值命中只加记录锁</td><td>以为锁的粒度是「WHERE 命中的行」；实际是「扫描并加锁的行与间隙」</td></tr>
+<tr><td>隔离级别（RC / RR）</td><td>线上出现不可重复读或锁等待过多，查半天是隔离级别与业务不匹配</td><td>MySQL 默认 RR；高并发写入业务常用 RC + ROW 减少间隙锁，读多写少保留 RR</td><td>「隔离级别越高越好」——越高并发越差，代价要用业务一致性需求来换</td></tr>
+<tr><td>延迟关联与游标分页</td><td>LIMIT 越翻越慢，最后一页拖垮数据库</td><td>后台跳页用延迟关联；滚动加载/导出用游标；极深跳页配合预计算或 ES</td><td>以为游标分页能随便跳页；它只能顺序翻下一页，不能跳到第 N 页</td></tr>
+<tr><td>分库分表</td><td>过早分表带来分布式事务、跨库分页、扩容迁移的长期代价</td><td>单表数千万行且写入 QPS 或存储确实顶到天花板、索引与归档都救不了时才考虑</td><td>「数据上千万就必须分表」——千万行配合好索引与归档仍可稳定服务，先算容量再决定</td></tr>
+</tbody>
+</table>
+
+<h2 id="architect">六、架构师视角：取舍与容量</h2>
+<p><strong>取舍 1：范式 vs 反范式。</strong>规范化（3NF）把订单、订单项、商品、用户拆开，写入无冗余、不会出现「商品名改了两处不一致」；代价是列表查询要 join 多张表。反范式把 <code>shop_name</code>、<code>sku_name</code>、<code>pay_amount</code> 冗余进订单，查询单表即可，适合读多写少、快照语义的订单/账单；代价是冗余字段的同步与历史一致性（商品改名不影响历史订单，反而更需要快照）。折中：核心流水表保留必要快照，明细事实仍拆表，非结构化附加信息用 JSON 列，但不要给 JSON 内部字段建普通索引（用生成列 + 索引）。</p>
+<p><strong>取舍 2：单表 + 索引 + 归档 vs 分库分表。</strong>前者成本低、事务简单、运维成熟，适合 95% 的业务；当单表行数超过约 2000 万～5000 万、单表存储超过 100GB、写入 QPS 超过单机能力或索引高到 4 层仍压不住时，再考虑分库分表。分库分表的真实代价：<strong>分片键选错</strong>会让大部分查询跨库；跨分片分页要归并排序；分布式事务只能用最终一致；自增 ID 要换成雪花/号段；扩容要洗数据与双写迁移；运维与排查复杂度翻倍。动手前先把「索引优化 → 缓存 → 冷热分离 → 归档/历史库 → 读写分离」走完；还顶不住时优先评估 NewSQL 或搜索/分析型组件承接复杂查询，而不是一上来改分片。</p>
+<p><strong>取舍 3：读写分离：强一致 vs 读扩展。</strong>异步主从复制下，写主库、读从库能分摊读流量，但存在毫秒到秒级复制延迟，「刚下单就查不到」会让用户以为丢单。适合读多写少、能容忍短暂不一致的列表/报表；支付、库存、订单状态等关键读必须强制走主库，或做会话级「写后 N 秒读主」，或基于 GTID / 位点判断从库是否追上。代价是中间件/路由复杂度与延迟监控成本。</p>
+
+<h3>容量估算：3 年订单表到底多大</h3>
+<ul>
+  <li><strong>行数</strong>：日订单 20 万，一年约 7300 万行，三年约 2.2 亿行。</li>
+  <li><strong>存储</strong>：主表一行（含变长与行头）约 300B；3 个二级索引每个约 30B（8B 索引列 + 主键 8B + 页开销）→ 合计约 400B/行。一年 ≈ 29GB，三年 ≈ 88GB（含页填充与碎片通常再乘 1.3）。</li>
+  <li><strong>B+ 树高度</strong>：16KB 页、主键 BIGINT（8B）+ 页指针（6B）≈ 1170 个槽位；2 层叶子约 1170 × 16 ≈ 1.8 万行，3 层 ≈ 1170² × 16 ≈ <strong>2190 万行</strong>，超过后主键索引变成 4 层，每次点查多一次页 IO。7300 万行正落在 4 层区，这就是「一年后开始变慢」的结构性原因。</li>
+  <li><strong>缓存与热数据</strong>：近 30 天约 600 万行 × 400B ≈ 2.4GB，16GB 的 Buffer Pool 足够把热数据与索引常驻；冷数据 30GB 以上留在磁盘，靠归档或冷热分离移走。</li>
+  <li><strong>写入压力</strong>：日均 20 万单 = 平均 2.3 写 QPS，峰值按 10 倍算 23 写 QPS，再加状态更新约 60–100 写 QPS——离单机写入上限还远，<strong>瓶颈是扫描行数与存储膨胀，不是写 TPS</strong>。结论：第一年优化索引 + 深分页；第 18 个月启动按月归档/历史库；三年内若单表仍超 2 亿行、索引高度 4 层且大查询无法归档，再按 user_id 分 16 库 64 表。</li>
+</ul>
+
+<h3>三个反模式</h3>
+<ul>
+  <li><strong>SELECT * + 每列一个索引。</strong>返回列越多回表越贵，大字段让 Buffer Pool 命中率下降；十几个单列索引让写入变慢、优化器选择抖动。对策：按真实查询建 2–3 个联合索引，列表只 select 必要列，删除从未命中的冗余索引。</li>
+  <li><strong>长事务里做远程调用。</strong>事务包着 RPC、MQ、文件上传，行锁持有几百毫秒到几秒，一个慢下游拖垮整张表的并发写。对策：事务只包本库写操作；外部动作放到提交后或异步任务；更新前 `SELECT ... FOR UPDATE` 只锁需要的行，并保证加锁顺序一致。</li>
+  <li><strong>用 OFFSET 做深度翻页与导出。</strong>后台列表越翻越慢，导出任务用 OFFSET 推进导致重复/漏数据。对策：跳页用延迟关联，滚动用游标，导出用主键游标分批；查询总数用单独 count 或预估，不用 <code>SQL_CALC_FOUND_ROWS</code>。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+
+<div class="exercise"><strong>题 1｜为三条查询设计索引并解释。</strong>表 <code>t_order(id PK, user_id, shop_id, status, pay_amount, created_at, remark)</code>，已有 <code>idx_user_status_ct(user_id, status, created_at)</code>。新需求：① 商家后台按 <code>shop_id</code> + <code>status</code> 列表，按 <code>created_at</code> 倒序分页；② 财务对账按 <code>created_at</code> 范围 + <code>status</code> 统计金额，不带 shop_id；③ 客服按 <code>remark</code> 关键字模糊搜索。请给出索引方案，并说明为什么不建议给每一列都建索引。</div>
+<div class="answer"><strong>参考答案：</strong>① 建联合索引 <code>(shop_id, status, created_at)</code>：<code>shop_id</code>、<code>status</code> 等值在前，<code>created_at</code> 用于排序，<code>ORDER BY created_at DESC LIMIT n</code> 可直接倒序扫描索引取前 n 条，避免 filesort 与大范围回表；注意单查 <code>shop_id</code> 或 <code>shop_id + status</code> 也能命中，单列 <code>shop_id</code> 索引被这个联合索引覆盖，不应重复建。② 对账查询：<code>status</code> 是等值、<code>created_at</code> 是范围，可建 <code>(status, created_at, pay_amount)</code>，把 <code>pay_amount</code> 放进索引可让 <code>SUM(pay_amount)</code> 走覆盖索引不回表；缺点是索引变大、写入变贵——若对账是每日一次离线任务，也可以不建、走从库或预聚合到对账汇总表，避免为低频查询增加在线写放大。③ <code>remark LIKE '%关键字%'</code> 是前导模糊，B+ 树索引无法使用，建普通索引没用；方案是业务上限制为后缀/前缀搜索，或引入 ES / MySQL 全文索引（ngram）专门承接搜索，不建议在订单主库上做全表 LIKE。不能每列都建索引：每个二级索引都是独立 B+ 树，写一行要维护多棵树（写放大），Buffer Pool 被冷索引占满，优化器在多个单列索引间选择变差且可能回表更多；应围绕真实查询模式建「少量、够用」的联合索引。
+<pre><code>-- ① 商家后台：等值 + 等值 + 排序
+ALTER TABLE t_order ADD KEY idx_shop_status_ct (shop_id, status, created_at);
+EXPLAIN SELECT id, order_no, created_at FROM t_order
+WHERE shop_id = 200 AND status = 1 ORDER BY created_at DESC LIMIT 20;   -- ref + Backward index scan，无 filesort
+-- ② 对账：仅当在线实时统计、且确认从库/预聚合表无法满足时再加，避免为低频查询放大写成本
+ALTER TABLE t_order ADD KEY idx_status_ct_amount (status, created_at, pay_amount);
+-- ③ remark 模糊搜索：不在主库加索引，交给 ES 或全文索引（ngram）</code></pre></div>
+
+<div class="exercise"><strong>题 2｜5000 万行订单表的分页方案。</strong>用户端订单列表每页 20 条、无限滚动；运营后台支持按店铺筛选并跳到任意页，还会导出全量。请分别设计分页/导出方案与所需索引，说明各自的复杂度与坑。</div>
+<div class="answer"><strong>参考答案：</strong>先明确三种访问模式，不能用同一套方案。① 用户端无限滚动：用游标分页，按 <code>(user_id, created_at, id)</code> 联合索引，SQL 为 <code>WHERE user_id = ? AND (created_at, id) &lt; (?, ?) ORDER BY created_at DESC, id DESC LIMIT 20</code>；每次只扫约 20 行，复杂度 O(1)，翻得再深也不变慢。坑：只能顺序下一页，不能跳页；必须带 id 作为 tie-breaker，否则同一毫秒的多单会漏或重复；接口返回 <code>nextCursor</code> 而不是页码；数据新增不会导致页漂移。② 运营后台按店铺跳任意页：索引 <code>(shop_id, created_at)</code>（InnoDB 末尾隐含 id）。普通 <code>LIMIT offset, 20</code> 在 offset 很大时先回表再丢弃，越翻越慢；改用延迟关联把回表压到 20 行，但扫描索引项仍是 O(offset)，offset 到几十万时只适合作为过渡。工程做法：排名前 N 页（如 500 页内）走延迟关联；很深的页码走「预计算分页表 / 物化视图」或把筛选查询同步到 ES 用 search_after / 页内索引；同时限制最大可跳页数，引导运营按时间收窄条件。③ 导出全量：用主键游标分批，<code>WHERE id &gt; :lastId AND created_at &gt;= ? ORDER BY id ASC LIMIT 1000</code>，每批走聚簇索引范围，无 OFFSET、无重复、无遗漏；导出走从库或在低峰执行，避免大查询打满主库 Buffer Pool；控制每批休眠与并发。索引方面：用户端与后台各一个联合索引即可，导出按主键不额外建索引；总数统计单独 <code>SELECT COUNT(*)</code> 或用计数表/近似值，避免每次带 <code>SQL_CALC_FOUND_ROWS</code> 全表计数。
+<pre><code>-- 用户端无限滚动：游标分页（索引 (user_id, created_at) + 隐含 id）
+SELECT id, order_no, pay_amount, created_at FROM t_order
+WHERE user_id = 1001 AND (created_at, id) &lt; ('2026-03-01 10:00:00.000', 880012)
+ORDER BY created_at DESC, id DESC LIMIT 20;
+-- 运营后台跳页：延迟关联（浅页可用；极深页配合预计算表或 ES）
+SELECT o.* FROM t_order o JOIN (
+  SELECT id FROM t_order WHERE shop_id = 201 ORDER BY created_at DESC LIMIT 150000, 20
+) t ON o.id = t.id ORDER BY o.created_at DESC;
+-- 导出：主键游标分批，无 OFFSET，不重不漏
+SELECT id, order_no FROM t_order WHERE id &gt; 1000000 ORDER BY id LIMIT 1000;</code></pre></div>
+
+<div class="exercise"><strong>题 3｜分析并修复一组死锁。</strong>事务 A：<code>UPDATE t_order SET status = 4 WHERE id = 1001; UPDATE t_order SET status = 4 WHERE id = 1002; COMMIT;</code>；事务 B：<code>UPDATE t_order SET status = 4 WHERE id = 1002; UPDATE t_order SET status = 4 WHERE id = 1001; COMMIT;</code>。两个事务还都在第一条更新后调用了一次 300ms 的退款接口。请说明死锁如何形成、为什么长事务会放大它，并给出修复。</div>
+<div class="answer"><strong>参考答案：</strong>形成过程：A 更新 id=1001 拿到该行的排他记录锁，B 更新 id=1002 拿到另一行；随后 A 请求 1002 被 B 阻塞，B 请求 1001 被 A 阻塞，形成等待环。InnoDB 的死锁检测发现环后回滚代价较小的事务（通常回滚改动少的那个），客户端收到 1213 <code>Deadlock found</code>。若两条 UPDATE 走的是二级索引且过滤条件不唯一，RR 下还会加 next-key 锁，锁住间隙，让不相关插入也被阻塞。长事务放大了窗口：两条 UPDATE 之间夹着 300ms RPC，持锁时间从毫秒级变成几百毫秒，碰撞概率线性上升；同时 undo 无法回收，锁等待连锁阻塞。
+<br/>修复：① 按主键升序加锁——两笔订单都先 <code>ORDER BY id</code> 再逐条更新，A、B 都先锁 1001 再锁 1002，不存在反向等待；② 把 RPC 移出事务：本地事务只改状态并写退款任务表，提交后调用退款，失败由补偿任务重试；③ 更新语句按主键走唯一索引等值命中，只加记录锁，不加间隙锁；④ 保留重试：对 1213 / 1205 做 2–3 次指数退避重试，并保证重试幂等（<code>WHERE id = ? AND status = 0</code>，影响 0 行直接返回）；⑤ 监控 <code>information_schema.innodb_trx</code> 里运行超过 1 秒的事务，把 <code>innodb_lock_wait_timeout</code> 调到 5–10 秒快速失败。
+<pre><code>-- 事务内：按 id 升序加锁（两个事务拿到相同的加锁顺序），只包本库写操作
+BEGIN;
+UPDATE t_order SET status = 4, updated_at = NOW(3) WHERE id = 1001 AND status IN (0, 1);
+UPDATE t_order SET status = 4, updated_at = NOW(3) WHERE id = 1002 AND status IN (0, 1);
+INSERT INTO t_refund_task(order_no, amount, status) VALUES ('SO...1001', 99.00, 'INIT');
+COMMIT;
+-- 事务提交后再调退款；失败由补偿 Job 按幂等键重试，不占锁、不放大死锁窗口</code></pre></div>
+
+<h2 id="check">八、自检：你能用自己的话解释吗</h2>
+<ul>
+  <li>InnoDB 一张表为什么「必须有」聚簇索引？二级索引叶子存的是什么，什么时候会发生回表，什么情况下 <code>Extra</code> 会显示 <code>Using index</code>？</li>
+  <li>联合索引 <code>(user_id, status, created_at)</code> 能命中哪些查询？为什么 <code>status &gt; 0 AND created_at &gt; ?</code> 用不上 <code>created_at</code> 的定位和排序？</li>
+  <li>RR 与 RC 在 ReadView 创建时机上有什么区别？为什么普通 SELECT 不会被 UPDATE 阻塞，而 <code>SELECT ... FOR UPDATE</code> 会？</li>
+  <li>为什么 <code>LIMIT 150000, 20</code> 很慢？延迟关联和游标分页各自把成本降在了哪里，又各自不能解决什么问题？</li>
+  <li>一条 <code>UPDATE ... WHERE status = 0</code> 没走索引，在 RR 下大概会锁哪些东西？如果两个这样的业务并发，怎么设计才能既不死锁又不超时？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>这一章我们在 mysql 客户端里手写 SQL、看执行计划、改索引与分页。但真实业务里，这些 SQL 大多不是手写的，而是由 MyBatis 的 XML 动态拼出来的——一个 <code>&lt;if&gt;</code> 判空写错，正确的索引就可能永远用不上；一个 <code>${}</code> 拼错，还会多出注入漏洞；列表页的 N+1 查询能让 2000 行的表也跑出 3 秒。</p>
+<p>翻到下一本 <a href="./06-MyBatis与动态SQL.html">06 · MyBatis 与动态 SQL</a>：从 Mapper 代理与 <code>SqlSession</code> 讲起，弄清 <code>#{}</code> 与 <code>${}</code> 的本质区别、<code>&lt;where&gt;/&lt;if&gt;/&lt;foreach&gt;/&lt;choose&gt;/&lt;trim&gt;/&lt;set&gt;</code> 的生成规则与 OGNL 陷阱，写出一个订单多条件列表查询与批量插入，并能定位注入、空集合、0 值判空与 N+1 四类线上问题。</p>
+
+<footer>后端架构师学习手册 · 05/25 · 数据库设计与 SQL 优化</footer>
+</div>
+</body>
+</html>

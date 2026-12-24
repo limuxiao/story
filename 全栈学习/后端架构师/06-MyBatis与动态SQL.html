@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>06 · MyBatis 与动态 SQL｜后端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">BACKEND ARCHITECT · 06</span>
+  <h1>MyBatis 与动态 SQL</h1>
+  <p class="lead">后台系统的复杂列表几乎都写在 MyBatis 的 XML 里：一个 <code>${}</code> 让安全扫描报注入，一个 <code>!= ''</code> 让「待支付 0」筛不出来，一个空集合拼出 <code>IN ()</code> 直接 500，一次循环查询把 200 条订单放大成 401 条 SQL。动态 SQL 写不好，不是慢就是漏。</p>
+  <div class="pills">
+    <span class="pill pi">MyBatis 3.5 + Spring Boot 3</span>
+    <span class="pill pg">代理 · 参数绑定 · 动态标签 · 批量 · N+1</span>
+    <span class="pill pa">含订单多条件查询与批量插入实例</span>
+  </div>
+  <nav>
+    <a href="#problem">问题</a>
+    <a href="#model">心智模型</a>
+    <a href="#walk">从零跑通</a>
+    <a href="#debug">失败现场</a>
+    <a href="#terms">名词对照</a>
+    <a href="#architect">架构师视角</a>
+    <a href="#exercise">练习</a>
+    <a href="#check">自检</a>
+    <a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>现场：一次「订单列表改版」引出的五个 bug</h4>
+  <p>运营后台改版订单列表：手机号、状态（含多选）、下单时间范围、按金额/时间排序、勾选导出。上线一周的问题清单：</p>
+  <ul>
+    <li>安全扫描报两处注入：<code>LIKE '%${keyword}%'</code> 与 <code>ORDER BY ${sortField}</code>，传 <code>keyword=' OR '1'='1</code> 直接查出全表；</li>
+    <li>筛「待支付（status=0）」总返回全部订单——XML 写的是 <code>status != null and status != ''</code>；</li>
+    <li>没勾选状态时导出 500：<code>BadSqlGrammarException ... near ')'</code>，<code>&lt;foreach&gt;</code> 拼出了 <code>AND status IN ()</code>；</li>
+    <li>列表 P99 涨到 3.2 秒：一页 200 条订单发出 401 条 SQL（1 条列表 + 200 条查昵称 + 200 条查明细）；</li>
+    <li>批量导入 1 万条订单用了 14 秒，日志里是 1 万条单行 INSERT。</li>
+  </ul>
+  <p>根因不是「MyBatis 不好用」，而是把 XML 当普通字符串模板：不清楚 <code>#{}</code> 与 <code>${}</code> 各走哪条路，不清楚 OGNL 的真假规则，也不清楚 Mapper 方法背后发生了什么，写出来不是慢就是漏。</p>
+</div>
+<p>学完这一章，你应该能做到：</p>
+<ul>
+  <li>画出 MyBatis 一次查询的完整调用链，解释 Mapper 接口为什么没有实现类也能注入；</li>
+  <li>不查资料说出 <code>#{}</code> 与 <code>${}</code> 的底层差异，并把任何用户输入安全地放进 SQL（包括排序与模糊搜索）；</li>
+  <li>熟练使用 <code>&lt;where&gt;/&lt;if&gt;/&lt;foreach&gt;/&lt;choose&gt;/&lt;trim&gt;/&lt;set&gt;/&lt;sql&gt;/&lt;include&gt;</code>，避开 OGNL 的 0 值、单字符与空集合陷阱；</li>
+  <li>独立写出订单多条件列表查询（含排序白名单、分页）与批量插入/主键回填，并把 N+1 改成两次查询；</li>
+  <li>在架构评审里讲清 SQL 可见性、插件拦截、分页与缓存边界。</li>
+</ul>
+
+<h2 id="model">二、心智模型</h2>
+<div class="model">
+  <h4>比喻：MyBatis 是后厨里的「点菜翻译官」</h4>
+  <p><strong>Mapper 接口是菜单</strong>，只有菜名；<strong>XML 是菜谱模板</strong>，写着什么条件加什么料（<code>&lt;if&gt;</code>、<code>&lt;where&gt;</code>）；<strong>SqlSession 是服务员</strong>，把你的单送进后厨；<strong>Executor 是后厨调度</strong>，决定先看备料台（缓存）还是开火；<strong>StatementHandler、ParameterHandler、ResultSetHandler</strong> 负责备锅、下料、装盘。最关键：<strong><code>#{}</code> 是「预留的料格」，料从旁边递进去，永不混进菜谱文字；<code>${}</code> 是把客人原话直接写进菜谱</strong>——方便，但客人可以写「顺手把厨房烧了」。</p>
+<pre><code>orderQueryMapper.search(query)        // 你拿到的是 JDK 动态代理，接口没有实现类
+   │ MapperProxy：接口全限定名(namespace) + 方法名 → MappedStatement
+   ▼
+SqlSession.selectList("com.shop.order.mapper.OrderQueryMapper.search", query)
+   ▼
+Executor（CachingExecutor → 一级缓存 PerpetualCache → BaseExecutor.doQuery）
+   ▼
+MappedStatement.getBoundSql(param)
+   │ DynamicSqlSource：OGNL 逐个求值 &lt;if&gt;/&lt;choose&gt;/&lt;foreach&gt;/&lt;where&gt;/&lt;trim&gt;
+   │ → BoundSql：SQL 文本 "... WHERE receiver_phone = ? AND status IN (?, ?)" + 参数 ["138...", 0, 1]
+   ▼
+ParameterHandler：setXxx 填占位符（值不参与 SQL 文本）→ StatementHandler → MySQL
+   ▼
+ResultSetHandler：按 resultMap 把 ResultSet 映射成 OrderDO → 返回 List
+
+心智模型：SQL 文本（结构）与参数值（数据）从 BoundSql 起就是两条路；
+          用户输入只能走「参数值」，绝不能进入「SQL 文本」。</code></pre>
+  <h4>关键角色如何协作</h4>
+  <ul>
+    <li><strong>Mapper 代理</strong>：启动时 <code>@MapperScan</code> 为每个接口注册 <code>MapperFactoryBean</code>，<code>getMapper()</code> 返回 <code>MapperProxy</code>；调用任意方法都被代理拦下，按「接口名 + 方法名」找到 <code>MappedStatement</code>，所以 <code>namespace</code> 必须等于接口全限定名、标签 <code>id</code> 必须等于方法名。</li>
+    <li><strong>SqlSession 与 Executor</strong>：SqlSession 非线程安全，Spring 每次操作（无事务时）取一个新的；Executor 有 SIMPLE / REUSE / BATCH，默认 SIMPLE。一级缓存挂在 SqlSession 上，Spring 无事务时基本不生效；二级缓存是 namespace 级、默认关闭。</li>
+    <li><strong>动态 SQL 的两种源</strong>：带 <code>&lt;if&gt;/&lt;foreach&gt;</code> 的语句走 <code>DynamicSqlSource</code>，先 OGNL 求值再生成 BoundSql；纯 <code>#{}</code> 语句走 <code>RawSqlSource</code>，启动时解析好，略快。两者最终都把 <code>#{}</code> 变成 JDBC 的 <code>?</code>。</li>
+    <li><strong>插件（Interceptor）</strong>：可拦 Executor、StatementHandler、ParameterHandler、ResultSetHandler 四个点，分页、慢 SQL、数据权限插件都挂在这里；代价是代理开销，且改写 SQL 可能让执行计划变化，插件要少而透明。</li>
+  </ul>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<p>目标：给订单表写一个<strong>多条件列表查询</strong>（手机号精确、状态单选/多选、时间范围、排序白名单、物理分页），再加一个<strong>批量插入并回填主键</strong>，以及列表页的<strong>批量查用户</strong>（消灭 N+1）。表沿用 05 的 <code>t_order</code>。</p>
+
+<h3>1. 查询对象与 Mapper 接口</h3>
+<pre><code>public record OrderQuery(
+        String phone,               // 精确匹配；空串表示不筛选
+        Integer status,             // 单选；0 是合法值，只判 null
+        List&lt;Integer&gt; statuses,     // 多选；可能为 null 或空集合
+        LocalDateTime startTime,    // 下单时间范围 [start, end)
+        LocalDateTime endTime,
+        String sortField,           // 前端传字段名，由 XML 白名单映射，绝不拼进 SQL
+        String sortDir,             // asc / desc
+        int page, int size) {       // page 从 1 开始；size 由 Service 截断到 100 以内
+    public int offset() { return Math.max(0, page - 1) * size; }
+}
+
+public interface OrderQueryMapper {
+    List&lt;OrderDO&gt; search(@Param("q") OrderQuery query);     // 列表：多条件 + 排序 + 分页
+    long count(@Param("q") OrderQuery query);                // 总数：复用同一段 where 片段
+    int batchInsert(@Param("list") List&lt;OrderDO&gt; orders);  // 批量插入并回填自增 id
+}</code></pre>
+
+<h3>2. XML：动态 SQL 的正确写法</h3>
+<pre><code>&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd"&gt;
+&lt;mapper namespace="com.shop.order.mapper.OrderQueryMapper"&gt;
+
+  &lt;!-- 公共列：不写 SELECT *，只列接口需要的字段 --&gt;
+  &lt;sql id="Base_Columns"&gt;id, order_no, user_id, status, pay_amount, receiver_phone, created_at&lt;/sql&gt;
+
+  &lt;!-- 条件片段：列表与 count 复用，避免两处条件写漂移 --&gt;
+  &lt;sql id="Query_Where"&gt;
+    &lt;where&gt;
+      &lt;if test="q.phone != null and q.phone != ''"&gt;
+        AND receiver_phone = #{q.phone}
+      &lt;/if&gt;
+      &lt;if test="q.status != null"&gt;                        &lt;!-- 数值只判 null：0 不能被当成空 --&gt;
+        AND status = #{q.status}
+      &lt;/if&gt;
+      &lt;if test="q.statuses != null and q.statuses.size() &gt; 0"&gt;
+        AND status IN
+        &lt;foreach collection="q.statuses" item="s" open="(" close=")" separator=","&gt;#{s}&lt;/foreach&gt;
+      &lt;/if&gt;
+      &lt;if test="q.startTime != null"&gt;AND created_at &gt;= #{q.startTime}&lt;/if&gt;
+      &lt;if test="q.endTime != null"&gt;AND created_at &lt; #{q.endTime}&lt;/if&gt;
+    &lt;/where&gt;
+  &lt;/sql&gt;
+
+  &lt;select id="search" resultMap="OrderRowMap"&gt;
+    SELECT &lt;include refid="Base_Columns"/&gt;
+    FROM t_order
+    &lt;include refid="Query_Where"/&gt;
+    ORDER BY
+    &lt;choose&gt;                                   &lt;!-- 排序白名单：只输出固定列名，用户输入进不来 --&gt;
+      &lt;when test="q.sortField == 'payAmount'"&gt;pay_amount&lt;/when&gt;
+      &lt;when test="q.sortField == 'createdAt'"&gt;created_at&lt;/when&gt;
+      &lt;otherwise&gt;created_at&lt;/otherwise&gt;
+    &lt;/choose&gt;
+    &lt;choose&gt;
+      &lt;when test="q.sortDir == 'asc'"&gt;ASC&lt;/when&gt;
+      &lt;otherwise&gt;DESC&lt;/otherwise&gt;
+    &lt;/choose&gt;
+    LIMIT #{q.offset}, #{q.size}                 &lt;!-- 分页参数也走 #{}，绝不拼 ${} --&gt;
+  &lt;/select&gt;
+
+  &lt;select id="count" resultType="long"&gt;
+    SELECT COUNT(*) FROM t_order
+    &lt;include refid="Query_Where"/&gt;
+  &lt;/select&gt;
+
+  &lt;resultMap id="OrderRowMap" type="com.shop.order.domain.OrderDO"&gt;
+    &lt;id column="id" property="id"/&gt;
+    &lt;result column="order_no" property="orderNo"/&gt;
+    &lt;result column="receiver_phone" property="receiverPhone"/&gt;
+    &lt;result column="created_at" property="createdAt"/&gt;
+  &lt;/resultMap&gt;
+
+  &lt;!-- 批量插入：一条多值 INSERT，useGeneratedKeys 把自增 id 回填到每个元素的 id 属性 --&gt;
+  &lt;insert id="batchInsert" useGeneratedKeys="true" keyProperty="id"&gt;
+    INSERT INTO t_order(order_no, user_id, status, pay_amount, receiver_phone, created_at, updated_at)
+    VALUES
+    &lt;foreach collection="list" item="o" separator=","&gt;
+      (#{o.orderNo}, #{o.userId}, #{o.status}, #{o.payAmount}, #{o.receiverPhone}, #{o.createdAt}, NOW(3))
+    &lt;/foreach&gt;
+  &lt;/insert&gt;
+
+  &lt;!-- 批量回查：调用方保证 ids 非空；foreach 只负责生成占位符 --&gt;
+  &lt;select id="selectByIds" resultMap="OrderRowMap"&gt;
+    SELECT &lt;include refid="Base_Columns"/&gt; FROM t_order
+    WHERE id IN
+    &lt;foreach collection="ids" item="id" open="(" close=")" separator=","&gt;#{id}&lt;/foreach&gt;
+  &lt;/select&gt;
+&lt;/mapper&gt;</code></pre>
+
+<h3>3. Service：兜底校验、分页上限与批量回查</h3>
+<pre><code>@Service @RequiredArgsConstructor
+public class OrderQueryService {
+    private static final int MAX_PAGE_SIZE = 100;
+    private final OrderQueryMapper orderQueryMapper;
+    private final UserMapper userMapper;
+
+    public PageResult&lt;OrderVO&gt; page(OrderQuery q) {
+        // 1) 入参兜底：size 截断、空集合归一（XML 里虽然也判断了，但边界层先挡住脏数据）
+        OrderQuery query = normalize(q);
+        long total = orderQueryMapper.count(query);
+        if (total == 0) return PageResult.empty(query.page(), query.size());
+
+        // 2) 只查当前页；resultMap 映射成 DO，DO 只在 Service/Mapper 间流动
+        List&lt;OrderDO&gt; rows = orderQueryMapper.search(query);
+        // 3) 消灭 N+1：一次 IN 查出本页所有用户，再在内存里按 userId 拼装（2 条 SQL 替代 1 + N 条）
+        Set&lt;Long&gt; userIds = rows.stream().map(OrderDO::getUserId).collect(Collectors.toSet());
+        Map&lt;Long, String&gt; nicknames = userIds.isEmpty() ? Map.of()
+                : userMapper.selectNicknamesByIds(userIds).stream()
+                        .collect(Collectors.toMap(UserBrief::getId, UserBrief::getNickname));
+        List&lt;OrderVO&gt; list = rows.stream()
+                .map(o -&gt; OrderConverter.toVO(o, nicknames.getOrDefault(o.getUserId(), "未知用户")))
+                .toList();
+        return new PageResult&lt;&gt;(total, query.page(), query.size(), list);
+    }
+
+    private OrderQuery normalize(OrderQuery q) {
+        int page = Math.max(1, q.page());
+        int size = Math.min(MAX_PAGE_SIZE, Math.max(1, q.size()));
+        List&lt;Integer&gt; statuses = (q.statuses() == null || q.statuses().isEmpty()) ? null : q.statuses();
+        return new OrderQuery(q.phone() == null ? null : q.phone().trim(), q.status(), statuses,
+                q.startTime(), q.endTime(), q.sortField(), q.sortDir(), page, size);
+    }
+}
+
+@Component @RequiredArgsConstructor
+public class OrderBatchImporter {
+    private final OrderQueryMapper mapper;
+    private static final int BATCH_SIZE = 500;           // 每批 500 行：4 次往返写完 2000 行
+
+    /** 调用方已开启事务：所有批次要么全成功要么全回滚，id 回填到每个 OrderDO */
+    @Transactional(rollbackFor = Exception.class, timeout = 10)
+    public void importOrders(List&lt;OrderDO&gt; orders) {
+        for (int from = 0; from &lt; orders.size(); from += BATCH_SIZE) {
+            List&lt;OrderDO&gt; batch = orders.subList(from, Math.min(from + BATCH_SIZE, orders.size()));
+            mapper.batchInsert(batch);                    // 一条多值 INSERT；失败抛异常整批回滚
+        }
+    }
+}</code></pre>
+<pre><code># application.yml（MyBatis 关键配置）
+mybatis:
+  mapper-locations: classpath:mapper/*.xml
+  configuration:
+    map-underscore-to-camel-case: true      # receiver_phone 自动映射 receiverPhone
+    default-statement-timeout: 5            # 单条 SQL 5s 超时，兜底慢查询
+    cache-enabled: false                    # 关闭二级缓存，缓存统一交给 Service + Redis
+logging:
+  level:
+    com.shop.order.mapper: debug            # 本地/测试打印 SQL 与参数，生产改回 info</code></pre>
+
+<table>
+<thead>
+<tr><th>代码/命令</th><th>为什么这么写</th><th>不这么写会怎样</th></tr>
+</thead>
+<tbody>
+<tr><td>namespace = 接口全限定名，id = 方法名</td><td>MapperProxy 靠「接口名 + 方法名」定位 MappedStatement</td><td>启动不报错，调用时抛 <code>Invalid bound statement (not found)</code></td></tr>
+<tr><td><code>&lt;where&gt;</code> 包住所有 <code>&lt;if&gt;</code></td><td>自动去掉第一个多余的 AND/OR；没有条件时连 WHERE 都不输出</td><td>手写 <code>WHERE 1=1</code> 虽能跑但暴露拼接思路；漏写 WHERE 直接语法错误</td></tr>
+<tr><td><code>phone != null and phone != ''</code></td><td>字符串需要同时判 null 与空串</td><td>只判 null 时前端传 <code>""</code> 会生成 <code>receiver_phone = ''</code>，全部查不到</td></tr>
+<tr><td><code>q.status != null</code></td><td>数值 0 是合法业务值，空值只有 null</td><td>写成 <code>status != ''</code>：OGNL 认为 0 == ''，筛「待支付」条件被整个丢掉，返回全量数据</td></tr>
+<tr><td><code>statuses.size() &gt; 0</code> 后才 foreach</td><td>空集合直接跳过 <code>IN</code> 条件；Service 还要归一空集合兜底</td><td>生成 <code>AND status IN ()</code>，数据库报语法错误，导出/列表直接 500</td></tr>
+<tr><td><code>&lt;sql&gt;</code> + <code>&lt;include&gt;</code> 复用条件</td><td>search 与 count 用同一段 where，条件永远一致，分页总数才不会错</td><td>两处条件各写一份，改了一处忘了另一处，总数与列表对不上</td></tr>
+<tr><td><code>&lt;choose&gt;</code> 做排序白名单</td><td>只输出代码里写死的列名和 ASC/DESC，用户输入只参与比较、不进入 SQL 文本</td><td><code>ORDER BY ${sortField}</code> 可被注入子查询/函数，甚至盲注拖库</td></tr>
+<tr><td><code>#{} </code>用于所有值参数（含 LIMIT）</td><td><code>#{}</code> 生成 <code>?</code> 并由 PreparedStatement 绑定，值只当数据</td><td><code>${}</code> 拼值：单引号逃逸、注入；且绕过预编译缓存，每次文本都不同</td></tr>
+<tr><td><code>&lt;foreach&gt;</code> 生成 IN 占位符</td><td>每个元素一个 <code>?</code>，个数由列表长度决定，值仍由 JDBC 绑定</td><td>自己用字符串拼 <code>'1','2'</code>：注入风险 + 类型错 + 缓存失效</td></tr>
+<tr><td><code>useGeneratedKeys="true" keyProperty="id"</code></td><td>多值 INSERT 后 MySQL 返回自增 id 列表，MyBatis 依次回填到每个元素的 id</td><td>不回填就得逐条 insert 或再查一次库；后续写明细拿不到 orderId</td></tr>
+<tr><td>批量插入每批 500 + 事务</td><td>2000 行只需 4 次网络往返；每批在 max_allowed_packet 与锁时间上可控</td><td>逐条 2000 次往返要几秒；一批 10 万行会撑爆包大小与 undo，长事务锁表</td></tr>
+<tr><td><code>selectByIds</code> + Map 拼装</td><td>先查本页订单，再一次 IN 查关联数据，内存按 key 合并：2 条 SQL 结束</td><td>循环里查用户/明细：一页 200 条变成 401 条 SQL，P99 从 50ms 涨到 3s</td></tr>
+<tr><td><code>cache-enabled: false</code> + 打印 SQL 日志</td><td>缓存放到 Service + Redis 统一治理；调试期能看到生成的 SQL 与参数</td><td>开二级缓存后跨 namespace 更新不失效，读到脏数据；不看 SQL 日志根本不知道发了多少条</td></tr>
+</tbody>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场 1｜${} 注入：搜索框与排序参数</h4>
+  <p><span class="stage">现象</span>安全扫描报两处高危 SQL 注入。复现：搜索接口传 <code>keyword=' OR '1'='1</code>，返回了全部订单；排序参数传 <code>sort = (CASE WHEN (SELECT SUBSTR(nickname,1,1) FROM t_user WHERE id=1)='a' THEN created_at ELSE pay_amount END)</code>，页面排序结果随管理员昵称首字母变化——攻击者可以逐字符盲注出任意表的数据。</p>
+  <p><span class="stage">原因</span>XML 里写的是 <code>remark LIKE '%${keyword}%'</code> 和 <code>ORDER BY ${sort} ${dir}</code>。<code>${}</code> 是 <strong>TextSqlNode 文本替换</strong>：在生成 SQL 文本阶段就把参数值原样拼进去，之后才交给 JDBC，所以值里的引号、分号、子查询都成了 SQL 语法的一部分。有人会问「那 <code>ORDER BY #{sort}</code> 不行吗」——不行，<code>#{}</code> 会变成 <code>ORDER BY ?</code>，数据库把它当成常量字符串，排序不生效；于是有人图省事换成 <code>${}</code>，正中注入下怀。</p>
+  <p><span class="stage">修复</span>原则：<strong>值一律 <code>#{}</code>；需要进入 SQL 文本的部分（列名、排序方向）只能用白名单映射，永远不要接收原始输入。</strong></p>
+<pre><code>&lt;!-- 修复 1：值用 #{}，模糊搜索用 CONCAT 由数据库拼接通配符；值是参数，不参与 SQL 文本 --&gt;
+&lt;if test="q.keyword != null and q.keyword != ''"&gt;
+  AND receiver_phone LIKE CONCAT('%', #{q.keyword}, '%')
+&lt;/if&gt;
+
+&lt;!-- 修复 2：排序字段与方向用 choose 只输出固定文本；q.sortField 只用于比较，不进 SQL --&gt;
+ORDER BY
+&lt;choose&gt;
+  &lt;when test="q.sortField == 'payAmount'"&gt;pay_amount&lt;/when&gt;
+  &lt;when test="q.sortField == 'createdAt'"&gt;created_at&lt;/when&gt;
+  &lt;otherwise&gt;id&lt;/otherwise&gt;
+&lt;/choose&gt;
+&lt;choose&gt;
+  &lt;when test="q.sortDir == 'asc'"&gt;ASC&lt;/when&gt;
+  &lt;otherwise&gt;DESC&lt;/otherwise&gt;
+&lt;/choose&gt;</code></pre>
+<pre><code>// 备选（Java 层白名单，适合列很多或动态表名）：列名无法用 #{}，只能校验后从常量里取
+private static final Map&lt;String, String&gt; SORT_COLUMNS = Map.of(
+        "payAmount", "pay_amount", "createdAt", "created_at", "id", "id");
+String orderBy = SORT_COLUMNS.getOrDefault(req.sortField(), "created_at")
+        + ("asc".equalsIgnoreCase(req.sortDir()) ? " ASC" : " DESC");
+// 若确实要用 ${orderBy}：前提是 orderBy 只能来自上面的常量映射，绝不包含请求原值
+// 表名/分片列同理：只允许 enum 白名单，校验不通过直接抛 400，而不是“忽略后继续”</code></pre>
+
+  <h4>现场 2｜一次改版里的两个空值陷阱：0 被当成空，空集合拼出 IN ()</h4>
+  <p><span class="stage">现象</span>改版上线后运营反馈两件事：① 筛选「待支付」时列表显示的是全部订单，但选「已支付」正常；② 导出时如果不勾选状态，接口 500，日志 <code>BadSqlGrammarException: ... You have an error in your SQL syntax near ')'</code>，SQL 末尾是 <code>AND status IN ()</code>。同时另一个页面用 <code>&lt;if test="type == 'Y'"&gt;</code> 判断标记位，永远走不进去。</p>
+  <p><span class="stage">原因</span>三处 OGNL 与动态标签的规则：① XML 里写 <code>status != null and status != ''</code>，OGNL 比较数值与空串时把 <code>''</code> 当成 0，<code>status=0</code> 时 <code>status != ''</code> 为 false，整个 <code>&lt;if&gt;</code> 被跳过，等于没筛状态；② <code>&lt;foreach&gt;</code> 只负责循环拼接，集合为空时它仍会输出 <code>open="(" close=")"</code> 的括号，中间没有内容；③ OGNL 中单引号单字符 <code>'Y'</code> 是 <code>char</code>，与 String 的 <code>"Y"</code> 比较恒为 false。</p>
+  <p><span class="stage">修复</span>数值只判 null；集合在判断里加 size，Service 再兜底归一；单字符字符串用双引号或 <code>.toString()</code>。</p>
+<pre><code>&lt;!-- 数值：只判 null，0 是合法值 --&gt;
+&lt;if test="q.status != null"&gt;AND status = #{q.status}&lt;/if&gt;
+
+&lt;!-- 集合：非空才拼 IN，每个元素仍是 #{} 占位符 --&gt;
+&lt;if test="q.statuses != null and q.statuses.size() &gt; 0"&gt;
+  AND status IN
+  &lt;foreach collection="q.statuses" item="s" open="(" close=")" separator=","&gt;#{s}&lt;/foreach&gt;
+&lt;/if&gt;
+
+&lt;!-- 单字符字符串：要么双引号，要么 .toString()，否则 char 与 String 比较恒为 false --&gt;
+&lt;if test='flag == "Y"'&gt;AND is_vip = 1&lt;/if&gt;
+&lt;if test="flag == 'Y'.toString()"&gt;AND is_vip = 1&lt;/if&gt;</code></pre>
+<pre><code>// Service 兜底：空集合归一为 null，从源头保证不会生成 IN ()；同时限制多选最多 5 个
+List&lt;Integer&gt; statuses = (q.statuses() == null || q.statuses().isEmpty()) ? null
+        : q.statuses().stream().distinct().limit(5).toList();
+// 如果业务语义是「空勾选 = 查全部」，就归一为 null；若语义是「必须选至少一个」，直接抛参数校验异常</code></pre>
+
+  <h4>现场 3｜N+1：200 条订单发出 401 条 SQL</h4>
+  <p><span class="stage">现象</span>列表接口 P99 3.2 秒，压测时数据库 QPS 是接口 QPS 的 300 多倍。SQL 日志：1 条分页列表查询，接着每行一条 <code>SELECT * FROM t_user WHERE id = ?</code> 和一条 <code>SELECT * FROM t_order_item WHERE order_id = ?</code>。此前有人把 resultMap 改成 <code>&lt;collection property="items" column="id" select="selectItems"/&gt;</code>，结果 SQL 数量一样多，还多了延迟加载/序列化的坑。</p>
+  <p><span class="stage">原因</span>N+1 的两种常见来源：① Java 循环里对每个主对象调用 Mapper；② resultMap 的 <code>association/collection</code> 用 <code>select="..."</code> 做嵌套查询，MyBatis 为每一条主记录再发一条子查询。每条 SQL 都要一次网络往返 + 连接借还 + 解析执行，200 条就是 200 次 RTT；连接池还会被这些短查询反复占用。反方向的「一次 JOIN 全部查回」也有坑：一对多 JOIN 会让结果行数膨胀，<code>LIMIT 20</code> 截断的是 JOIN 后的行而不是订单数，分页直接错乱。</p>
+  <p><span class="stage">修复</span>列表场景用<strong>两次查询 + 内存拼装</strong>：先查当前页订单（已经分页），收集关联主键，再用一次 <code>IN</code> 查回关联数据，最后按 key 合并。详情页数据量小且确定只有一条主记录时，才用 JOIN + <code>&lt;collection&gt;</code> 一次查回。</p>
+<pre><code>// 第一步：先查用户（一条 IN 查询）；XML 与 Service 都保证 ids 非空
+@Select({"&lt;script&gt;",
+         "SELECT id, nickname FROM t_user WHERE id IN",
+         "&lt;foreach collection='ids' item='id' open='(' close=')' separator=','&gt;#{id}&lt;/foreach&gt;",
+         "&lt;/script&gt;"})
+List&lt;UserBrief&gt; selectNicknamesByIds(@Param("ids") Collection&lt;Long&gt; ids);
+
+// 第二步：在 Service 里按 userId 合并（本页 200 条订单 → 共 2 条 SQL）
+Set&lt;Long&gt; userIds = orders.stream().map(OrderDO::getUserId).collect(Collectors.toSet());
+Map&lt;Long, String&gt; nicknameMap = userMapper.selectNicknamesByIds(userIds).stream()
+        .collect(Collectors.toMap(UserBrief::getId, UserBrief::getNickname));
+List&lt;OrderVO&gt; vos = orders.stream()
+        .map(o -&gt; OrderConverter.toVO(o, nicknameMap.getOrDefault(o.getUserId(), "未知用户")))
+        .toList();
+
+&lt;!-- 明细用同一思路：按本页 orderId 集合一次查出，再在内存按 orderId 分组 --&gt;
+&lt;select id="selectItemsByOrderIds" resultType="com.shop.order.domain.OrderItemDO"&gt;
+  SELECT id, order_id, sku_id, quantity, unit_price FROM t_order_item
+  WHERE order_id IN
+  &lt;foreach collection="orderIds" item="oid" open="(" close=")" separator=","&gt;#{oid}&lt;/foreach&gt;
+&lt;/select&gt;</code></pre>
+  <p class="note">若确实要用 <code>&lt;collection select="..."/&gt;</code>：只放在「单条主记录详情」上，并开启延迟加载按需触发；分页列表一律禁止嵌套 select，也禁止「JOIN 后直接 LIMIT」。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<thead>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+</thead>
+<tbody>
+<tr><td>Mapper 代理（MapperProxy）</td><td>不明白接口没有实现类为什么能注入，XML 改个名字就运行时报错</td><td>每个 Mapper 接口由 MapperFactoryBean 生成 JDK 动态代理，namespace + id 定位语句</td><td>以为 MyBatis 在运行时生成实现类字节码；其实是代理在调用时按方法名查 MappedStatement</td></tr>
+<tr><td>SqlSession 与 Executor</td><td>以为 MyBatis 是线程安全的单例，出现串数据或缓存污染</td><td>SqlSession 非线程安全，Spring 按事务/操作获取；Executor 默认 SIMPLE，可分 REUSE / BATCH</td><td>在单例里持有 SqlSession；或以为 BATCH 执行器会自动合并任意 SQL（其实只对连续同语句生效且需 flushStatements）</td></tr>
+<tr><td>一级缓存与二级缓存</td><td>同一事务内查两次拿到旧值/同值说不清；开二级缓存后读到别的表已改的脏数据</td><td>一级缓存默认 SESSION 级；二级缓存 namespace 级默认关闭，本手册建议 <code>cache-enabled: false</code></td><td>以为二级缓存能替代 Redis；它更新粒度粗、跨 namespace 不失效、锁与序列化开销大</td></tr>
+<tr><td><code>#{}</code> 与 <code>${}</code></td><td>用 ${} 拼用户输入，出现 SQL 注入与执行计划缓存失效</td><td>#{ } 用于所有值（生成 ? 并绑定）；${} 只用于极少数可信常量，且必须白名单</td><td>以为 <code>ORDER BY #{}</code> 能排序；不能，它变成字符串常量，需要白名单 + choose 或常量列名</td></tr>
+<tr><td>OGNL 与 test 表达式</td><td>0 被 <code>!= ''</code> 判成空、单字符 <code>'Y'</code> 比较恒 false、空集合没拦住</td><td>数值只判 null；字符串判 null 与空串；集合判 null 与 size；单字符用双引号或 .toString()</td><td>把 OGNL 当 Java 表达式：它有类型转换与 char/String 区分，规则不一样</td></tr>
+<tr><td><code>&lt;where&gt;</code> / <code>&lt;trim&gt;</code> / <code>&lt;set&gt;</code></td><td>手写 WHERE 1=1 或拼接逗号，少个逗号就语法错误</td><td>where 去前导 AND/OR；trim 自定义前后缀裁剪；set 用于 UPDATE 动态列并去尾逗号</td><td>以为 <code>&lt;where&gt;</code> 会自动加括号或优化条件；它只处理开头多余的 AND/OR</td></tr>
+<tr><td><code>&lt;foreach&gt;</code></td><td>空集合生成 IN () 报语法错误；十万级集合拼出巨长 SQL</td><td>IN 查询、批量插入/更新；collection 用 @Param 名或 list/array，判空后再用，单次不超过 1000 个</td><td>把 collection 写成属性名（@Param 存在时必须用参数名）；忘了 index/item 的用途</td></tr>
+<tr><td><code>&lt;choose&gt;</code> / <code>&lt;sql&gt;</code> / <code>&lt;include&gt;</code></td><td>排序直接拼 ${}；列表与 count 条件各写一份导致总数错误</td><td>choose 做多分支与白名单；sql+include 复用列与 where 片段</td><td>include 里放 SELECT *；把 include 当面向对象继承，过度嵌套导致 SQL 难读难排查</td></tr>
+<tr><td>resultMap 与 N+1</td><td>循环/嵌套 select 把一页查询放大成几百条 SQL；JOIN 分页行数错乱</td><td>resultMap 做列名与属性映射、枚举/TypeHandler；列表用两次查询 + 内存拼装</td><td>以为 <code>&lt;collection&gt;</code> 能自动高效；用 select 属性的嵌套查询本质就是 N+1</td></tr>
+<tr><td>主键回填与批量</td><td>批量插入后拿不到 id，或一批太大撑爆包/锁太久</td><td><code>useGeneratedKeys="true" keyProperty="id"</code>，每批 500–1000 行 + 事务 + rewriteBatchedStatements</td><td>以为 keyProperty 需要写成 <code>list.id</code>；实际写 <code>id</code>，MyBatis 会遍历参数集合回填</td></tr>
+<tr><td>分页（LIMIT / 插件 / 游标）</td><td>逻辑分页把全表查进内存；插件线程变量污染；深分页仍慢</td><td>手写 <code>LIMIT #{offset}, #{size}</code> 或游标；PageHelper 只能紧跟查询、不能跨线程，深分页仍需延迟关联/游标</td><td>以为分页插件能优化深分页；它只负责加 LIMIT 和 count，OFFSET 的扫描成本一点没少</td></tr>
+</tbody>
+</table>
+
+<h2 id="architect">六、架构师视角：取舍与容量</h2>
+<p><strong>取舍 1：XML 动态 SQL vs 注解 vs MyBatis-Plus Wrapper。</strong>注解（<code>@Select</code>）适合字段固定、条件很少的简单查询，SQL 就在接口旁边；一旦出现 5 个以上可选条件、多表关联、批量，注解里的 <code>&lt;script&gt;</code> 字符串会迅速不可读。XML 与 Java 分离，能复用 <code>&lt;sql&gt;</code>、能按 <code>namespace</code> 定位、能做 code review 与静态扫描，是多条件后台查询的默认选择（本手册的方案）。MyBatis-Plus 的 <code>LambdaQueryWrapper</code> 写 CRUD 很快、字段改名编译期报错，但复杂查询会堆出几十行链式调用，生成的 SQL 不可见，某个 <code>or()</code> 少个括号就变成全表条件。折中：简单 CRUD 用 BaseMapper/Wrapper，复杂列表、统计、批量放 XML，两者可以共存。</p>
+<p><strong>取舍 2：嵌套查询（N+1）vs JOIN 一次查回 vs 两次查询 + 内存拼装。</strong>嵌套查询（<code>&lt;collection select="..."/&gt;</code>）SQL 最少、最直观，适合「一条主记录详情」，但用在列表就是 N+1 灾难。JOIN 一次查回只发一条 SQL，适合主从数量可控（如一条订单 3 条明细）的场景，但一对多 JOIN 会让行数膨胀，分页必须在子查询里先分页再 JOIN，否则 <code>LIMIT 20</code> 截的是结果行，可能只拿到 4 条订单。两次查询 + 内存拼装多写几行 Java 和一个 <code>selectByIds</code>，但 SQL 条数固定为 2–3 条、分页正确、单表索引可用、也便于以后把用户服务拆出去（变成批量 RPC），是分页列表的综合最优解。判断标准：单条主记录 → JOIN/嵌套；分页列表 → 两次查询 + IN；关联数据在别的服务 → 批量接口 + 内存拼装。</p>
+<p><strong>取舍 3：MyBatis 缓存 vs 统一用 Redis。</strong>一级缓存的生命周期跟 SqlSession/事务绑定，同一事务里多次查询会命中它，但跨事务、跨线程无效；二级缓存是 namespace 级，Mapper 的写操作只会清本 namespace 的缓存，<code>t_order</code> 与 <code>t_order_ext</code> 分属两个 namespace 时就会出现读到旧数据。它的更新粒度、过期策略、可观测性都远不如 Redis。建议关闭二级缓存，需要缓存时在 Service 层用 Redis 显式缓存（key 设计、TTL、穿透/击穿/雪崩防护、主动失效都能统一治理）；唯一可考虑二级缓存的场景是「单机、只读字典表、启动后不变」——这种场景本地缓存（Caffeine）往往更直接。</p>
+
+<h3>容量与放大效应估算</h3>
+<ul>
+  <li><strong>N+1 的放大</strong>：列表页每页 50 条，每行额外查 1 次用户 + 1 次明细 → 每次请求 101 条 SQL。接口 50 QPS 时数据库要承受 5050 SQL/s；每条简单查询 0.2ms CPU、0.5ms 连接占用，光这些查询就占 1 核 CPU 与约 2.5 个并发连接，且随页大小线性增长。改成 2 条辅助 IN 查询后每请求 3 条 SQL，50 QPS 只有 150 SQL/s，数据库压力下降 97%。</li>
+  <li><strong>批量插入的往返</strong>：1 万行订单逐条插入 = 10000 次网络往返；同机房 RTT 0.3ms 也要 3s，再叠加每条 SQL 解析与事务开销，实测 14s 很常见。按 500 行一批多值 INSERT：20 次往返，每批 RTT 0.3ms + 数据库执行约 5ms，总计约 0.1–0.2s，快 30–70 倍。上限在哪：单批 1 万行 × 200B ≈ 2MB 的 SQL 文本，undo/redo 与锁持有时间都线性增长，且要小于 <code>max_allowed_packet</code>；所以取 500–1000 行/批，包在一个事务里（整批原子），并开启 JDBC 参数 <code>rewriteBatchedStatements=true</code>（走 ExecutorType.BATCH 时由驱动真正合并）。</li>
+  <li><strong>导出与游标</strong>：导出 100 万行订单，若 <code>List&lt;OrderDO&gt;</code> 一次性装回内存，按每行 500B（含对象头、字符串）估算约 500MB，直接触发 Full GC 或 OOM。用 MyBatis <code>Cursor&lt;OrderDO&gt;</code>（配合 MySQL <code>fetchSize=Integer.MIN_VALUE</code> 或 <code>useCursorFetch=true</code>）流式读取，每次只持有一小批行，内存 O(fetchSize)，同时按主键游标分页 <code>WHERE id &gt; ? ORDER BY id LIMIT 1000</code>，避免深 OFFSET。</li>
+</ul>
+
+<h3>三个反模式</h3>
+<ul>
+  <li><strong>循环里调 Mapper / resultMap 嵌套 select。</strong>代码看着清晰，SQL 数量随页大小线性爆炸；压测时数据库先扛不住。对策：列表统一「先分页查主表 → 收集 key → 一次 IN 批量查 → 内存合并」，并用测试断言「一次请求 SQL 条数 ≤ 常数」。</li>
+  <li><strong>${} 拼任何用户输入。</strong>包括搜索、排序、方向、表名、列名、<code>IN</code> 列表。哪怕「只在前端校验过」也算漏洞，抓包工具两秒就能改参数。对策：值全用 <code>#{}</code>；排序/表名用白名单 enum 或 <code>&lt;choose&gt;</code>；在 CI 里加一条规则：XML 中出现 <code>${</code> 必须人工评审并注释理由。</li>
+  <li><strong>SELECT * + 无界查询。</strong><code>&lt;sql&gt;</code> 里写 <code>SELECT *</code>，分页 size 不设上限，导出直接查全表返回 List。数据量小时没事，数据量一大就是慢查询 + OOM。对策：列清单显式列出；Service 强制 <code>size ≤ 100</code>、导出走游标，单条 SQL 设 <code>statement-timeout</code>。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+
+<div class="exercise"><strong>题 1｜审查并修复这段动态 SQL。</strong>下面这段 XML 至少有 5 处问题，指出并写出修复后的关键片段：</div>
+<pre><code>&lt;select id="list" resultType="OrderDO"&gt;
+  SELECT * FROM t_order
+  WHERE 1 = 1
+  &lt;if test="keyword != null"&gt;AND receiver_phone LIKE '%${keyword}%'&lt;/if&gt;
+  &lt;if test="status != null and status != ''"&gt;AND status = #{status}&lt;/if&gt;
+  AND status IN
+  &lt;foreach collection="statuses" item="s" open="(" close=")" separator=","&gt;${s}&lt;/foreach&gt;
+  &lt;if test="start != null"&gt;AND created_at &gt;= #{start}&lt;/if&gt;
+  &lt;if test="end != null"&gt;AND created_at &lt;= #{end}&lt;/if&gt;
+  ORDER BY ${sortField} ${sortDir}
+&lt;/select&gt;</code></pre>
+<div class="answer"><strong>参考答案：</strong>问题：① <code>LIKE '%${keyword}%'</code> 直接文本拼接，注入 + 前导模糊用不上索引；② <code>status != ''</code> 会把 0 判成空，筛「待支付」失效；③ <code>&lt;foreach&gt;</code> 没判空，<code>statuses</code> 为空时生成 <code>AND status IN ()</code> 语法错误；④ <code>${s}</code> 拼 IN 列表，既注入又丢掉类型绑定；⑤ <code>ORDER BY ${sortField} ${sortDir}</code> 排序注入；⑥ <code>SELECT *</code> 返回多余列，回表更贵；⑦ <code>WHERE 1 = 1</code> 说明没用 <code>&lt;where&gt;</code>，且 <code>created_at &lt;= #{end}</code> 用闭区间容易把 23:59:59.999 之后或跨天边界算错，建议左闭右开 <code>[start, end)</code>。修复：值全部 <code>#{}</code>、模糊用 <code>CONCAT</code>、数值只判 null、集合判 size、排序用 <code>&lt;choose&gt;</code> 白名单、列清单显式写。
+<pre><code>&lt;select id="list" resultMap="OrderRowMap"&gt;
+  SELECT id, order_no, user_id, status, pay_amount, receiver_phone, created_at
+  FROM t_order
+  &lt;where&gt;
+    &lt;if test="keyword != null and keyword != ''"&gt;
+      AND receiver_phone LIKE CONCAT(#{keyword}, '%')   &lt;!-- 前缀匹配可走索引；需要中间匹配则评估 ES --&gt;
+    &lt;/if&gt;
+    &lt;if test="status != null"&gt;AND status = #{status}&lt;/if&gt;
+    &lt;if test="statuses != null and statuses.size() &gt; 0"&gt;
+      AND status IN
+      &lt;foreach collection="statuses" item="s" open="(" close=")" separator=","&gt;#{s}&lt;/foreach&gt;
+    &lt;/if&gt;
+    &lt;if test="start != null"&gt;AND created_at &gt;= #{start}&lt;/if&gt;
+    &lt;if test="end != null"&gt;AND created_at &lt; #{end}&lt;/if&gt;   &lt;!-- 左闭右开，避免边界丢单 --&gt;
+  &lt;/where&gt;
+  ORDER BY
+  &lt;choose&gt;
+    &lt;when test="sortField == 'payAmount'"&gt;pay_amount&lt;/when&gt;
+    &lt;when test="sortField == 'createdAt'"&gt;created_at&lt;/when&gt;
+    &lt;otherwise&gt;id&lt;/otherwise&gt;
+  &lt;/choose&gt;
+  &lt;choose&gt;
+    &lt;when test="sortDir == 'asc'"&gt;ASC&lt;/when&gt;
+    &lt;otherwise&gt;DESC&lt;/otherwise&gt;
+  &lt;/choose&gt;
+  LIMIT #{offset}, #{size}
+&lt;/select&gt;</code></pre>
+推理顺序：先问「哪些是值、哪些要成为 SQL 结构」——值是值，一律 <code>#{}</code>；结构只能是代码里写死的常量或白名单。再检查每个 <code>&lt;if&gt;</code> 的判空是否与字段类型匹配（数值/字符串/集合/单字符），最后看 <code>SELECT</code> 列与条件顺序是否配合索引。</div>
+
+<div class="exercise"><strong>题 2｜1 万条订单导入：批量插入 + 主键回填 + 可重跑。</strong>运营要导入一批历史订单（每行含订单号与商品明细），要求：① 性能可接受；② 导入后能拿到每个订单的自增 id 用于写明细；③ 同一个文件重复导入不产生重复订单、不报唯一键异常。请给出 Mapper XML、Java 编排与关键权衡。</div>
+<div class="answer"><strong>参考答案：</strong>思路：① <strong>幂等</strong>靠 <code>uk_order_no</code> 唯一索引 + 先查已存在的订单号（一次 <code>IN</code> 查询过滤掉已导入的行），而不是靠先查后插的竞态判断；也可以在唯一索引冲突时 <code>INSERT IGNORE</code>，但那样拿不到已存在行的 id，后续写明细还需要回查。推荐「先过滤 + 正常批量插入」，冲突时说明同一文件被并发导入，可加分布式锁或让任务单实例执行。② <strong>性能</strong>用 <code>foreach</code> 多值 INSERT，每批 500 行，包在一个事务里；单批 SQL 大小 ≈ 500 × 200B = 100KB，远小于 <code>max_allowed_packet</code>，undo 和锁时间也可控。③ <strong>主键回填</strong>：<code>useGeneratedKeys="true" keyProperty="id"</code> 配合 <code>@Param("list")</code>，MyBatis 把 MySQL 返回的自增 id 依次写回每个 OrderDO 的 id。④ <strong>明细</strong>：拿到 id 后同样按 500 行一批批量插入；整体放一个事务，要么全成功、要么全回滚，重跑时已导入的订单会被过滤，不会重复。
+<pre><code>&lt;insert id="batchInsert" useGeneratedKeys="true" keyProperty="id"&gt;
+  INSERT INTO t_order(order_no, user_id, status, pay_amount, receiver_phone, created_at, updated_at)
+  VALUES
+  &lt;foreach collection="list" item="o" separator=","&gt;
+    (#{o.orderNo}, #{o.userId}, #{o.status}, #{o.payAmount}, #{o.receiverPhone}, #{o.createdAt}, NOW(3))
+  &lt;/foreach&gt;
+&lt;/insert&gt;
+
+&lt;select id="selectExistingOrderNos" resultType="java.lang.String"&gt;
+  SELECT order_no FROM t_order WHERE order_no IN
+  &lt;foreach collection="nos" item="no" open="(" close=")" separator=","&gt;#{no}&lt;/foreach&gt;
+&lt;/select&gt;</code></pre>
+<pre><code>@Service @RequiredArgsConstructor
+public class OrderImportService {
+    private static final int BATCH = 500;
+    private final OrderQueryMapper orderMapper;
+
+    /** 单事务：失败整批回滚，重跑时按 order_no 跳过已存在数据 */
+    @Transactional(rollbackFor = Exception.class, timeout = 30)
+    public ImportResult importAll(List&lt;OrderDO&gt; orders, Map&lt;String, List&lt;OrderItemDO&gt;&gt; itemsByNo) {
+        // 1) 过滤已导入的订单号（1000 个一组查，避免 IN 过长）
+        Set&lt;String&gt; existing = new HashSet&lt;&gt;();
+        List&lt;String&gt; nos = orders.stream().map(OrderDO::getOrderNo).toList();
+        for (int i = 0; i &lt; nos.size(); i += 1000) {
+            existing.addAll(orderMapper.selectExistingOrderNos(nos.subList(i, Math.min(i + 1000, nos.size()))));
+        }
+        List&lt;OrderDO&gt; toInsert = orders.stream().filter(o -&gt; !existing.contains(o.getOrderNo())).toList();
+
+        // 2) 分批多值插入，id 回填到每个 OrderDO；同步组装明细
+        List&lt;OrderItemDO&gt; allItems = new ArrayList&lt;&gt;();
+        for (int from = 0; from &lt; toInsert.size(); from += BATCH) {
+            List&lt;OrderDO&gt; batch = toInsert.subList(from, Math.min(from + BATCH, toInsert.size()));
+            orderMapper.batchInsert(batch);       // 500 行一条 INSERT，useGeneratedKeys 回填 id
+            for (OrderDO o : batch) {
+                for (OrderItemDO it : itemsByNo.getOrDefault(o.getOrderNo(), List.of())) {
+                    it.setOrderId(o.getId());     // 回填后的自增 id 在这里用上
+                    allItems.add(it);
+                }
+            }
+        }
+        // 3) 明细同样按 500 行一批写；整批在同一事务里
+        for (int from = 0; from &lt; allItems.size(); from += BATCH) {
+            orderMapper.batchInsertItems(allItems.subList(from, Math.min(from + BATCH, allItems.size())));
+        }
+        return new ImportResult(orders.size(), toInsert.size(), existing.size());
+    }
+}</code></pre>
+关键权衡：批大小 500 是「往返次数」与「单条 SQL 大小 / 锁持有时间 / 回滚代价」的平衡点；事务覆盖全部批次保证一致性，但事务时间随文件变大，10 万行以上应改为「按文件分批提交 + 记录断点」，并用 order_no 幂等支持重跑。不要用 <code>ExecutorType.BATCH</code> 又期望 <code>useGeneratedKeys</code> 在每条简单 insert 上即时回填——BATCH 执行器会把语句攒着，直到 flush 才执行；多值 INSERT 的写法更直观可控。若同一订单号在库里已存在但内容不同（价格修正），「跳过」会静默忽略差异，需要业务确认是跳过还是报错对账。</div>
+
+<div class="exercise"><strong>题 3｜把嵌套查询改成两步查询并解释分页陷阱。</strong>现有配置：<code>&lt;resultMap id="OrderWithItems"&gt;</code> 里用 <code>&lt;collection property="items" column="id" select="selectItemsByOrderId"/&gt;</code>，列表每页 20 条却发出 21 条 SQL。请改写为两次查询，并说明为什么不能简单改成 <code>LEFT JOIN t_order_item ... LIMIT 20</code>。</div>
+<div class="answer"><strong>参考答案：</strong>第一步，<code>search</code> 只查 <code>t_order</code> 的分页结果（<code>LIMIT #{offset}, #{size}</code>，不带 JOIN，分页行数就是订单数）。第二步，收集本页 20 个 <code>orderId</code>，用一次 <code>selectItemsByOrderIds</code>（<code>WHERE order_id IN (...)</code>）取回全部明细，再在内存按 <code>orderId</code> 分组塞进 VO。总 SQL 数固定为 2 条，不随页大小增长；关联查询还能改成按 <code>@Param("orderIds")</code> 判空短路（空集合直接返回空列表，不执行 SQL）。
+<pre><code>public List&lt;OrderVO&gt; pageWithItems(OrderQuery q) {
+    List&lt;OrderDO&gt; orders = orderMapper.search(q);            // 第 1 条 SQL：已分页
+    if (orders.isEmpty()) return List.of();
+    List&lt;Long&gt; orderIds = orders.stream().map(OrderDO::getId).toList();
+    // 第 2 条 SQL：一次 IN 取回本页全部明细
+    Map&lt;Long, List&lt;OrderItemDO&gt;&gt; itemsByOrder = orderMapper.selectItemsByOrderIds(orderIds).stream()
+            .collect(Collectors.groupingBy(OrderItemDO::getOrderId));
+    return orders.stream()
+            .map(o -&gt; OrderConverter.toVO(o, itemsByOrder.getOrDefault(o.getId(), List.of())))
+            .toList();
+}</code></pre>
+不能简单改成 <code>LEFT JOIN</code> 的原因：一对多 JOIN 会把 20 条订单炸成「订单 × 明细」的结果行，一笔订单有 5 条明细就占 5 行，<code>LIMIT 20</code> 截断的是 JOIN 后的行——可能只拿到 4 笔订单，分页总数与页数全错；要修正必须先在子查询里分页再 JOIN，这时其实已经是两次查询。此外 JOIN 查回的宽行会放大网络传输与内存占用。若详情页只有一条主记录（不存在分页截断），JOIN + <code>&lt;collection&gt;</code> 一次查回是可以的；或者 <code>search</code> 用的 MyBatis 分页插件处理 count 时，也会因为 JOIN 让 count 变复杂变慢。</div>
+
+<h2 id="check">八、自检：你能用自己的话解释吗</h2>
+<ul>
+  <li>Mapper 接口没有实现类，为什么 <code>@Autowired OrderQueryMapper</code> 能注入成功？调用 <code>search()</code> 时 MyBatis 是怎样一步步走到 JDBC 的？</li>
+  <li><code>#{}</code> 与 <code>${}</code> 在生成 SQL 的哪个阶段分道扬镳？为什么 <code>ORDER BY #{sort}</code> 排不了序，而 <code>ORDER BY ${sort}</code> 又危险，正确做法是什么？</li>
+  <li>OGNL 里 <code>status != ''</code> 为什么会让 0 被过滤掉？空集合 <code>&lt;foreach&gt;</code> 为什么会生成 <code>IN ()</code>，该在 XML 和 Java 层分别怎么防？</li>
+  <li>N+1 的两种来源是什么？为什么列表页不推荐用 JOIN + collection 一次查回，也不推荐嵌套 select？两次查询方案为什么能同时解决 SQL 数量和分页正确性？</li>
+  <li>批量插入 1 万行为什么要分批而不是一批？<code>useGeneratedKeys</code> 配合 <code>@Param("list")</code> 的作用是什么？MyBatis 二级缓存为什么通常建议关闭？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>这一章把「Spring 服务如何安全、高效地访问数据库」补齐了：请求经 Controller、Service 进入 Mapper，动态 SQL 生成带占位符的 PreparedStatement，结果再映射回 DO。但每次请求都打数据库，QPS 一上来数据库仍是瓶颈。</p>
+<p>翻到下一本 <a href="./07-Redis缓存与分布式锁.html">07 · Redis 缓存与分布式锁</a>：把本章列表查询的结果缓存在 Redis 里，要面对缓存穿透、击穿、雪崩与数据库一致性；用 Redis 做分布式锁，要面对超时、重入、误删与主从切换。若对本章 <code>EXPLAIN</code> 中出现的索引与回表还不熟，可回到 <a href="./05-数据库与SQL优化.html">05 · 数据库设计与 SQL 优化</a>。</p>
+
+<footer>后端架构师学习手册 · 06/25 · MyBatis 与动态 SQL</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>05 · RAG 知识库与检索工程｜智能体架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">AGENT ARCHITECT · 05</span>
+  <h1>RAG 知识库与检索工程</h1>
+  <p class="lead">「答案明明在手册第 12 页，为什么一问模型就说不知道？」——文档切分把表格劈成两半、只用向量检索漏掉精确编号、入库后改了文档却没更新索引、检索到的片段没带来源导致无法溯源、把权限不同的文档混在一个库里造成越权泄露。RAG 的难点不在「拼一段 prompt」，而在<strong>数据入库质量、检索召回与重排、权限隔离、引用溯源与持续评测</strong>。承接 Agent-W5 的基础，这一章讲生产级 RAG 工程。</p>
+  <div class="pills">
+    <span class="pill pi">前置：Agent-W5 向量库与 RAG · 后端 22 搜索引擎</span>
+    <span class="pill pg">产出：能设计可溯源的混合检索知识库</span>
+    <span class="pill pa">关键词：切分 · 混合检索 · 重排 · 引用溯源 · 增量入库</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>「知识库建好了，答案还是不准」</h4>
+  <p>企业把 2000 份 PDF/Word 灌进向量库，上线后准确率只有 60%：表格和代码块被按固定 500 字硬切，语义断裂；用户搜「错误码 E1024」这种精确词，纯向量检索召回一堆相似但不含 E1024 的段落；文档更新后旧片段还在，新旧答案打架；更严重的是，不同部门的文档混在一个索引，普通员工能通过问答拿到 HR 的薪资表，因为检索阶段没做权限过滤。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>按文档结构切分（标题/表格/代码保留完整），保证元数据与来源可追溯。</li>
+  <li>设计向量 + 关键词混合检索与重排，兼顾语义与精确匹配。</li>
+  <li>在检索阶段强制权限过滤，避免跨部门越权泄露。</li>
+  <li>实现增量入库、版本管理与检索效果诊断闭环。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：RAG 是「带引用和权限的开卷考试」</h2>
+<div class="model">
+  <p>把 RAG 想成<strong>开卷考试</strong>：先联网/入库把资料整理成「带页码和章节的索引卡」（切分 + 向量/关键词索引），考试时先按题目翻资料（检索），把最相关的几张卡放桌上（重排 TopK），再让模型只依据这些卡作答并注明出处（引用溯源）。两个常被忽略的约束：<strong>考生只能看有权看的资料（权限过滤）</strong>，<strong>资料改版要同步换卡（增量更新与版本）</strong>。检索质量决定了答案质量的上限，模型再强也救不回没检索到的片段。</p>
+  <pre>RAG 全链路
+
+  文档源(PDF/Word/网页/DB) ──解析──▶ 结构化文本(保留标题/表格/代码)
+        │                                   │
+        └── 元数据：doc_id, version, tenant, acl, title, section, page ──┐
+                                            │                            │
+                               按结构切分(不硬切表格)                     │
+                                            ▼                            │
+                          ┌─────────────────┴──────────────────┐         │
+                          ▼                                    ▼         │
+                    向量索引(语义)                       关键词索引(精确)  │
+                          └────────── 混合检索 ◀───────────────┘         │
+                                  │ 强制按 acl/tenant 过滤 ◀──────────────┘
+                                  ▼
+                          重排 Rerank(TopK) ──▶ 带来源片段
+                                  ▼
+                       模型生成 + 引用标注 [doc#page] + 拒答策略
+                                  ▼
+                     评测集回收：召回率/忠实度/引用正确率(见 06)</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>切分决定召回上限</h4><p>按标题层级与语义边界切分，表格/代码块整块保留，片段带 title/section 上下文；重叠窗口避免跨片段语义断裂。固定字数硬切是最常见的准确率杀手。</p></div>
+  <div class="mini"><h4>混合检索 &gt; 单一向量</h4><p>向量擅长语义（「怎么退款」），关键词/BM25 擅长精确词（错误码、型号、法条编号）；二者融合后重排，兼顾召回与精度。</p></div>
+  <div class="mini"><h4>权限在检索层强制</h4><p>每个片段带 acl/tenant 元数据，检索时由服务端按当前用户权限注入过滤条件；绝不能「先检索再靠模型自觉不回答」。</p></div>
+  <div class="mini"><h4>引用溯源与拒答</h4><p>要求模型输出引用片段 ID，无可靠依据时明确拒答或转人工，减少幻觉；引用可点击回原文，方便人工核验。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.1 结构化切分与带元数据入库</h3>
+<pre><code>from dataclasses import dataclass
+
+@dataclass
+class Chunk:
+    text: str
+    doc_id: str
+    version: int
+    title: str
+    section: str
+    page: int
+    acl: list[str]          # 可访问的角色/部门，检索时强制过滤
+
+def split_document(doc, max_chars=800, overlap=120):
+    chunks = []
+    for sec in doc.sections:                  # 按标题层级切，不按固定字数硬切
+        if sec.kind == "table" or sec.kind == "code":
+            chunks.append((sec.full_text, sec))   # 表格/代码块整块保留
+        else:
+            for piece in sliding_window(sec.text, max_chars, overlap, boundary="sentence"):
+                chunks.append((f"【{doc.title} / {sec.title}】\n" + piece, sec))
+    return [Chunk(text, doc.id, doc.version, doc.title, sec.title, sec.page, doc.acl)
+            for text, sec in chunks]
+
+def upsert(chunks):
+    for c in chunks:
+        key = f"{c.doc_id}:v{c.version}:{hash(c.text)}"
+        vec = embed(c.text)
+        vector_db.upsert(id=key, vector=vec, text=c.text,
+                         metadata={"doc_id": c.doc_id, "version": c.version, "title": c.title,
+                                   "section": c.section, "page": c.page, "acl": c.acl})
+        keyword_db.index(key, c.text)         # 同时进关键词索引
+        # 新版本入库成功后，标记旧版本待删除（保留至切换完成，保证可回滚）</code></pre>
+<table>
+  <tr><th>设计点</th><th>价值</th><th>注意</th></tr>
+  <tr><td>按结构切分</td><td>表格/代码完整，语义不撕裂</td><td>超长表格需按行分块并重复表头</td></tr>
+  <tr><td>片段带标题上下文</td><td>片段单独看也知道来自哪篇哪节</td><td>标题占 token，长度要平衡</td></tr>
+  <tr><td>元数据含版本与 acl</td><td>支持过滤、增量更新与溯源</td><td>acl 必须由权威系统同步，不能手填</td></tr>
+  <tr><td>doc_id + version 键</td><td>新旧版并存、原子切换、可回滚</td><td>切换后清理旧版本，避免重复召回</td></tr>
+</table>
+
+<h3>3.2 带权限过滤的混合检索与重排</h3>
+<pre><code>async def retrieve(question: str, user_acl: list[str], top_k=5):
+    # 权限由服务端从会话/权限系统解析，绝不使用前端传入的 acl
+    acl_filter = {"acl": {"$in": user_acl}}
+    vec_hits = await vector_db.search(embed(question), filter=acl_filter, limit=20)
+    kw_hits  = await keyword_db.search(question, filter=acl_filter, limit=20)
+    merged = reciprocal_rank_fusion(vec_hits, kw_hits, top=20)      # RRF 融合
+    reranked = await reranker.rerank(question, merged, top_k=top_k) # 交叉编码器重排
+    return [{"id": h.id, "text": h.text, "source": f"{h.title}#{h.page}"} for h in reranked]
+
+async def answer(question, user_acl, ctx):
+    hits = await retrieve(question, user_acl)
+    if not hits or hits[0].score &lt; THRESHOLD:
+        return "未找到足够依据，建议转人工或补充资料。"      # 拒答，避免幻觉
+    prompt = build_prompt(question, hits)                     # 要求标注 [id]
+    text = await gw.invoke([{"role": "user", "content": prompt}], ctx=ctx)
+    return attach_citations(text, hits)                       # 校验引用 ID 真实存在</code></pre>
+<p>混合检索常用 RRF（倒数排名融合）合并两路结果，无需调齐分数尺度；再用重排模型精排 TopK。重排比单纯加大 TopK 更划算：先宽召回、再精排序，兼顾召回率与上下文 token 成本。</p>
+
+<h3>3.3 增量更新与一致性</h3>
+<pre><code># 思路：业务库/文档系统变更 → Outbox/CDC → 入库消费者(幂等) → 索引更新
+# 1) 文档更新发 DOC_CHANGED 事件(doc_id, version)
+# 2) 消费者重新切分并写入新版本片段，成功后原子切换「当前版本」指针
+# 3) 删除旧版本片段，记录入库积压与失败死信
+# 4) 定时对账：比对源文档数量/版本与索引，发现缺失自动补灌</code></pre>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：精确编号查不到</h4>
+  <p><span class="stage">现象</span>问「错误码 E1024 怎么处理」，模型答非所问，明明文档里有 E1024。</p>
+  <p><span class="stage">原因</span>只用向量检索，语义相似但不含精确编号的段落排在前面，E1024 因占比小被稀释；且切分可能把编号与解释拆开。</p>
+  <p><span class="stage">修复</span>引入关键词/BM25 混合检索与 RRF 融合，重排精排；表格/错误码清单整块切分不拆行；用「含 E1024 的问答」加入评测集验证召回率。</p>
+</div>
+<div class="debug">
+  <h4>现场二：普通用户通过问答看到薪资表</h4>
+  <p><span class="stage">现象</span>员工问「薪资标准是什么」，答案里出现了 HR 部门的机密表内容。</p>
+  <p><span class="stage">原因</span>所有文档混入一个索引，检索阶段没按用户权限过滤，只靠 prompt 里写「不要泄露机密」，被绕过。</p>
+  <p><span class="stage">修复</span>每个片段带 acl 元数据，检索时由服务端从权威权限系统解析用户权限并强制注入过滤条件；用越权负向测试覆盖「无权用户提问」场景；敏感文档物理隔离索引并审计检索日志（见 07）。</p>
+</div>
+<div class="debug">
+  <h4>现场三：文档改了，答案还是旧的</h4>
+  <p><span class="stage">现象</span>制度已更新，问答仍引用旧版条款，且新旧答案随机出现。</p>
+  <p><span class="stage">原因</span>重新上传文档时旧片段没删除，同一问题同时召回新旧版本。</p>
+  <p><span class="stage">修复</span>用 <code>doc_id + version</code> 管理片段，新版本入库成功后原子切换当前版本指针并删除旧版本；保障增量同步（Outbox/CDC）与定时对账；回答中展示文档版本与更新时间，便于人工核验。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">切分 Chunking</span></td><td>语义断裂、表格损坏、召回差</td><td>入库前</td><td>固定字数硬切最省事也最伤准确率</td></tr>
+<tr><td><span class="term">混合检索</span></td><td>精确编号/术语查不到</td><td>检索阶段</td><td>以为向量检索万能</td></tr>
+<tr><td><span class="term">RRF / 重排</span></td><td>召回与精度难以兼顾</td><td>融合与精排</td><td>把两路分数直接相加（尺度不一致）</td></tr>
+<tr><td><span class="term">引用溯源</span></td><td>幻觉无从核验</td><td>生成阶段</td><td>只让模型「尽量标注」而不校验 ID 存在性</td></tr>
+<tr><td><span class="term">检索权限过滤</span></td><td>跨部门越权泄露</td><td>检索阶段强制</td><td>靠 prompt 约束「别泄露」</td></tr>
+<tr><td><span class="term">增量入库 / 版本</span></td><td>新旧答案并存</td><td>文档更新</td><td>重传全量却不删旧片段</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：RAG 的边界与评测</h2>
+<ul>
+  <li><strong>检索质量是上限</strong>：先把「正确片段能否被召回」作为独立指标（Recall@K）度量，再谈生成质量；大部分 RAG 准确率问题出在切分与检索，而非模型。</li>
+  <li><strong>可解释与可运维</strong>：记录每次问答的召回片段、分数、重排结果与引用，支持排障；监控入库积压、索引新鲜度、检索延迟与拒答率。</li>
+  <li><strong>权限与合规</strong>：检索层强制 acl 过滤、越权测试、敏感数据脱敏与保留期；与 <a href="./07-智能体安全审计与成本控制.html">07</a> 和后端 19 协同。</li>
+  <li><strong>何时不该用 RAG</strong>：数据强结构化且查询条件明确（走 SQL/搜索引擎更准）、需要实时精确数值（走业务接口）、规模很小可直接放上下文。别为「技术栈好看」硬上 RAG。</li>
+  <li><strong>反模式</strong>：固定字数硬切；只用向量；无权限过滤；无版本管理；无评测集凭感觉调 prompt；把检索与生成混成一个黑盒函数。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜切分与检索</strong><p>知识库含产品手册、错误码表、价格表，用户会问「E1024 怎么修」和「A 产品怎么配置」。请设计切分与检索策略。</p></div>
+<div class="answer"><strong>参考答案：</strong>产品手册按标题层级切、段落重叠、片段带标题；错误码表按「一行错误码 + 原因 + 处理」整块切，不拆行；价格表按表行切并重复表头。检索用向量（语义）+ BM25（精确词如 E1024、产品型号）混合，RRF 融合后重排 TopK；片段带来源（文档/章节/页）用于引用。用含精确编号与操作步骤的评测集测 Recall@K 与答案忠实度。</div>
+<div class="exercise"><strong>题 2｜权限</strong><p>多租户 SaaS 的知识库如何保证租户 A 绝不会通过问答看到租户 B 的文档？</p></div>
+<div class="answer"><strong>参考答案：</strong>每个片段元数据带 <code>tenant_id</code>（及细粒度 acl）；检索时服务端从已验签会话解析当前租户与用户权限，强制注入 <code>tenant_id == current</code> 与 acl 过滤条件，绝不接受前端传 tenant_id 或靠 prompt 约束；跨租户检索的负向测试纳入 CI；高风险敏感索引物理隔离并审计每次检索；与后端 19 的租户隔离和对象级授权一致。</div>
+<div class="exercise"><strong>题 3｜新鲜度</strong><p>如何保证文档更新后知识库回答同步更新，且不出现新旧答案并存？</p></div>
+<div class="answer"><strong>参考答案：</strong>文档变更通过 Outbox/CDC 发 <code>DOC_CHANGED(doc_id, version)</code> 事件；消费者幂等重新切分并写入新版本片段，成功后原子切换「当前版本」指针并删除/隐藏旧版本片段；监控入库 Lag 与失败死信并告警；定时对账源文档与索引的版本/数量；回答展示版本与更新时间。切换期间新旧并存窗口要尽量短并可回滚。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>为什么切分质量决定 RAG 召回上限？表格与代码为什么不能按固定字数硬切？</li>
+  <li>向量检索与关键词检索各擅长什么？为什么混合检索 + 重排更有效？</li>
+  <li>为什么权限过滤必须在检索层由服务端强制，而不能靠 prompt 约束？</li>
+  <li>引用溯源和拒答策略各自降低什么风险？</li>
+  <li>如何保证文档更新后不出现新旧答案并存？什么场景不该用 RAG？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>知识库建好后，用评测证明它真的有效：<a href="./06-智能体效果评测与回归.html">06 智能体效果评测与回归</a>；安全与成本见 <a href="./07-智能体安全审计与成本控制.html">07</a>；工具与知识库的协议化集成见 <a href="./08-MCP与工具服务集成.html">08 MCP 与工具服务集成</a>。也可回 <a href="./00-智能体架构师技能地图.html">技能地图</a>。</p>
+
+<footer>智能体架构师学习手册 · 05/09 · RAG 知识库与检索工程</footer>
+</div>
+</body>
+</html>

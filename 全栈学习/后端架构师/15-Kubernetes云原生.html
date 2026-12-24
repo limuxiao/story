@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>15 · Kubernetes 与云原生｜后端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">BACKEND ARCHITECT · 15</span>
+  <h1>Kubernetes 与云原生</h1>
+  <p class="lead">Kubernetes 不是把 <code>docker run</code> 换成 <code>kubectl</code>，而是把「期望状态」交给一组控制器持续对账。一个标签写错，Service 的后端列表就是空的；一个内存 limit 写小，Pod 会以 137 反复 OOMKilled；一个环境变量改了不重启，旧配置会一直留在进程里。</p>
+  <div class="pills">
+    <span class="pill pi">声明式与控制器</span>
+    <span class="pill pg">探针与资源</span>
+    <span class="pill pa">Service / Ingress</span>
+    <span class="pill pi">排障闭环</span>
+  </div>
+  <nav>
+    <a href="#problem">问题现场</a>
+    <a href="#model">心智模型</a>
+    <a href="#walk">从零跑通</a>
+    <a href="#debug">失败现场</a>
+    <a href="#terms">名词对照</a>
+    <a href="#architect">架构师视角</a>
+    <a href="#exercise">练习</a>
+    <a href="#check">自检</a>
+    <a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>20:00 发布后：Pod 是 Running，流量却进不来</h4>
+  <p><code>order-api</code> 在 <code>shop</code> 命名空间有 3 个副本，Deployment 的 Pod 标签是 <code>app.kubernetes.io/name: order-api</code>，Service 的 selector 还是旧版的 <code>app: order-api</code>。新镜像启动参数写死 <code>-Xmx768m</code>，Deployment 的 memory limit 也是 768Mi；readiness 路径写成 <code>/actuator/health/ready</code>，应用实际暴露的是 <code>/actuator/health/readiness</code>。</p>
+  <p>发布 3 分钟后：<code>kubectl get deploy order-api</code> 显示 <code>2/3 READY</code>，一个 Pod <code>0/1 Running</code>、RESTARTS 4；Ingress 返回 503；<code>kubectl get endpointslices -l kubernetes.io/service-name=order-api</code> 没有任何后端地址；<code>kubectl describe pod</code> 里同时出现 <code>Readiness probe failed: HTTP probe failed with statuscode: 404</code> 和 <code>Last State: Terminated, Reason: OOMKilled, Exit Code: 137</code>；<code>kubectl get hpa</code> 的指标列显示 <code>&lt;unknown&gt;/60%</code>，因为集群没装 metrics-server。</p>
+  <p><strong>学完这一章，你应该能做到：</strong>画出 apiserver、etcd、scheduler、controller-manager、kubelet、kube-proxy 的职责链；独立写出 Deployment、Service、Ingress、探针、HPA、PDB 的可用清单；面对 CrashLoopBackOff、Service 选不到 Pod、OOMKilled、配置改了不生效，按 <code>get → describe → logs → events → endpointslices</code> 的顺序定位，而不是重启碰运气；用 requests/limits、QoS、命名空间配额和容量估算做运行底座取舍。</p>
+</div>
+
+<h2 id="model">二、心智模型</h2>
+<div class="model">
+  <p><strong>把 Kubernetes 想成一个有账本、不断对账的港口。</strong>你只提交期望状态：几艘船、装什么货、靠哪个泊位。API Server 是唯一登记窗口，etcd 是账本，Scheduler 分配泊位，Controller Manager 是不停对账的工头，kubelet 是船上的大副，kube-proxy 是码头指示牌。写 <code>replicas: 3</code> 不是启动 3 个容器，而是在账本上记下「要有 3 个 Pod」，控制器一轮轮把现实拉回这个数字。</p>
+<pre><code>kubectl apply -f k8s/  ──▶  API Server（鉴权、校验、唯一写入口）
+                                  │ 写
+                                  ▼
+                                etcd（集群状态账本）
+                                  ▲ watch
+        ┌─────────────────────────┼─────────────────────────┐
+        │                         │                         │
+   Scheduler              Controller Manager            kubelet（每个节点）
+   选节点、写 nodeName      发现副本不足 → 创建 Pod       拉起容器、执行探针
+        │                         │                         │
+        └──────────────▶ Pod 对象 ◀────────────────────────┘
+                             │ 只有 Ready 才进入
+                             ▼
+   Service(selector) ──▶ EndpointSlice ──▶ kube-proxy / Ingress ──▶ 流量</code></pre>
+  <p><strong>apply 成功只代表账本写入。</strong>API Server 校验 YAML、写入 etcd 后立即返回；Pod 还没调度、镜像还没拉、端口还没监听。ReplicaSet 控制器按模板创建/删除 Pod，Scheduler 只给未绑定的 Pod 选节点并写回 <code>nodeName</code>，kubelet 启动容器、执行探针、上报状态。任一环失败，实际状态就会持续偏离期望，控制器不断重试，直到修正配置或资源耗尽。</p>
+  <p><strong>对象关系是一条链。</strong>Deployment 管滚动更新和历史 revision，ReplicaSet 管某一版本的副本数，Pod 是最小调度单元，别直接改 Pod。Service 按 selector 选 Pod，EndpointSlice 只放 Ready 的 Pod IP；Ingress 是七层入口，把域名/路径转给 Service，依赖已安装的 Ingress Controller。ConfigMap/Secret 注入配置，Job/CronJob 跑一次性或定时任务，HPA 调副本，PDB 限制自愿驱逐。</p>
+  <p><strong>三个探针 + 两个资源数字决定生死。</strong>startupProbe 保护慢启动，成功后 liveness/readiness 才生效；readiness 失败只摘流量，liveness 失败会重启容器。liveness 不能查数据库，否则数据库一抖所有副本同时重启。requests 是调度预留，也是 HPA 利用率的分母；limits 由 cgroup 强制执行：CPU 超限节流，内存超限 OOMKill。requests=limits 是 Guaranteed，都空是 BestEffort，驱逐时最先出局。</p>
+  <p><strong>HPA 是比例控制器，PDB 只防自愿中断。</strong>HPA 的核心公式是 <code>期望副本 = ceil(当前副本 × 当前指标 / 目标值)</code>，例如 3 个副本、CPU 利用率 80%、目标 60%，就需要约 4 个副本；但前提是 Pod 设置了 CPU requests，且集群有 metrics-server 或自定义指标适配器。PDB 只约束 drain、升级这类自愿驱逐；节点突然断电、Deployment 回滚都不受它保护。</p>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<p>下面把 <code>order-api</code> 部署到 <code>shop</code> 命名空间。前置条件：集群已安装 CNI 和 ingress-nginx，镜像已推到 <code>registry.example.com</code>，应用开启 Actuator 健康端点并支持优雅停机。先创建配置和密钥；生产中 Secret 应由 Sealed Secrets、External Secrets 或密钥管理服务生成，下面的 <code>--from-literal</code> 只用于本地练习。</p>
+
+<h3>1. 配置与密钥</h3>
+<pre><code>kubectl create namespace shop
+kubectl -n shop create configmap order-api-config \
+  --from-literal=SPRING_PROFILES_ACTIVE=prod \
+  --from-literal=SPRING_DATASOURCE_USERNAME=order \
+  --from-literal=SPRING_RABBITMQ_HOST=rabbitmq.shop.svc.cluster.local \
+  --from-literal=SPRING_RABBITMQ_PORT=5672 \
+  --from-literal=SPRING_RABBITMQ_USERNAME=order \
+  --from-literal=MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED=true \
+  --from-literal=SERVER_SHUTDOWN=graceful \
+  --from-literal=SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN=20s \
+  --from-literal=SPRING_DATASOURCE_URL='jdbc:mysql://mysql.shop.svc.cluster.local:3306/orderdb?useUnicode=true&amp;characterEncoding=utf8&amp;serverTimezone=Asia/Shanghai'
+kubectl -n shop create secret generic order-api-secret \
+  --from-literal=SPRING_DATASOURCE_PASSWORD='change-me' \
+  --from-literal=SPRING_RABBITMQ_PASSWORD='change-me'</code></pre>
+
+<h3>2. Deployment：副本、滚动、探针、资源、安全上下文</h3>
+<pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-api
+  namespace: shop
+spec:
+  replicas: 3
+  progressDeadlineSeconds: 180
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: order-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: order-api
+        app.kubernetes.io/version: "1.5.0"
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: order-api
+          image: registry.example.com/order/order-api:1.5.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: order-api-config
+            - secretRef:
+                name: order-api-secret
+          env:
+            - name: JAVA_OPTS
+              value: "-XX:MaxRAMPercentage=65.0 -XX:+UseG1GC"
+          resources:
+            requests:
+              cpu: 500m
+              memory: 768Mi
+            limits:
+              cpu: "2"
+              memory: 1Gi
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep 5"]
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}</code></pre>
+
+<h3>3. Service、Ingress、HPA、PDB</h3>
+<pre><code># k8s/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: order-api
+  namespace: shop
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: order-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# k8s/ingress.yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: order-api
+  namespace: shop
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "30"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: ["api.example.com"]
+      secretName: api-example-tls
+  rules:
+    - host: api.example.com
+      http:
+        paths:
+          - path: /orders
+            pathType: Prefix
+            backend:
+              service:
+                name: order-api
+                port:
+                  number: 80
+---
+# k8s/hpa.yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: order-api
+  namespace: shop
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: order-api
+  minReplicas: 3
+  maxReplicas: 12
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60
+---
+# k8s/pdb.yaml
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: order-api
+  namespace: shop
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: order-api</code></pre>
+
+<h3>4. 部署与五条排查主线</h3>
+<pre><code>kubectl apply -f k8s/
+kubectl -n shop rollout status deployment/order-api --timeout=180s
+kubectl -n shop get pods -o wide --show-labels
+kubectl -n shop get endpointslices -l kubernetes.io/service-name=order-api
+kubectl -n shop describe pod -l app.kubernetes.io/name=order-api
+kubectl -n shop logs -l app.kubernetes.io/name=order-api --all-containers --tail=100 --timestamps
+kubectl -n shop get events --sort-by=.lastTimestamp | tail -20
+kubectl -n shop get hpa order-api
+kubectl -n shop top pods
+kubectl -n shop rollout history deployment/order-api
+kubectl -n shop rollout undo deployment/order-api --to-revision=3
+kubectl -n shop port-forward svc/order-api 8080:80</code></pre>
+
+<h3>5. 逐块拆解</h3>
+<table>
+<tr><th>代码/命令</th><th>为什么这么写</th><th>不这么写会怎样</th></tr>
+<tr><td><code>apiVersion / kind / metadata.namespace</code></td><td>明确对象所属 API 组、类型和命名空间；不同版本字段不同（如 Ingress 的 networking.k8s.io/v1）。</td><td>写错 apiVersion 会 apply 失败；漏写 namespace 全部落进 default，和别的环境混在一起，配额与权限也失效。</td></tr>
+<tr><td><code>replicas: 3</code> + <code>strategy: maxSurge 1 / maxUnavailable 0</code></td><td>滚动时始终保留 3 个可用副本，最多多起 1 个新 Pod；升级先扩容再缩容。</td><td>默认 25% 的 maxUnavailable 在大副本数下可能一次摘掉多个实例；maxUnavailable 设大时容量直接掉一截。</td></tr>
+<tr><td><code>selector.matchLabels</code> 与 <code>template.metadata.labels</code></td><td>Deployment 用 selector 找到自己的 Pod；模板标签必须匹配 selector，否则 API 拒绝或控制器管理错对象。</td><td>selector 改了但模板没改，apply 报 <code>selector does not match template labels</code>；硬删重建会造成发布中断。</td></tr>
+<tr><td><code>image: ...:1.5.0</code> + <code>imagePullPolicy: IfNotPresent</code></td><td>不可变 tag 让模板每次变更都触发滚动，节点已有同 tag 就直接用。</td><td>用 <code>latest</code> 时 tag 变了模板没变，可能不触发 Pod 重建；不同节点拉到不同 digest，版本不可控。</td></tr>
+<tr><td><code>ports: name http / containerPort 8080</code> 与 Service 的 <code>targetPort: http</code></td><td>用命名端口解耦：Service 不关心后端容器实际端口号，只按名字找。</td><td>Service 的 targetPort 写错或指向不存在的端口名，EndpointSlice 有 IP 但连接被拒，表现为 502/503。</td></tr>
+<tr><td><code>envFrom</code> 引用 ConfigMap 与 Secret</td><td>把非敏感配置和敏感值分开管理；环境变量在容器启动时注入。</td><td>把密码放进 ConfigMap 等于公开；把配置写进镜像，每改一个参数就要重打镜像；改了 ConfigMap 不重启，进程里还是旧值。</td></tr>
+<tr><td><code>JAVA_OPTS: -XX:MaxRAMPercentage=65.0</code> + <code>requests 768Mi / limits 1Gi</code></td><td>JVM 按 cgroup limit 的 65% 设堆（约 665Mi），给 Metaspace、线程栈、直接内存留余量；requests 让调度器预留 768Mi。</td><td>写死 <code>-Xmx</code> 等于或大于 limit，堆之外的内存一涨就 OOMKilled；只设 limits 不设 requests，调度器可能把内存压力集中到同一节点。</td></tr>
+<tr><td><code>startupProbe / readinessProbe / livenessProbe</code></td><td>startup 给冷启动最多 120 秒（5×24）；readiness 失败摘流量不重启；liveness 只在进程僵死时重启。</td><td>没有 startup，慢启动应用会被 liveness 反复杀死；没有 readiness，新 Pod 未就绪就接流量；liveness 查数据库会让数据库故障放大成全副本重启。</td></tr>
+<tr><td><code>preStop: sleep 5</code> + <code>terminationGracePeriodSeconds: 30</code></td><td>Pod 被删除时先从 EndpointSlice 摘除，再等 kube-proxy/Ingress 规则更新；sleep 5 秒避免优雅停机期间新请求仍打进来，30 秒覆盖 sleep + 应用优雅关闭。</td><td>收到 SIGTERM 立刻退出，Ingress 还没感知，正在处理的请求被断开，发布或缩容时出现 502。</td></tr>
+<tr><td><code>securityContext</code> + <code>tmpfs/emptyDir /tmp</code></td><td>强制非 root、禁止提权、根文件系统只读、去掉所有 capabilities；需要写的临时目录用 emptyDir 放开。</td><td>以 root、可写根文件系统运行，容器内应用被攻破后更容易落地文件、利用 capabilities 或修改自身镜像内容。</td></tr>
+<tr><td>Service 的 <code>selector</code> 与 <code>port 80 / targetPort http</code></td><td>为 Pod 提供稳定的 ClusterIP 和 DNS 名；selector 必须与 Pod 标签完全匹配，只转发到 Ready 的 Pod。</td><td>selector 写成旧标签（如 <code>app: order-api</code>）而 Pod 标签是 <code>app.kubernetes.io/name</code>，EndpointSlice 为空，Service 直接 503。</td></tr>
+<tr><td>Ingress 的 <code>ingressClassName / host / path / tls</code></td><td>由 ingress-nginx 这类控制器把七层路由和证书配好，再把请求转给 Service；<code>Prefix</code> 匹配 <code>/orders</code> 及其子路径。</td><td>没有对应 Ingress Controller 或 class 写错，Ingress 没有地址；host、path 或 TLS Secret 名写错，请求 404/证书错误；把 Ingress 当 Service 用，忘了后端必须是 Service。</td></tr>
+<tr><td>HPA 的 <code>scaleTargetRef / min 3 / max 12 / Utilization 60</code></td><td>按 CPU 利用率相对 requests 的比例扩缩；<code>scaleDown.stabilizationWindowSeconds: 300</code> 防止流量抖动导致副本频繁抖动。</td><td>没装 metrics-server 时指标显示 unknown，HPA 不工作；requests 设得离谱，利用率分母错了，扩缩完全失真；不设行为策略会在流量尖刺时反复抖动。</td></tr>
+<tr><td>PDB 的 <code>minAvailable: 2</code> 与同 selector</td><td>节点 drain 或自愿驱逐时至少保留 2 个 Ready 副本，避免维护操作把服务打空。</td><td>没有 PDB，集群升级/drain 可能一次赶走多个副本；PDB selector 写错则形同虚设；它挡不住节点宕机、OOM 或强制删除。</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场 1｜Pod 反复 CrashLoopBackOff，业务日志却一切正常</h4>
+  <p><span class="stage">现象</span><code>kubectl get pods</code> 显示 <code>CrashLoopBackOff</code>、RESTARTS 7；<code>kubectl logs --previous</code> 只有 Spring Boot 启动横幅，没有异常堆栈；<code>kubectl describe pod</code> 的 Events 里有 <code>Liveness probe failed: ... connect: connection refused</code> 和 <code>Container order-api failed liveness probe, will be restarted</code>。</p>
+  <p><span class="stage">原因</span>应用冷启动需要约 40 秒，而 livenessProbe 配了 <code>initialDelaySeconds: 10</code>、<code>periodSeconds: 5</code>、<code>failureThreshold: 3</code>：kubelet 从第 10 秒开始探活，到约 25 秒连续失败 3 次就杀掉容器，随后无限循环。日志里的启动过程每次都在同一个位置重启，看起来像「应用自己挂了」，实际是探针杀了它。</p>
+  <p><span class="stage">修复</span>给慢启动加 startupProbe，成功后 liveness 才接管；liveness 只检查进程自身，不检查数据库；readiness 单独判断是否可以接流量：</p>
+<pre><code>startupProbe:
+  httpGet:
+    path: /actuator/health/liveness
+    port: http
+  periodSeconds: 5
+  failureThreshold: 24       # 最多等 120 秒完成启动
+readinessProbe:
+  httpGet:
+    path: /actuator/health/readiness
+    port: http
+  periodSeconds: 5
+  failureThreshold: 2
+livenessProbe:
+  httpGet:
+    path: /actuator/health/liveness
+    port: http
+  periodSeconds: 10
+  failureThreshold: 3</code></pre>
+  <p>修复后若仍重启，先看 <code>describe</code> 的 Events 和退出码：143 多为 SIGTERM，137 可能是 OOMKilled 或强杀；不要只看业务日志就断言「应用没问题」。</p>
+</div>
+<div class="debug">
+  <h4>现场 2｜Pod 都是 Running，Service 却选不到任何后端</h4>
+  <p><span class="stage">现象</span><code>kubectl get pods --show-labels</code> 显示 3 个 Pod 都 Running 1/1，标签是 <code>app.kubernetes.io/name=order-api</code>；<code>kubectl get svc order-api -o yaml</code> 里的 selector 是 <code>app: order-api</code>；<code>kubectl get endpointslices -l kubernetes.io/service-name=order-api</code> 没有 ENDPOINTS；Ingress 访问 <code>/orders</code> 返回 503。</p>
+  <p><span class="stage">原因</span>Service 通过标签选择 Pod，selector 与 Pod labels 没有交集就不会产生任何 Endpoint；EndpointSlice 只收 Ready 的 Pod，所以即使标签匹配，readiness 失败也会让它为空。这里是典型的 selector 沿用旧标签，和探针无关。另外，Service 的 <code>targetPort</code> 写错时 Endpoint 有地址但连接被拒，表现是 502/connection refused，不是 503 no endpoints。</p>
+  <p><span class="stage">修复</span>让 selector 与 Pod 模板标签一致，改完立刻验证 EndpointSlice：</p>
+<pre><code>apiVersion: v1
+kind: Service
+metadata:
+  name: order-api
+  namespace: shop
+spec:
+  selector:
+    app.kubernetes.io/name: order-api   # 必须与 Pod 模板标签一致
+  ports:
+    - name: http
+      port: 80
+      targetPort: http                  # 对应容器端口名 http
+
+# 验证链路：Pod 标签 → Service selector → EndpointSlice → 端口
+kubectl -n shop get pods --show-labels
+kubectl -n shop get svc order-api -o wide
+kubectl -n shop get endpointslices -l kubernetes.io/service-name=order-api -o wide
+kubectl -n shop describe endpointslices -l kubernetes.io/service-name=order-api</code></pre>
+  <p>如果 EndpointSlice 已有地址但请求仍失败，再查 <code>targetPort</code> 和容器内监听地址；如果为空，先查 selector，再查 readiness，不要直接重启 Service。</p>
+</div>
+<div class="debug">
+  <h4>现场 3｜Pod 突然被杀，Exit Code 137，日志里没有堆栈</h4>
+  <p><span class="stage">现象</span>流量上来后 Pod 随机重启，<code>kubectl describe pod</code> 的 Last State 显示 <code>Terminated, Reason: OOMKilled, Exit Code: 137</code>；<code>kubectl top pod</code> 显示内存接近 limit，但业务日志没有 OutOfMemoryError；Deployment 里写着 memory limit 768Mi，镜像环境里是 <code>JAVA_OPTS="-Xmx768m"</code>。</p>
+  <p><span class="stage">原因</span>cgroup 统计的是容器所有进程的 RSS，不只是 JVM 堆。<code>-Xmx768m</code> 已经把堆上限顶到 768Mi，再加上 Metaspace、Code Cache、线程栈、直接内存和 JVM 自身开销，实际 RSS 超过 limit，内核直接 OOMKill，JVM 来不及打印堆栈。即使 requests=limits（Guaranteed QoS）也不能避免，因为 limit 本身就是 768Mi。</p>
+  <p><span class="stage">修复</span>把 JVM 内存预算和容器 limit 对齐：让堆占 limit 的 65% 左右，剩余留给非堆；升到 1Gi 前先用压测和 <code>top</code>/JVM 指标确认实际 RSS，而不是盲目翻倍：</p>
+<pre><code>env:
+  - name: JAVA_OPTS
+    value: "-XX:MaxRAMPercentage=60.0 -XX:+UseG1GC -XX:MaxMetaspaceSize=192m"
+resources:
+  requests:
+    cpu: 500m
+    memory: 768Mi
+  limits:
+    cpu: "2"
+    memory: 1Gi
+
+# 验证：Pod 实际内存、节点事件、历史退出原因
+kubectl -n shop top pod -l app.kubernetes.io/name=order-api
+kubectl -n shop describe pod -l app.kubernetes.io/name=order-api | grep -A6 'Last State'
+kubectl -n shop get pod &lt;pod-name&gt; -o jsonpath='{.status.containerStatuses[0].lastState}'</code></pre>
+  <p>修复后继续观察 GC 后 RSS 和 P99；如果堆够用但 RSS 持续上涨，查线程数、直接内存和 Metaspace 泄漏，不要把 limit 当遮羞布。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td>Pod</td><td>没有最小调度和部署单元；业务容器、sidecar、共享卷和网络没有共同边界。</td><td>每个应用实例都跑在 Pod 里；需要共享 localhost 或文件时把辅助容器放进同一 Pod。</td><td>以为 Pod 等于容器。一个 Pod 可以有一个或多个容器，它们共享网络命名空间和挂载卷，生命周期一致。</td></tr>
+<tr><td>Deployment / ReplicaSet</td><td>手工管理 Pod 副本，挂了不会自愈，发布没有版本历史，回滚只能重新写 YAML。</td><td>无状态服务的副本管理、滚动更新和回滚。</td><td>以为 Deployment 直接管 Pod。它管 ReplicaSet，ReplicaSet 再管 Pod；直接改 Pod 会被控制器覆盖。</td></tr>
+<tr><td>Service / EndpointSlice</td><td>Pod IP 变化后调用方无法稳定寻址；没有统一入口做四层负载均衡。</td><td>为一组 Pod 提供稳定 DNS 和虚拟 IP；Ingress 的后端必须是 Service。</td><td>以为 Service 把流量转发到所有 Pod。它只转发给通过 readiness 的 Pod，selector 不匹配时后端为空；ClusterIP 不能直接 ping。</td></tr>
+<tr><td>Ingress</td><td>每个服务单独买负载均衡或暴露 NodePort，域名、路径、TLS 证书管理分散。</td><td>HTTP/HTTPS 七层路由、按域名/路径分流、TLS 终止；需要先有 Ingress Controller。</td><td>以为创建 Ingress 就有了入口。没有 ingress-nginx 等控制器和正确的 ingressClass，规则不会生效。</td></tr>
+<tr><td>ConfigMap / Secret</td><td>配置写进镜像，改参数要重新构建；密码和普通配置混在一起，权限无法区分。</td><td>环境变量或挂载文件注入非敏感配置；Secret 放密码、token 等敏感值。</td><td>以为 Secret 是加密存储。它默认只是 base64，etcd 未加密或 RBAC 过宽时等同明文；环境变量注入只在启动时读取。</td></tr>
+<tr><td>startup / readiness / liveness 探针</td><td>慢启动被误杀、未就绪接流量、进程僵死没人管；或者所有副本被错误重启。</td><td>启动慢用 startup；接流量前用 readiness；判断进程是否僵死用 liveness。</td><td>把三个探针混用，或者在 liveness 里检查数据库/下游服务。liveness 只该看自身，依赖故障应通过 readiness 摘流量。</td></tr>
+<tr><td>requests / limits / QoS</td><td>调度器不知道 Pod 要多少资源，节点超卖到 OOM；HPA 没有计算利用率的分母。</td><td>所有生产 Pod 都设置 requests，按峰值设 limits；对延迟敏感的服务评估 CPU 节流。</td><td>以为 requests 是实际用量、limits 是建议值。requests 用于调度保证，limits 由 cgroup 强制执行；CPU 超限变慢，内存超限被杀。</td></tr>
+<tr><td>HPA</td><td>流量涨了只能手动改 replicas；缩容不及时浪费成本，扩容太慢丢请求。</td><td>CPU/内存/QPS 等指标随负载变化、且副本可水平扩展的无状态服务。</td><td>以为装了 HPA 就会自动扩容。没 metrics-server、Pod 没 requests、应用是单实例有状态服务时，它要么不动，要么扩容无效。</td></tr>
+<tr><td>PDB</td><td>节点 drain 或集群升级时可能同时驱逐多个副本，服务短暂不可用。</td><td>多副本生产服务在自愿驱逐期间保证最少可用副本数。</td><td>以为 PDB 能防节点宕机或滚动更新。它只约束自愿驱逐，且 selector 写错就不会生效。</td></tr>
+<tr><td>Job / CronJob</td><td>用 Deployment 跑一次性任务，Pod 完成后反复重启；定时任务没有并发和失败重试策略。</td><td>数据迁移、批处理用 Job；定时报表、清理任务用 CronJob，并设置 <code>activeDeadlineSeconds</code>、<code>backoffLimit</code>。</td><td>以为 Job 的 Pod 会自动删。默认保留已完成 Pod 供看日志，需要用 <code>ttlSecondsAfterFinished</code> 清理；CronJob 可能重叠执行。</td></tr>
+<tr><td>污点 / 容忍 / NetworkPolicy</td><td>业务 Pod 被调度到专用或故障节点；命名空间之间任意 Pod 都能互访，横向移动毫无阻挡。</td><td>用 taint 标记专用节点、用 toleration 允许特定 Pod 调度；用 NetworkPolicy 做最小化网络访问控制。</td><td>以为 NetworkPolicy 写完就生效。它依赖 CNI 支持；默认是允许所有流量，必须显式配默认拒绝和放行规则。</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：取舍与容量</h2>
+<h3>取舍 1：多环境隔离，靠命名空间还是靠集群</h3>
+<p>命名空间只是逻辑隔离：同一集群放 dev/staging/prod，用 RBAC、ResourceQuota、LimitRange、NetworkPolicy 划边界，成本最低。但它不是安全边界：节点、内核、网络插件、集群级 CRD 和 webhook 都共享。生产通常单独集群，非生产按团队或环境分 namespace，生产凭证只在受控发布中短暂持有。只有一套集群时，至少把生产放在独立 namespace 和节点池，并设置配额与默认拒绝的网络策略。</p>
+<h3>取舍 2：requests、limits 与 QoS 的密度—稳定性权衡</h3>
+<p>requests 是给调度器的承诺，limits 是内核上限。全部 requests=limits（Guaranteed）最稳，但利用率低、成本高；requests 小、limits 大（Burstable）密度高，代价是突发时互相争抢 CPU，内存则可能被 OOMKill。CPU 可压缩，超限只节流；内存不可压缩，超限直接杀进程，所以内存应按实测 RSS 和压测设，CPU 可以更积极超卖。BestEffort 只适合可丢弃的批处理。HPA 又依赖 requests 算利用率：requests 填 500m、实际只用 100m 时利用率仅 20%，永远不扩容；填 100m 又会被打满，频繁扩缩。requests 是容量模型的一部分，不是随手填的数。</p>
+<h3>取舍 3：网络策略与 Ingress 的复杂度</h3>
+<p>默认 Kubernetes 网络全通，任何 Pod 能访问任何 Pod。按最小权限应配置默认拒绝的 ingress/egress NetworkPolicy，再逐条放行（order-api 只允许 ingress-nginx 访问 8080、访问 mysql 3306 和 rabbitmq 5672）。代价是排障多一层「为什么连不上」，DNS、探针、监控采集都要显式放行。Ingress 只管南北向七层流量；东西向服务调用先用 Service，是否要服务网格要看是否真的需要 mTLS、灰度路由等能力，别因为「上了 K8s」就默认引入 mesh。</p>
+<h3>取舍 4：集群容量与成本估算</h3>
+<p>3 个节点各 16 vCPU / 64GiB，节点预留 4 vCPU / 12GiB，全集群可调度约 36 vCPU / 156GiB。按 CPU requests 使用率 70% 规划为 25.2 vCPU；每个 Pod requests 500m，可放约 50 个（内存 50 × 768Mi ≈ 37.5GiB，不是瓶颈）。但要求任意一台节点故障后仍承载全部副本（N-1）：两台只剩 24 vCPU / 104GiB，70% 为 16.8 vCPU，只能放 33 个。因此稳态应控制在 30 个 Pod 左右，而不是 50 个。order-api HPA 上限 12 副本，requests 共 6 vCPU、limits 共 24 vCPU；N-1 时突发到 limits 恰好顶满两台节点 CPU，其他服务一突发就争抢。经常到这个水位时，先确认 N-1 冗余是否真的必要，再加第四台节点或用 Cluster Autoscaler。</p>
+<p><strong>发布与回滚：</strong>滚动更新配合 <code>maxUnavailable: 0</code>、readiness、<code>progressDeadlineSeconds</code> 与 PDB，坏版本会停在「旧副本仍服务」；<code>rollout undo</code> 只回滚 Pod 模板，不回滚数据库。schema 变更要做 expand-contract：先兼容双版本读写，确认不再回滚后再删旧结构。</p>
+<h3>三个反模式</h3>
+<div class="note danger"><strong>反模式 1：把命名空间当安全边界。</strong>生产、测试、CI 共用一个集群，CI 拿着 cluster-admin kubeconfig，没有 NetworkPolicy；一个被攻破的 PR 就能横向访问所有环境。</div>
+<div class="note danger"><strong>反模式 2：resources 拍脑袋，靠重启治 OOM。</strong>不设 requests 让调度器盲排；内存 limit 太小 OOMKilled 就加一点，直到节点内存耗尽；HPA 指标 unknown 也不查 metrics-server。</div>
+<div class="note danger"><strong>反模式 3：所有负载都塞进 Deployment。</strong>数据库、定时任务、一次性迁移也用 Deployment 跑，没有探针、没有 PDB、没有优雅停机；节点 drain 时服务直接中断，任务 Pod 完成后不断重启。</div>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜滚动更新卡住，但旧版本还能服务</strong> Deployment 有 5 个副本，策略是 <code>maxSurge: 1</code>、<code>maxUnavailable: 0</code>。新版本 readiness 路径写成了 <code>/healthz</code>，应用只提供 <code>/actuator/health/readiness</code>；liveness 路径正确。发布后 <code>kubectl rollout status</code> 最终超时。请描述集群里新旧 ReplicaSet 的状态，说明为什么没有全站中断，并给出排查命令和修复。</div>
+<div class="answer"><strong>参考答案：</strong><p>新 ReplicaSet 会先扩到 1 个新 Pod；这个 Pod 进程能启动，liveness 也通过，但 readiness 一直 404，所以永远不 Ready。因为 maxUnavailable=0，旧 ReplicaSet 不能缩容，于是停在「5 个旧 Pod + 1 个新 Pod」，新 Pod 不接流量，旧版本继续服务，表现为发布卡住而不是宕机。超过 <code>progressDeadlineSeconds</code> 后 Deployment 标记 ProgressDeadlineExceeded，<code>rollout status</code> 返回失败。</p><pre><code># 排查：先看 rollout 与两个 RS 的副本数
+kubectl -n shop rollout status deployment/order-api
+kubectl -n shop get rs -l app.kubernetes.io/name=order-api
+
+# 新 Pod 是 Running 但 READY 0/1，describe 里会看到 readiness 404
+kubectl -n shop describe pod -l app.kubernetes.io/name=order-api | grep -A3 -i readiness
+
+# 修复探测路径（或改应用路由），然后重新触发滚动
+kubectl -n shop patch deployment order-api --type=json \
+  -p='[{"op":"replace","path":"/spec/template/spec/containers/0/readinessProbe/httpGet/path","value":"/actuator/health/readiness"}]'
+
+# 如果已经不想继续，先回滚再改
+kubectl -n shop rollout undo deployment/order-api</code></pre><p>关键点：readiness 只影响是否接流量，所以旧版本保住了可用性；参数 <code>maxUnavailable: 0</code> 把一次坏发布变成「卡住」而不是「中断」，代价是必须有人监控 rollout 并处理卡住。</p></div>
+<div class="exercise"><strong>题 2｜HPA 为什么不扩容</strong> order-api 有 3 个副本，每个容器 CPU requests 为 500m，HPA 目标是平均 CPU 利用率 60%，minReplicas 3、maxReplicas 12。观察到每个 Pod 实际用了 100m，<code>kubectl get hpa</code> 显示 <code>cpu: 20%/60%</code>；后来指标列变成 <code>&lt;unknown&gt;/60%</code>。请解释是否应该扩容、给出计算公式，并列出 <code>&lt;unknown&gt;</code> 的常见原因。</div>
+<div class="answer"><strong>参考答案：</strong><p>HPA 看的是相对 requests 的利用率：<code>100m / 500m = 20%</code>。公式是 <code>desiredReplicas = ceil(currentReplicas × currentMetric / target)</code>，所以 <code>ceil(3 × 20 / 60) = ceil(1) = 1</code>，再被 minReplicas=3 夹住，结果就是 3。它不扩容是正确的，因为每个 Pod 只用了 requests 的 20%。如果每个 Pod 用到 400m（80%），则需要 <code>ceil(3 × 80 / 60) = ceil(4) = 4</code> 个副本。缩容还会受 <code>stabilizationWindowSeconds</code> 影响，不会立刻掉回 3。</p><pre><code>apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: order-api
+  namespace: shop
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: order-api
+  minReplicas: 3
+  maxReplicas: 12
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60
+
+# 查看当前指标、期望副本和 HPA 事件
+kubectl -n shop get hpa order-api
+kubectl -n shop describe hpa order-api
+kubectl -n shop top pods -l app.kubernetes.io/name=order-api</code></pre><p><code>&lt;unknown&gt;</code> 常见原因：集群没安装或 metrics-server 没 Ready（先看 <code>kubectl -n kube-system get pods -l k8s-app=metrics-server</code> 和 <code>kubectl top nodes</code>）；Pod 没有设置 CPU requests，HPA 无法算百分比；刚刚扩容的新 Pod 还没被 metrics-server 采到样本。若是 QPS 等业务指标驱动，还要检查自定义指标适配器和指标管道。</p></div>
+<div class="exercise"><strong>题 3｜ConfigMap 改了，为什么 Pod 里还是旧值</strong> 你把 <code>order-api-config</code> 里的 <code>LOG_LEVEL</code> 从 <code>INFO</code> 改成 <code>DEBUG</code>，执行 <code>kubectl apply -f k8s/configmap.yaml</code>，<code>kubectl rollout status</code> 显示成功，但 <code>kubectl exec deploy/order-api -- printenv LOG_LEVEL</code> 仍是 <code>INFO</code>。请解释原因，给出立即生效和自动触发滚动两种做法，并说明挂载为文件时有什么不同。</div>
+<div class="answer"><strong>参考答案：</strong><p>Deployment 用 <code>envFrom.configMapRef</code> 注入环境变量：环境变量只在容器创建时读取，之后 ConfigMap 更新不会改动已运行容器；Pod 模板没变，ReplicaSet 不会重建 Pod。<code>rollout status</code> 只说明现有滚动早已完成，不是配置生效。</p><p>立即生效最直接：</p><pre><code># 触发一次新的滚动（Pod 模板加上时间戳注解）
+kubectl -n shop rollout restart deployment/order-api
+kubectl -n shop rollout status deployment/order-api --timeout=180s
+kubectl -n shop exec deploy/order-api -- printenv LOG_LEVEL
+
+# 手动改注解也能触发滚动；注意每次都要改值
+kubectl -n shop patch deployment order-api --type=merge \
+  -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"config/checksum\":\"$(date +%s)\"}}}}}"</code></pre><p>自动化做法是让配置内容决定 Pod 模板：Kustomize 的 <code>configMapGenerator</code> 会生成带内容哈希后缀的 ConfigMap 名并更新引用，或 Helm 在 Pod 模板上写 <code>checksum/config</code> 注解；也可以部署 Reloader 这类控制器监听 ConfigMap/Secret 变化并触发 rollout。核心原则：如果要滚动重启，就让「配置变化」体现为 Pod 模板变化。</p><p>如果改成 volume 挂载 ConfigMap 文件，kubelet 会周期性同步（不是 instant），应用必须自己重读；用 <code>subPath</code> 挂载单文件时不会收到更新。Secret 轮换同理：改 Secret 不等于进程里拿到新密码，连接池还需重建。</p></div>
+
+<h2 id="check">八、自检：你能用自己的话解释吗</h2>
+<ul>
+  <li>从 <code>kubectl apply</code> 到容器监听端口，依次经过哪些组件？为什么 apply 返回 0 不代表服务可用？</li>
+  <li>Deployment、ReplicaSet、Pod 三者是什么关系？滚动更新时各对象如何变化，<code>rollout undo</code> 为什么通常比重新构建快？</li>
+  <li>startup、readiness、liveness 三个探针分别影响什么？在 liveness 里检查数据库会怎样放大故障？</li>
+  <li>requests 和 limits 分别被谁使用？CPU 超限和内存超限的后果为什么不同？Guaranteed、Burstable、BestEffort 的区别是什么？</li>
+  <li>Service 如何找到 Pod，EndpointSlice 为空时按什么顺序排查？HPA 的期望副本公式是什么，什么情况下会显示 unknown？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>到这里，你已经能把服务声明成可自愈、可滚动、可扩缩的 Kubernetes 对象。但线上变慢、Pod 偶发重启时，<code>describe</code> 和日志只回答了「发生了什么」，还回答不了「慢在哪一段、影响多少用户」。下一本进入 <a href="./16-可观测性与性能调优.html">16 · 可观测性与性能调优</a>，把日志、指标、链路追踪和 SLO 接到这些运行对象上，让排障从经验猜测变成证据链。</p>
+
+<footer>后端架构师学习手册 · 15/25 · Kubernetes 与云原生</footer>
+</div>
+</body>
+</html>

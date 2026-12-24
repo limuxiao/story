@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>08 · 消息队列：RabbitMQ 与 Kafka｜后端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">BACKEND ARCHITECT · 08</span>
+  <h1>消息队列：RabbitMQ 与 Kafka</h1>
+  <p class="lead">下单接口同步调用 6 个下游，响应从 180ms 拖到 2.3 秒，短信服务发一次版就让下单失败；上了 MQ 之后又要回答：消息会不会丢、为什么重复消费、积压 120 万条怎么追、到底选 RabbitMQ 还是 Kafka。</p>
+  <div class="pills">
+    <span class="pill pi">异步解耦与削峰</span>
+    <span class="pill pg">可靠投递与幂等</span>
+    <span class="pill pa">积压治理与选型</span>
+  </div>
+  <nav>
+    <a href="#problem">问题</a>
+    <a href="#model">心智模型</a>
+    <a href="#walk">从零跑通</a>
+    <a href="#debug">失败现场</a>
+    <a href="#terms">名词对照</a>
+    <a href="#architect">架构取舍</a>
+    <a href="#exercise">练习</a>
+    <a href="#check">自检</a>
+    <a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>一个下单接口的真实两周</h4>
+  <p>订单服务 4 个实例，峰值 250 单/秒。下单时同步串行调用：锁库存 120ms、核销优惠券 180ms、加积分 50ms、发券 90ms、发短信 300ms、推送 200ms、写数仓 400ms，加上重试和网络，接口平均 1.8 秒、P99 2.3 秒。某愿短信通道抖动，短信调用超时 5 秒，下单接口跟着 500，失败率 30%——一个非核心功能拖垮了成交主链路。</p>
+  <p>引入 MQ 后，订单主链路只做「本地事务写订单 + 发一条 <code>order.created</code> 消息」，约 60ms 返回；积分、发券、短信、数仓各自订阅。但新的问题很快出现：短信服务发版停了 20 分钟，队列堆了 120 万条；消费端超时重试，同一张券发了 3 次；一次 RabbitMQ 节点重启，未持久化的 3000 条事件消失；Kafka 一次 rebalance 让消费停顿 40 秒，恢复后重复处理了一批消息。</p>
+  <p><strong>学完这一章你能做到：</strong>说清异步、解耦、削峰各自省掉了什么、又欠下了什么；用 RabbitMQ 的 Exchange/Binding/Queue、持久化三件套、confirm、手动 ack、prefetch、死信队列拼出一条可靠链路；用 Kafka 的 partition、consumer group、ISR、幂等 producer 设计有序、可回放、高吞吐的消费；用本地消息表 + 消费幂等实现「不丢、不重」的业务效果；按吞吐和保留期估算分区数、存储和积压恢复时间。</p>
+</div>
+
+<h2 id="model">二、心智模型</h2>
+<div class="model">
+  <p><strong>RabbitMQ 是邮局分拣中心。</strong>寄信人（Producer）不看收件人住哪，只把信交给分拣台（Exchange），分拣台按地址规则（Binding + routing key）投进信箱（Queue）；邮差（Consumer）从信箱取信，取走即从信箱消失。信箱可以耐用（durable）也可以否，信可以挂号（persistent）也可以普通；信箱满了或信总被退回，就转去「疑难件窗口」（DLX → DLQ）。</p>
+  <p><strong>Kafka 是分布式流水账本。</strong>每本账（Topic）切成若干册（Partition），只能往后追加，每条记录有行号（Offset）。读者（Consumer）读完不会擦掉账本，擦不擦由保留期（7 天）决定，所以可以反复回放。一组读者（Consumer Group）合读一套账，组内每册只派给一个人，各自记「读到第几行」；换人、加人就重新分册（Rebalance）。</p>
+<pre>RabbitMQ：路由与投递（消息被消费后从队列删除，适合「任务」）
+  Producer ──confirm──&gt; [Exchange order.event (topic)] ──binding "order.created"──&gt; [Queue coupon.q] ──&gt; C1/C2 (prefetch 20, manual ack)
+                                     └─binding "order.#"──────────────&gt; [Queue points.q] ──&gt; C3
+  失败：basicNack(requeue=false) 或重试耗尽 ──&gt; [DLX dlx.order] ──&gt; [Queue order.dlq] ──&gt; 落库告警，人工/任务重放
+  持久化三件套：Exchange durable + Queue durable + Message persistent
+
+Kafka：分区日志（消息按保留期删除，可回放，适合「事件流」）
+  Topic order-events（12 partitions，RF=3，min.insync.replicas=2）
+    P0: [0][1][2][3][4][5]...   leader=B1, ISR={B1,B2}
+    P1: [0][1][2]...            leader=B2, ISR={B2,B3}      写入：key=userId 决定分区 → 同用户局部有序
+    P2: ...
+  group "coupon-svc"：P0→C1，P1→C2，P2→C1    （同组内一册只给一个消费者，最多 12 个并行）
+  group "points-svc"：自己的 offset，从头/从最新消费都不影响 coupon-svc
+
+三条命脉（丢消息只可能发生在这三处）
+  1) 发：DB 写成功但 MQ 没发出去？→ 本地消息表同事务 + confirm/acks=all
+  2) 存：Broker 重启或宕机？    → 持久化三件套 / RF=3 + min.insync.replicas=2
+  3) 收：先 ack 还是先处理？    → 业务成功后才 ack/提交 offset；重复由幂等表吸收</pre>
+  <p>对比着记：<strong>RabbitMQ 的 Queue 是「缓冲的任务列表」，消息被拿走就没了，所以可靠性的重点是 durable + confirm + 手动 ack；Kafka 的 Partition 是「可重放的日志」，读不删数据，所以可靠性的重点是副本 ISR + offset 提交 + 幂等。</strong>两者都默认「至少一次」（at-least-once），业务要的「恰好一次生效」必须靠消费端幂等实现。</p>
+</div>
+
+<h3>Exchange 的四种路由方式</h3>
+<table>
+<tr><th>类型</th><th>路由规则</th><th>典型用途</th></tr>
+<tr><td>direct</td><td>routing key 完全相等</td><td>按事件类型分发，如 order.paid 只给支付履约队列</td></tr>
+<tr><td>topic</td><td>按点分词，<code>*</code> 一段、<code>#</code> 零到多段</td><td>订单域事件：<code>order.created</code>、<code>order.#</code> 订阅全部订单事件</td></tr>
+<tr><td>fanout</td><td>忽略 routing key，广播到所有绑定队列</td><td>配置刷新、缓存失效广播，每个实例一个临时队列</td></tr>
+<tr><td>headers</td><td>按消息头键值匹配</td><td>少用，规则复杂且性能不如 topic</td></tr>
+</table>
+
+<h2 id="walk">三、从零跑通</h2>
+<p>链路：订单服务在同一事务里写订单 + outbox → 定时中继带 confirm 发布到 RabbitMQ → 发券消费者手动 ack、幂等处理、失败退避后进死信 → DLQ 落库告警；再用 Kafka 发布同一事件，按 userId 分区消费。省略 import。</p>
+
+<h3>第 1 步：本机拉起 RabbitMQ 与 Kafka</h3>
+<pre><code># RabbitMQ：5672 是 AMQP 端口，15672 是管理台（默认 guest/guest）
+docker run -d --name rabbitmq -p 5672:5672 -p 15672:15672 rabbitmq:3.13-management
+
+# Kafka 3.8（KRaft，单节点，无 ZooKeeper）；生产至少 3 broker、RF=3
+docker run -d --name kafka -p 9092:9092 apache/kafka:3.8.0 \
+  -e KAFKA_NODE_ID=1 -e KAFKA_PROCESS_ROLES=broker,controller \
+  -e KAFKA_LISTENERS=PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093 \
+  -e KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://localhost:9092 \
+  -e KAFKA_CONTROLLER_QUORUM_VOTERS=1@localhost:9093 \
+  -e KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER \
+  -e KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT \
+  -e KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1 apache/kafka:3.8.0
+
+# 建 topic：12 分区、3 副本；再用 describe 确认 ISR 与 leader
+docker exec kafka kafka-topics.sh --bootstrap-server localhost:9092 --create \
+  --topic order-events --partitions 12 --replication-factor 1
+docker exec kafka kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic order-events</code></pre>
+
+<h3>第 2 步：RabbitMQ 拓扑、发布确认、手动 ack 与死信队列</h3>
+<pre><code># application.yml 关键项（RabbitMQ）
+spring:
+  rabbitmq:
+    host: localhost
+    username: guest
+    password: guest
+    publisher-confirm-type: correlated   # 异步 confirm：broker 落盘后回调 ack/nack
+    publisher-returns: true              # 路由不到队列时退回给生产者
+    template:
+      mandatory: true
+
+@Configuration
+public class RabbitConfig {
+    public static final String EXCHANGE = "order.event";
+    public static final String QUEUE = "coupon.order.created";
+    public static final String DLX = "dlx.order";
+    public static final String DLQ = "dlq.coupon.order.created";
+
+    @Bean TopicExchange orderExchange() { return ExchangeBuilder.topicExchange(EXCHANGE).durable(true).build(); }
+    @Bean DirectExchange dlxExchange() { return ExchangeBuilder.directExchange(DLX).durable(true).build(); }
+    @Bean Queue couponQueue() {
+        return QueueBuilder.durable(QUEUE)                    // 队列持久化
+            .deadLetterExchange(DLX)                          // 被拒绝且不回队列的消息进死信交换机
+            .deadLetterRoutingKey("coupon.failed").build();
+    }
+    @Bean Queue couponDlq() { return QueueBuilder.durable(DLQ).build(); }
+    @Bean Binding couponBinding() { return BindingBuilder.bind(couponQueue()).to(orderExchange()).with("order.created"); }
+    @Bean Binding dlqBinding() { return BindingBuilder.bind(couponDlq()).to(dlxExchange()).with("coupon.failed"); }
+
+    @Bean SimpleRabbitListenerContainerFactory manualAckFactory(ConnectionFactory cf) {
+        var f = new SimpleRabbitListenerContainerFactory();
+        f.setConnectionFactory(cf);
+        f.setAcknowledgeMode(AcknowledgeMode.MANUAL);   // 由业务代码决定何时 ack
+        f.setPrefetchCount(20);                         // 每个消费者最多 20 条未确认
+        f.setConcurrentConsumers(4);
+        f.setMaxConcurrentConsumers(8);
+        return f;
+    }
+}
+
+// 下单：订单 + outbox 在同一个本地事务里，避免「库写了消息没发」
+@Service
+public class OrderService {
+    @Transactional
+    public void create(Order order) {
+        orderMapper.insert(order);
+        outboxMapper.insert("order.created", order.getOrderNo(), toJson(order)); // status=0 待发送
+    }
+}
+
+// 中继：定时扫 outbox，带 confirm 发送；收到 ack 才标记已发送
+@Component
+public class OutboxRelay {
+    @Scheduled(fixedDelay = 1000)
+    public void publishPending() {
+        for (Outbox msg : outboxMapper.lockPending(100)) {  // SELECT ... WHERE status=0 LIMIT 100 FOR UPDATE SKIP LOCKED
+            CorrelationData cd = new CorrelationData(String.valueOf(msg.getId()));
+            try {
+                rabbit.convertAndSend(RabbitConfig.EXCHANGE, msg.getType(), msg.getPayload(), m -&gt; {
+                    m.getMessageProperties().setDeliveryMode(MessageDeliveryMode.PERSISTENT); // 消息持久化
+                    m.getMessageProperties().setMessageId(String.valueOf(msg.getId()));      // 消费端幂等键
+                    return m;
+                }, cd);
+                if (cd.getFuture().get(3, TimeUnit.SECONDS).isAck()) outboxMapper.markSent(msg.getId());
+                // nack 或超时：保持 status=0，下轮重发；消费端靠 messageId 幂等
+            } catch (Exception e) { log.warn("publish retry later, outboxId={}", msg.getId(), e); }
+        }
+    }
+}
+
+// 消费：手动 ack + 幂等 + 本地退避 + 死信
+@Component
+public class CouponConsumer {
+    @RabbitListener(queues = RabbitConfig.QUEUE, containerFactory = "manualAckFactory")
+    public void onMessage(Message message, Channel channel) throws IOException {
+        long tag = message.getMessageProperties().getDeliveryTag();
+        String msgId = message.getMessageProperties().getMessageId();
+        String body = new String(message.getBody(), StandardCharsets.UTF_8);
+        int[] backoffMs = {1000, 3000, 9000};
+        for (int i = 0; ; i++) {
+            try {
+                couponService.issueOnce(msgId, body);   // 发券表唯一索引 (source_msg_id) 保证重复执行不重复发
+                channel.basicAck(tag, false);            // 业务提交后再 ack
+                return;
+            } catch (Exception e) {
+                if (i == backoffMs.length) {             // 重试耗尽：拒绝且不进回队列 -&gt; DLX -&gt; DLQ
+                    channel.basicNack(tag, false, false);
+                    return;
+                }
+                Thread.sleep(backoffMs[i]);
+            }
+        }
+    }
+}
+
+@RabbitListener(queues = RabbitConfig.DLQ)
+public void onDead(Message message) {
+    deadMessageMapper.save(message.getMessageProperties().getMessageId(), message.getBody());
+    alert.fire("dead message: " + message.getMessageProperties().getMessageId()); // 不自动重放，人工修数据后重放
+}</code></pre>
+
+<h3>第 3 步：Kafka 生产者与按分区消费</h3>
+<pre><code># application.yml（Kafka）
+spring:
+  kafka:
+    bootstrap-servers: localhost:9092
+    producer:
+      acks: all                               # leader 等 ISR 全部落盘才算成功
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        enable.idempotence: true              # 重试不会产生 broker 端重复，且保持分区内顺序
+    consumer:
+      group-id: coupon-svc
+      enable-auto-commit: false               # 由业务成功后手动提交 offset
+      auto-offset-reset: earliest
+      max-poll-records: 200                   # 一批最多 200 条，避免单次处理太久触发 rebalance
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      ack-mode: manual_immediate
+
+@Service
+public class OrderEventProducer {
+    private final KafkaTemplate&lt;String, String&gt; kafka;
+    public OrderEventProducer(KafkaTemplate&lt;String, String&gt; kafka) { this.kafka = kafka; }
+
+    public void publish(Order order) {
+        // key=userId：同一用户的订单事件固定落在同一分区，保证按用户局部有序
+        kafka.send("order-events", String.valueOf(order.getUserId()), toJson(order))
+             .whenComplete((r, ex) -&gt; {
+                 if (ex != null) log.warn("send failed, outbox will retry, orderNo={}", order.getOrderNo(), ex);
+                 else log.info("sent partition={} offset={}", r.getRecordMetadata().partition(), r.getRecordMetadata().offset());
+             });
+    }
+}
+
+@Component
+public class OrderEventConsumer {
+    @KafkaListener(topics = "order-events", concurrency = "3")   // 3 个线程，对应最多 3 个分区并行
+    public void onMessage(ConsumerRecord&lt;String, String&gt; record, Acknowledgment ack) {
+        String msgId = record.topic() + "-" + record.partition() + "-" + record.offset();
+        couponService.issueOnce(msgId, record.value());   // 唯一索引兜底幂等
+        ack.acknowledge();                                 // 业务成功后提交 offset；崩溃重投由幂等吸收
+    }
+}</code></pre>
+
+<h3>逐块拆解：为什么这么写，不这么写会怎样</h3>
+<table>
+<tr><th>代码/命令</th><th>为什么这么写</th><th>不这么写会怎样</th></tr>
+<tr><td><code>durable(true)</code> 的 Exchange 与 Queue</td><td>Broker 重启后拓扑还在，消息仍有地方投递</td><td>重启后 exchange/queue 消失，生产者消息路由不到被丢弃或退回</td></tr>
+<tr><td><code>MessageDeliveryMode.PERSISTENT</code></td><td>消息写盘，配合持久化队列扛 Broker 重启</td><td>队列在、消息没了：内存中的非持久化消息随进程消失</td></tr>
+<tr><td><code>publisher-confirm-type: correlated</code> + <code>isAck()</code></td><td>拿到 Broker 落盘确认后才标记 outbox 已发</td><td>fire-and-forget：Broker 磁盘满、无路由、网络断都不知道，消息静默丢失</td></tr>
+<tr><td>本地事务写订单 + outbox，中继再发</td><td>DB 与 MQ 没有共同事务，用 outbox 把「写库」和「待发」变成原子的</td><td>先写库再发 MQ：进程在两步之间崩溃，订单存在但下游永远收不到事件</td></tr>
+<tr><td><code>SKIP LOCKED</code> 取待发消息</td><td>多个中继实例并行扫表而不互相锁等</td><td>普通 FOR UPDATE 让中继串行化，或重复发送同一批</td></tr>
+<tr><td><code>AcknowledgeMode.MANUAL</code> 且业务后再 ack</td><td>至少一次：消费者崩溃时消息还在队列，会重投</td><td>AUTO ack 在投递时就确认，处理中崩溃或抛异常即永久丢失</td></tr>
+<tr><td><code>setPrefetchCount(20)</code></td><td>限制单个消费者手里的未确认消息，避免囤积和内存膨胀</td><td>不设上限：一个慢消费者抢走几千条，其他消费者空闲，整体吞吐下降</td></tr>
+<tr><td>本地退避 1s/3s/9s 后 <code>basicNack(tag, false, false)</code></td><td>给下游恢复时间，耗尽后送 DLQ 隔离，不阻塞正常消息</td><td>失败立即 <code>requeue=true</code> 会死循环占满 CPU，一条坏消息堵死整个队列</td></tr>
+<tr><td><code>deadLetterExchange</code> + DLQ 消费者</td><td>保留毒消息现场，落库告警，人工修复后可重放</td><td>消息被丢弃无从排查，或永远重试拖垮消费端</td></tr>
+<tr><td><code>enable-auto-commit: false</code> + <code>ack.acknowledge()</code></td><td>offset 在业务成功后提交，崩溃只会重投不会丢</td><td>自动提交按时间提交 offset：还没处理完就提交了，崩溃即丢消息</td></tr>
+<tr><td>Kafka <code>key=userId</code></td><td>同 key 进同一分区，实现按用户局部有序</td><td>无 key 轮询写各分区，同一用户的事件乱序到达</td></tr>
+<tr><td><code>acks=all</code> + <code>enable.idempotence=true</code></td><td>ISR 全部落盘才算成功；重试不产生 broker 端重复且保序</td><td>acks=1 时 leader 落盘即返回，leader 随后宕机且未同步，消息丢失</td></tr>
+<tr><td><code>concurrency=3</code> + <code>max-poll-records=200</code></td><td>并行度不超过分区数；批量适中，避免超 <code>max.poll.interval.ms</code> 被踢出组</td><td>concurrency 大于分区数只是空转；一次拉太多且处理慢，反复 rebalance</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+<h4>现场 1：Broker 重启后 3000 条订单事件消失（消息丢失）</h4>
+<p><span class="stage">现象</span>RabbitMQ 节点重启后，发券队列少了约 3000 条消息；查定义发现队列是 auto-delete 的，生产者没开 confirm，消息也没设持久化。另一条链路更隐蔽：消费者用默认 AUTO ack，拿到消息立刻确认，随后处理失败抛异常，消息同样永久消失。</p>
+<p><span class="stage">原因</span>消息在三个阶段任一处都能丢：<strong>发</strong>——生产者把消息交给 TCP 就以为成功，Broker 没路由或磁盘满时消息被丢弃；<strong>存</strong>——exchange/queue 不持久化、消息 transient，重启即清空；<strong>收</strong>——先 ack 后处理，处理失败时 Broker 已把消息删了。Kafka 侧对应：<code>acks=1</code> 时 leader 宕机且 follower 未同步，消息丢失；<code>unclean.leader.election=true</code> 让落后副本当 leader 也会丢。</p>
+<p><span class="stage">修复</span>RabbitMQ：持久化三件套 + confirm/return + 手动 ack 业务成功后确认 + 失败进 DLQ；Kafka：RF=3、<code>min.insync.replicas=2</code>、<code>acks=all</code>、关闭 unclean 选主、幂等 producer。再补一道「对账」：定时扫描超时未履约的订单补发事件，因为任何机制都可能漏网。</p>
+<pre><code># Kafka 生产端/server 端关键配置（RF 在创建 topic 时指定）
+acks=all
+enable.idempotence=true
+min.insync.replicas=2            # 至少 2 个 ISR 确认才返回；ISR 不足时写入失败而不是冒险
+unclean.leader.election.enable=false   # 不让落后副本当选 leader
+
+# 对账补偿：找出已支付但 10 分钟还没发券的订单，重新投递 order.created（幂等保证重复无害）
+SELECT o.order_no FROM t_order o LEFT JOIN t_coupon c ON c.order_no = o.order_no
+WHERE o.status = 'PAID' AND o.created_at &lt; NOW() - INTERVAL 10 MINUTE AND c.id IS NULL
+LIMIT 500;</code></pre>
+
+<h4>现场 2：同一张券发了两次，短信收到 3 条（重复消费）</h4>
+<p><span class="stage">现象</span>促销结束后统计发现 27 张「满 100 减 20」券发重了，短信也收到 3 条。日志里同一条消息被同一消费者实例处理了两次：第一次业务已成功，但在 ack 前实例被滚动发布 kill 掉；另一次是 Kafka rebalance，新分到分区的消费者从上次提交的 offset 重新读。</p>
+<p><span class="stage">原因</span>MQ 提供的是 at-least-once，不是「只处理一次」。业务成功到 ack/提交 offset 之间总有窗口：进程崩溃、网络抖动、rebalance、confirm 超时重发都会让消息重投。Kafka 的 exactly-once（幂等 producer + 事务）只覆盖生产者和 Kafka 内部流转，覆盖不到你的下游数据库或第三方 API。</p>
+<p><span class="stage">修复</span>消费端做幂等：用消息 ID 或业务唯一键建立去重表，靠数据库唯一索引兜底；业务写入与去重在同一事务中；处理成功再 ack。Redis <code>SETNX</code> 只能做前置过滤（省掉重复的 DB 压力），不能替代数据库唯一约束，因为 Redis 可能丢数据、也可能在成功后、写去重前崩溃。</p>
+<pre><code>-- 去重表 + 业务唯一约束：两者都要，缺一个都会漏
+CREATE TABLE t_coupon (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  source_msg_id VARCHAR(64) NOT NULL,          -- 幂等键：outbox id 或 topic-partition-offset
+  order_no VARCHAR(32) NOT NULL,
+  user_id BIGINT NOT NULL,
+  UNIQUE KEY uk_msg (source_msg_id),           -- 同一消息只发一张
+  UNIQUE KEY uk_order (order_no, user_id)      -- 同一订单同一用户只发一张
+);
+
+// 处理逻辑：先占位再办理，唯一键冲突就是重复消息
+@Transactional
+public void issueOnce(String msgId, String body) {
+    Coupon coupon = parse(body);
+    try {
+        couponMapper.insert(coupon.withSourceMsgId(msgId));  // 冲突直接抛 DuplicateKeyException 并回滚
+    } catch (DuplicateKeyException dup) {
+        log.info("duplicate message ignored, msgId={}", msgId);  // 重复消息：当成功处理，随后 ack
+        return;
+    }
+    couponMapper.decrementStock(coupon.getBatchId());         // 同事务：扣券批次库存
+}
+// 若发券要调第三方，用本地状态机：INIT -> SENDING -> SUCCESS，查询+补偿代替盲目重试</code></pre>
+<p>判断幂等键的原则：能被唯一确定「这一次业务动作」的值。Outbox 消息用 outbox id；Kafka 没有全局消息 ID，用 <code>topic-partition-offset</code> 最稳。</p>
+
+<h4>现场 3：发版 20 分钟堆了 120 万条，还有一条坏消息堵死队列（积压与死循环重试）</h4>
+<p><span class="stage">现象</span>短信服务发版停了 20 分钟，队列深度从 0 涨到 120 万；恢复后只有 4 个消费者，单条消费 30ms（约 33 条/秒/实例），而订单仍以 250 条/秒写入，积压根本追不上。另一次：一条优惠券批次不存在的消息让消费端抛异常，代码 <code>basicNack(requeue=true)</code>，该消息立刻重回队头再次失败，日志每秒刷几十条，整条队列几乎不动。</p>
+<p><span class="stage">原因</span>积压是生产速率 &gt; 消费速率：生产 250/s，消费 4 × 33 ≈ 133/s，每分钟净增 7000 条。死循环是错误处理方式不对：<code>requeue=true</code> 让同一条消息马上重试，没有退避也不隔离，毒消息永远占着消费位；再加上 prefetch 无上限，消费者把消息全揽在手里，内存和 GC 也一起恶化。</p>
+<p><span class="stage">修复</span>先让消息不重入队：本地短退避重试，耗尽后 <code>requeue=false</code> 进 DLQ，让正常消息继续流动；再按下面的顺序治理积压，每一步都有数据依据。</p>
+<pre><code># 1) 看指标：队列深度、最老消息年龄、消费速率 vs 生产速率
+rabbitmqctl list_queues name messages messages_ready consumers message_stats.deliver_get.rate
+kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group coupon-svc   # LAG 列
+
+# 2) 临时扩容消费能力（RabbitMQ 直接加实例；Kafka 并行度上限 = 分区数）
+spring.rabbitmq.listener.simple.concurrency=16
+spring.rabbitmq.listener.simple.max-concurrency=32
+spring.rabbitmq.listener.simple.prefetch=50
+
+# 3) 给订单事件建 12 个分区，Kafka 消费者最多可用 12 个实例并行
+docker exec kafka kafka-topics.sh --bootstrap-server localhost:9092 --alter \
+  --topic order-events --partitions 12     # 注意：分区只能加不能减，加分区不保 key 旧顺序
+
+// 4) 旁路追积压：临时消费者只做「落库/缓存」，不调短信和第三方，几倍速度追平后再切回完整逻辑
+@KafkaListener(topics = "order-events", concurrency = "12", id = "catchup")
+public void catchUp(List&lt;ConsumerRecord&lt;String, String&gt;&gt; batch, Acknowledgment ack) {
+    smsTaskMapper.batchInsert(batch);   // 只落库，120 万条按 500 条一批，几秒一批
+    ack.acknowledge();
+}</code></pre>
+<p>估算一下：积压 120 万条，净追赶速度 = 新消费速度 − 生产 250/s。4 个消费者 133/s 时追不上；扩到 16 个消费者约 533/s，净 283/s，需 1200000 / 283 ≈ 4240 秒（约 71 分钟）；若旁路消费者单实例批量 800/s，4 个实例 3200/s，净 2950/s，约 7 分钟追平。结论：<strong>积压治理先提消费速度（旁路、批量、扩实例），再考虑限流或降级生产端非核心消息</strong>。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td>Exchange / Binding / Queue</td><td>生产者直连队列，新增下游就要改生产者代码；路由规则散落</td><td>RabbitMQ 所有发布-订阅场景</td><td>Exchange 会存消息；它只做路由，没有队列绑定时消息直接丢</td></tr>
+<tr><td>direct / topic / fanout</td><td>用 fanout 广播所有事件，不相干的服务收到大量无用消息</td><td>按事件类型分发用 topic；配置广播用 fanout</td><td>topic 的 <code>#</code> 和 <code>*</code> 一样；<code>*</code> 恰好一段，<code>#</code> 零到多段</td></tr>
+<tr><td>持久化三件套</td><td>Broker 重启丢队列、丢消息，且很难复现</td><td>所有不能丢的业务消息</td><td>只设队列 durable 就够了；消息默认是 transient，必须显式 PERSISTENT</td></tr>
+<tr><td>Publisher Confirm</td><td>消息被路由丢弃、Broker 磁盘满、网络断，生产者完全不知道</td><td>RabbitMQ 生产端可靠投递</td><td>confirm 代表消费者已处理；它只代表 Broker 已接收落盘</td></tr>
+<tr><td>手动 ack</td><td>先 ack 后处理，处理中崩溃消息就没了</td><td>只要消息不能丢就必须手动 ack</td><td>ack 了消息就「处理成功」；ack 只是告诉 Broker 可以删，业务成功与否要自己保证</td></tr>
+<tr><td>prefetch</td><td>一个慢消费者囤走大量消息，其他消费者闲着，内存高涨</td><td>RabbitMQ 每个消费者的未确认上限</td><td>prefetch 越大吞吐越高；它限制的是并发未确认数，不是批量大小</td></tr>
+<tr><td>死信队列 DLQ</td><td>毒消息无限重试堵死队列，或者失败消息被静默丢弃</td><td>重试耗尽、过期、被拒绝且不回队列的消息</td><td>设了 DLX 消息就会自动重试；进 DLQ 不会自动恢复，需要告警与人工/任务重放</td></tr>
+<tr><td>Topic / Partition / Offset</td><td>无法水平扩展消费，也无法记录消费进度和回放</td><td>Kafka 一切读写；分区是有序与并行的基本单位</td><td>一个 topic 全局有序；只有单分区全局有序，多分区最多按 key 局部有序</td></tr>
+<tr><td>Consumer Group / Rebalance</td><td>多个下游互相抢消息；或加实例后重复消费同一分区</td><td>同一业务的多实例并行消费；不同业务用不同 group</td><td>实例越多越快；同组内消费者数超过分区数后多余实例空转，成员变化还会触发 rebalance</td></tr>
+<tr><td>ISR</td><td>leader 落盘即成功，leader 挂掉时数据丢失</td><td>Kafka 副本可靠性与 <code>min.insync.replicas</code> 配合</td><td>ISR 是全部副本；它只包含「跟得上 leader」的副本，落后太多会被踢出</td></tr>
+<tr><td>幂等 Producer</td><td>生产者重试导致 broker 端出现重复消息，且重试可能打乱分区内顺序</td><td>Kafka 生产端 <code>enable.idempotence=true</code></td><td>幂等 producer 能保证消费端不重复；它只保证单分区单会话内不重复，消费端仍要幂等</td></tr>
+<tr><td>本地消息表 / Outbox</td><td>「写库成功、发消息失败」或反过来，两边永久不一致</td><td>数据库与 MQ 之间没有分布式事务时</td><td>Outbox 保证消息只发一次；它保证的是「最终一定会发」，重复发送由消费幂等吸收</td></tr>
+<tr><td>At-least-once</td><td>为了不丢而允许重，业务没做幂等就出重复数据</td><td>几乎所有 MQ 的默认投递语义</td><td>At-least-once 是业务「恰好一次」；业务上的一次效果 = 至少一次投递 + 幂等消费</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：取舍与容量</h2>
+
+<h3>1. 四组必须能讲清的权衡</h3>
+<ul>
+<li><strong>RabbitMQ vs Kafka：</strong>RabbitMQ 单条延迟低（毫秒级）、路由灵活（topic/DLX/TTL/优先级）、逐条 ack 与重试直观，适合「任务型」消息：发券、通知、延迟重试，单队列吞吐通常万级/秒。Kafka 按分区顺序追加、批量、可回放、按保留期删，适合「事件流」：日志、埋点、订单流水、多下游独立重放，单集群十万级/秒。要复杂路由、延迟队列、每条独立重试选 RabbitMQ；要高吞吐、保留历史、多组重放、按 key 局部有序选 Kafka。</li>
+<li><strong>同步调用 vs 异步 MQ：</strong>同步简单、结果实时、易排查，但主链路慢、故障会传导；异步把主链路从「所有下游之和」降到「写库 + 发消息」，代价是最终一致、链路变长、排查要追消息、必须做幂等和补偿。核心链路（扣款、锁库存）保留同步或强一致事务；通知、积分、发券、数仓才异步。</li>
+<li><strong>顺序性 vs 吞吐：</strong>全局有序只能单分区、单消费者，吞吐上限锁死；按业务键（userId、orderNo）分区，只能保证同一键有序，但可水平扩展。先问「谁需要和谁有序」：同一订单的状态变更有序即可，就按 orderNo 分区；不需要全局排队。Kafka 扩分区会打破 key 到分区的映射，正在追历史时不要改分区数。</li>
+<li><strong>可靠 vs 性能：</strong>acks=all + min.insync.replicas=2 + 同步刷盘 + 手动 ack + 幂等检查，换来的是 RT 上升和吞吐下降；acks=1、自动提交、批量更大是更快，但会丢消息或重复。按消息价值分级：订单/支付走最高可靠档，埋点/推荐允许少量丢失走低可靠档，不要全站一刀切。</li>
+</ul>
+
+<h3>2. 容量、分区数与存储估算</h3>
+<div class="note">
+<p><strong>已知：</strong>订单事件峰值 1000 条/秒，平均消息 1KB，保留 7 天；单分区单消费者处理能力约 300 条/秒；希望消费能力有 3 倍余量；副本数 RF=3。另有一个短信队列在故障时可能积压 20 分钟。</p>
+<ol>
+<li><strong>分区数：</strong>目标消费能力 1000 × 3 = 3000 条/秒；3000 / 300 = 10 个分区 → 取 12（留增长余量，并方便均匀分布到 3 台 broker）。若 key 用 userId，12 个分区能支撑 12 个消费者实例并行；再多的实例只会空转。</li>
+<li><strong>存储：</strong>写入 1000 × 1KB = 1MB/s；1 天 = 86.4GB；7 天原始数据 ≈ 605GB；×3 副本 ≈ 1.8TB；再加 30% 余量给批量、索引、日志段与压缩波动 → 约 2.4TB。3 台 broker 每台约 800GB，选 1TB SSD 起步；按峰值 2 倍持续一天以上再扩节点。</li>
+<li><strong>网络：</strong>入口 1MB/s，复制流量约 2MB/s，三个下游组各自消费约 1MB/s；总量远小于千兆网卡，不是瓶颈。</li>
+<li><strong>RabbitMQ 积压：</strong>短信 250 条/秒 × 20 分钟 = 30 万条，按 1KB/条约 300MB（持久化消息主要落盘，但索引和未确认消息占内存）。要监控队列长度、最老消息年龄、磁盘水位和内存高水位（默认 40% 会触发流控，阻塞生产者）。</li>
+</ol>
+</div>
+
+<h3>3. 三个反模式</h3>
+<div class="grid2">
+  <div class="mini"><h4>反模式一：失败就 requeue=true</h4><p>消费异常直接 <code>basicNack(requeue=true)</code>，看起来「不丢消息」，实际是毒消息在队列里死循环，占满 CPU 和 prefetch 名额。正确做法：本地有上限退避重试，耗尽后 <code>requeue=false</code> 进 DLQ 并告警。</p></div>
+  <div class="mini"><h4>反模式二：把 MQ 当数据库</h4><p>依赖 Kafka 无限保留做订单存储，或用消息队列替代业务表查询。保留期到期数据就没了，按 offset 查询也极难；MQ 是传输与解耦设施，真相仍在数据库，需要回放就设合理保留期并另存归档。</p></div>
+  <div class="mini"><h4>反模式三：假设消息全局有序</h4><p>Kafka 用默认轮询写多个分区，或 RabbitMQ 开多个并发消费者，却要求同一订单的状态按序处理。正确做法：按业务键分区 + 单分区内单消费者，或消费端用版本号/状态机拒绝乱序旧消息。</p></div>
+</div>
+<div class="note warn"><strong>积压预案：</strong>先做监控（队列深度、最老消息年龄、消费 LAG、消费速率），再准备两套手段：扩消费者（RabbitMQ 加实例，Kafka 受分区数限制）+ 旁路消费者只落库追平。平时把「消息保留期、磁盘水位、DLQ 告警」当作一级监控，不要等队列爆了才查。</div>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+
+<div class="exercise"><strong>题 1｜选型：</strong>公司有两个场景。A：支付结果通知，每条消息要单独确认，失败后按 1 分钟、5 分钟、30 分钟重试，峰值 300 条/秒，不同商户走不同渠道。B：用户行为日志 3 万条/秒，保留 7 天可回放，按 userId 保序，风控、数仓、推荐三个下游各自消费。分别选 RabbitMQ 还是 Kafka，并说明理由。</div>
+<div class="answer"><strong>参考答案：</strong>
+<p><strong>A 选 RabbitMQ。</strong>它的强项正是「逐条任务」：每个消费者独立 ack、nack、prefetch，失败可以路由到不同的延迟重试队列或 DLX，再用 topic exchange 按 <code>pay.success.{channel}</code> 分发到不同商户渠道，300 条/秒对 RabbitMQ 很轻松。若用 Kafka 做 1/5/30 分钟延迟重试，只能自己建重试 topic + 定时调度，每级重试一个 topic，复杂且延迟不精准。</p>
+<p><strong>B 选 Kafka。</strong>3 万条/秒、7 天保留、可回放、多下游独立进度，这四条恰好是 Kafka 的设计目标：分区日志顺序追加、consumer group 各自维护 offset、按保留期删除、加分区水平扩展。按 <code>key=userId</code> 写入，就能保证同一用户的日志落在同一分区、按序处理；风控、数仓、推荐各自一个 group，互不影响。</p>
+<p>容量粗算：3 万条/秒 × 0.5KB ≈ 15MB/s，7 天原始数据 ≈ 15MB/s × 86400 × 7 ≈ 9TB，RF=3 约 27TB，需要按集群规模单独规划，不能塞进业务库磁盘。对 A 用 RabbitMQ 时注意给 1 分钟重试建独立延迟队列（或用延迟插件），不要在主队列上设队列级 TTL。</p>
+</div>
+
+<div class="exercise"><strong>题 2｜Outbox 与幂等：</strong>「先写订单表，再发 MQ」为什么会丢消息？请给出 outbox 表结构、中继的关键 SQL/代码，以及消费端如何做到「重复消息只生效一次」。如果业务要求消息发送和数据库严格同时成功，Outbox 是否等于强一致？</div>
+<div class="answer"><strong>参考答案：</strong>
+<p>先写库再发 MQ 的两个失败点在两步之间：进程崩溃或重启 → 订单存在、消息没发；或者 MQ 返回超时但实际已写入 → 生产者重发产生重复。数据库和 Broker 没有共享事务，不能一步提交。Outbox 把「发消息」变成数据库里的一条待办记录，和业务写在同一个本地事务：要么都成功，要么都回滚；之后再异步把待办发出去。</p>
+<pre><code>CREATE TABLE t_outbox (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  type VARCHAR(64) NOT NULL,              -- order.created
+  biz_key VARCHAR(64) NOT NULL,           -- 订单号，便于排查与去重
+  payload JSON NOT NULL,
+  status TINYINT NOT NULL DEFAULT 0,      -- 0 待发送，1 已确认，2 死信
+  retry_count INT NOT NULL DEFAULT 0,
+  next_retry_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_pending (status, next_retry_at)
+);
+
+-- 中继抢占：多实例并行，行锁只锁被选中的行，不互相阻塞；下一个实例跳过已锁行
+SELECT id, type, payload FROM t_outbox
+WHERE status = 0 AND next_retry_at &lt;= NOW()
+ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED;
+
+-- 发送成功（收到 confirm/ack）后，仅从 0 改 1，天然幂等
+UPDATE t_outbox SET status = 1 WHERE id = #{id} AND status = 0;
+-- 发送失败：退避后再试，超过 10 次标 status=2 并告警，避免无限重发
+UPDATE t_outbox SET retry_count = retry_count + 1, next_retry_at = DATE_ADD(NOW(), INTERVAL ? SECOND),
+  status = IF(retry_count &gt;= 10, 2, 0) WHERE id = #{id} AND status = 0;</code></pre>
+<p><strong>消费端幂等：</strong>每条消息带唯一 <code>messageId</code>（outbox id 或 Kafka 的 topic-partition-offset），消费处理与「去重记录 / 业务唯一键」在同一个本地事务里，唯一索引冲突即视为已处理并直接 ack。业务表再加自然唯一键（如订单号 + 券模板），防止不同消息对应同一业务动作时重复生效。</p>
+<p><strong>不是强一致。</strong>Outbox 保证的是「业务成功后，消息最终一定会被发出」（最终一致），不是「同时成功」；下游收到消息有毫秒到秒级延迟，重复由幂等吸收。若业务短时间完全不能容忍延迟，支付回调这类场景仍需同步接口 + 对账。</p>
+</div>
+
+<div class="exercise"><strong>题 3｜积压与分区：</strong>订单事件峰值 1000 条/秒，单分区单消费者处理 300 条/秒，要求 3 倍余量，需要多少分区？短信服务计划内停机 20 分钟，会积压多少条？恢复后只有 4 个消费者时多久追平？请给出治理方案与扩容代码要点。</div>
+<div class="answer"><strong>参考答案：</strong>
+<p><strong>分区数：</strong>1000 × 3 ÷ 300 = 10，取 12（方便 3 台 broker 均匀分布，并留 20% 增长）。分区数是消费并行度的硬上限：如果只有 6 个分区，最多 6 个消费者有效，加实例也只是空转。</p>
+<p><strong>积压量：</strong>1000 条/秒 × 20 × 60 秒 = 120 万条，按 1KB/条约 1.2GB；生产持续进行，积压还在涨。</p>
+<p><strong>追平时间：</strong>4 个消费者 × 300 = 1200 条/秒，净追赶 1200 − 1000 = 200 条/秒，需 1,200,000 ÷ 200 = 6000 秒 ≈ 100 分钟。如果扩到 8 个消费者：8 × 300 = 2400 条/秒，净 1400 条/秒，约 857 秒（14 分钟）。若用旁路批量消费者 4 个实例 × 800 条/秒 = 3200 条/秒，净 2200 条/秒，约 9 分钟。</p>
+<pre><code>// 治理顺序：先堵（不丢不堵队列）→ 再提消费速度 → 最后才限流/降级
+// 1) 止血：消费异常不立即 requeue，退避后进 DLQ（见第三节 CouponConsumer）
+// 2) 提速：Kafka 把消费者实例扩到分区数（12），并开批量监听
+spring.kafka.listener.type=batch
+spring.kafka.consumer.max-poll-records=500
+spring.kafka.listener.concurrency=12          // 不超过分区数 12
+
+// 3) 旁路追积压：只落库，不调短信通道；追到 LAG &lt; 1 万后切回正常消费者
+@KafkaListener(topics = "order-events", groupId = "sms-catchup", concurrency = "12")
+public void catchUp(List&lt;ConsumerRecord&lt;String, String&gt;&gt; records, Acknowledgment ack) {
+    smsTaskMapper.batchInsert(records);       // 批量写库，500 条/批
+    ack.acknowledge();
+}
+
+// 4) 降级：短信按用户合并成摘要发送，或暂缓营销类、只发验证码与交易类
+// 5) 如果生产端仍远超消费能力：对非核心事件限流或写「待补发表」，保住下单主链路</code></pre>
+<p>注意：Kafka 正在消费的 topic 扩容分区会改变 key 的分区映射，造成同 key 短暂乱序；积压期间优先扩消费者到现有分区数，确需扩分区应在低峰窗口做并接受短期乱序。</p>
+</div>
+
+<h2 id="check">八、自检：你能用自己的话解释吗</h2>
+<ul>
+<li>RabbitMQ 的「持久化三件套」是哪三样？只做了 Queue durable，Broker 重启后消息为什么还可能没了？</li>
+<li>为什么手动 ack 能避免消息丢失，却必然带来重复消费？Kafka 的 offset 提交在哪个时刻最安全？</li>
+<li>RabbitMQ 的 Exchange 和 Kafka 的 Partition 都做「分发」，两者的本质区别是什么？各自适合什么样的消息？</li>
+<li>用 <code>key=userId</code> 写 Kafka 能保证什么顺序、不能保证什么顺序？为什么消费者实例数超过分区数没有意义？</li>
+<li>短信队列积压 120 万条，生产 1000 条/秒、单消费者 300 条/秒，4 个消费者要多久追平？说出你的治理顺序和为什么先扩消费者而不是先限流。</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>缓存、锁、MQ 都是「单服务内部或服务之间的异步与并发工具」。当系统继续变大，订单、库存、会员会被拆成独立服务，这时问题变成：服务怎么发现彼此、网关怎么统一鉴权与限流、一个服务慢了下游要不要熔断、配置怎么热更新。下一本 <a href="./09-微服务与RPC.html">09 · 微服务与 RPC</a> 会讲服务拆分边界、注册发现、网关、超时重试与熔断限流、gRPC 与 REST 取舍。读之前记住本章的教训：<strong>每一次「解耦」都会把一次函数调用变成一条不可靠的网络链路，你必须为它补上超时、重试、幂等和可观测性。</strong></p>
+
+<footer>后端架构师学习手册 · 08/25 · 消息队列：RabbitMQ 与 Kafka</footer>
+</div>
+</body>
+</html>

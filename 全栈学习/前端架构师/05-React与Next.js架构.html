@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>05 · React 与 Next.js 架构｜前端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">FRONTEND ARCHITECT · 05</span>
+  <h1>React 与 Next.js 架构</h1>
+  <p class="lead">一个列表页每次输入都重新渲染整棵组件树，Profiler 里全是「渲染浪费」；<code>useEffect</code> 的依赖数组漏了一个变量，闭包拿到旧值，线上 intermittent 出 bug；上了 Next.js 却把每个组件都标 <code>'use client'</code>，Server Components 的收益全没了，还多了水合报错。React 的模型比 Vue 更「函数式」，架构师必须理解<strong>渲染与协调、Hooks 闭包、服务端/客户端边界</strong>，才能写出可预测、高性能的应用。</p>
+  <div class="pills">
+    <span class="pill pi">前置：01 JS/TS · 02 浏览器</span>
+    <span class="pill pg">产出：能设计渲染边界、Hooks 与 Next.js 全栈方案</span>
+    <span class="pill pa">关键词：协调 · Hooks · 渲染边界 · RSC · 缓存</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>「React 好写，但规模一大就失控」</h4>
+  <p>一个 AI 问答后台：聊天记录组件里塞了请求、滚动、流式拼接、中断、权限判断共 600 行；流式输出每来一个 token 就 <code>setState</code> 触发整棵消息列表重渲染，20 条消息时打字明显卡顿；<code>useEffect</code> 里拿会话状态发请求，依赖数组没写全，切换会话时偶尔请求到上一个会话的数据。上 Next.js 后团队把所有页面都做成客户端组件，SSR 与 RSC 的优势荡然无存，首屏反而更慢。</p>
+  <p>这一章建立三个核心判断：<strong>状态最小化与下移、渲染边界可控、服务端与客户端职责清晰</strong>。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>解释 React 渲染与协调（reconciliation），知道什么会触发重渲染、如何避免无谓渲染。</li>
+  <li>正确使用 Hooks，理解闭包陷阱、依赖数组与自定义 Hook 的边界。</li>
+  <li>在 Next.js 中划分 Server Component / Client Component 边界，理解路由与缓存策略。</li>
+  <li>设计流式渲染场景下的高性能状态更新，避免每 token 全树重渲染。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：UI 是「状态的函数」，渲染是「差量对账」</h2>
+<div class="model">
+  <p>把 React 想成<strong>一道函数题：<code>UI = f(state)</code></strong>。状态一变，f 重新算一遍得到新的 UI 描述（虚拟树），React 拿新旧两棵树做「差量对账」，只更新真正变化的部分。Hooks 是给这个函数挂「记忆与副作用」的钩子。Next.js 则把「哪些 f 在服务器算、哪些在浏览器算」变成显式边界：Server Component 在服务端渲染、不打包进客户端 JS、可直接读数据库；Client Component 负责交互与浏览器能力。</p>
+  <pre>Next.js App Router 的渲染边界（从左到右：服务端 → 客户端）
+
+  布局/页面 (Server Component, 默认)
+    │ 直接读取会话/权限/数据，不进客户端 bundle
+    ├── 静态/缓存数据 ──▶ 渲染 HTML（可流式传输）
+    │
+    └── 需要交互的子树标 'use client'
+          │  Client Component：useState / useEffect / 事件
+          ├── 自定义 Hook：useOrderStream()（SSE 流式拼接）
+          └── 服务端状态：TanStack Query / SWR（缓存、重试、失效）
+
+  数据流：Server 把「数据 + 初始状态」作为 props 传给 Client 边界
+          交互写操作 → Server Action / API Route → 重新校验缓存(revalidate)</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>渲染 ≠ DOM 更新</h4><p>组件函数重新执行叫「渲染」，React 对比后发现没变化就不碰 DOM。优化重点是减少不必要的重渲染与缩小重渲染范围。</p></div>
+  <div class="mini"><h4>state 要最小且下移</h4><p>能被计算出的就不存 state；state 放到需要它的最低公共祖先，避免顶层 state 一变整棵树重渲染。</p></div>
+  <div class="mini"><h4>useEffect 是「与外部系统同步」</h4><p>数据请求更适合用 TanStack Query 等服务端状态库；useEffect 用于订阅、事件、命令式 DOM 等副作用，并必须返回清理函数。</p></div>
+  <div class="mini"><h4>RSC 默认，交互才 client</h4><p>把 <code>'use client'</code> 尽量推到叶子交互组件，让静态内容留在服务端，减少客户端 JS 与网络往返。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.1 高频流式更新的性能优化</h3>
+<pre><code>// 反例：每条消息一个 state，token 到达触发整棵列表重渲染
+// 正例：把高频变化隔离在叶子组件 + 用 ref 批量刷新 + 仅消息项 memo
+import { memo, useState, useEffect, useRef } from 'react';
+
+const MessageItem = memo(function MessageItem({ id, role, text }: {
+  id: string; role: 'user' | 'assistant'; text: string;
+}) {
+  return &lt;div className={role}&gt;{text}&lt;/div&gt;;
+});
+
+function StreamAnswer({ stream }: { stream: ReadableStream&lt;Uint8Array&gt; }) {
+  const [text, setText] = useState('');
+  const buffer = useRef('');
+  const raf = useRef(0);
+
+  useEffect(() =&gt; {
+    const reader = stream.getReader();
+    let cancelled = false;
+    const flush = () =&gt; {                       // 每帧最多更新一次，避免每 token 重渲染
+      if (!cancelled) setText(buffer.current);
+      raf.current = 0;
+    };
+    (async () =&gt; {
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer.current += new TextDecoder().decode(value, { stream: true });
+          if (!raf.current) raf.current = requestAnimationFrame(flush);
+        }
+        flush();
+      } finally {
+        reader.releaseLock();
+        return () =&gt; { cancelled = true; cancelAnimationFrame(raf.current); reader.cancel(); };
+      }
+    })();
+    return () =&gt; { cancelled = true; cancelAnimationFrame(raf.current); reader.cancel(); };
+  }, [stream]);
+
+  return &lt;MessageItem id="cur" role="assistant" text={text} /&gt;;
+}</code></pre>
+<table>
+  <tr><th>手段</th><th>解决什么</th><th>注意</th></tr>
+  <tr><td><code>memo</code> 隔离列表项</td><td>父级更新时未变消息项跳过渲染</td><td>props 引用要稳定，避免每次新建对象/内联函数导致 memo 失效</td></tr>
+  <tr><td>rAF 批量刷新</td><td>把每秒上百 token 合并为每帧一次更新</td><td>仍可提供「实时」体感，且大幅降低渲染与布局开销</td></tr>
+  <tr><td>状态下移</td><td>流式文本只影响当前一条消息，不波及整个列表</td><td>把 <code>StreamAnswer</code> 作为独立叶子组件</td></tr>
+  <tr><td>清理函数</td><td>切换会话/卸载时取消 reader 与 rAF</td><td>防内存泄漏与旧流写入新界面</td></tr>
+</table>
+
+<h3>3.2 Next.js 服务端/客户端边界与缓存</h3>
+<pre><code>// app/orders/page.tsx —— 默认 Server Component
+import { getOrders } from '@/lib/orders';         // 服务端直接查库/调用后端
+import { OrderTable } from './OrderTable';        // 交互组件（'use client'）
+
+export const revalidate = 60;                     // 页面数据 60s 增量再生缓存
+
+export default async function OrdersPage() {
+  const orders = await getOrders();               // 不在客户端 bundle 里发请求
+  return (
+    &lt;section&gt;
+      &lt;h1&gt;订单&lt;/h1&gt;
+      &lt;OrderTable initialOrders={orders} /&gt;      {/* 仅交互部分水合 */}
+    &lt;/section&gt;
+  );
+}</code></pre>
+<pre><code>'use client';
+// app/orders/OrderTable.tsx —— 只负责交互，接收服务端初始数据
+import { useRouter } from 'next/navigation';
+export function OrderTable({ initialOrders }: { initialOrders: Order[] }) {
+  const router = useRouter();
+  async function refresh() {
+    await fetch('/api/orders/rebuild', { method: 'POST' });
+    router.refresh();                             // 重新拉取 Server Component 数据
+  }
+  return /* 表格 + 刷新按钮 */;
+}</code></pre>
+<table>
+  <tr><th>机制</th><th>用途</th><th>取舍</th></tr>
+  <tr><td>Server Component</td><td>数据获取、敏感逻辑、重依赖留在服务端</td><td>无交互（不能用 useState/useEffect）</td></tr>
+  <tr><td>Client Component</td><td>事件、浏览器 API、高频本地状态</td><td>会增加客户端 JS 与水合成本</td></tr>
+  <tr><td><code>revalidate</code> / 缓存标签</td><td>ISR 增量再生、按标签精确失效</td><td>需理解缓存命中与陈旧数据窗口</td></tr>
+  <tr><td>Server Action</td><td>表单提交/变更直接调用服务端函数</td><td>仍需做鉴权与输入校验，不是免权限通道</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：useEffect 闭包拿到旧值</h4>
+  <p><span class="stage">现象</span>切换会话后，流式回调偶尔把消息写入上一个会话，或定时器里读到的 count 永远是初始值。</p>
+  <p><span class="stage">原因</span><code>useEffect</code> 依赖数组漏了变量，回调闭包捕获了首次渲染的旧值；或异步回调里直接读 state 而非函数式更新。</p>
+  <p><span class="stage">修复</span>补齐依赖数组并开启 ESLint <code>react-hooks/exhaustive-deps</code>；用函数式更新 <code>setCount(c =&gt; c + 1)</code> 避免依赖旧值；把「当前会话 ID」通过 ref 或依赖显式传入并在切换时取消旧任务。根治之道是把异步逻辑收敛到自定义 Hook / 服务端状态库，减少手写 effect。</p>
+</div>
+<div class="debug">
+  <h4>现场二：整棵列表每输入一个字符就重渲染</h4>
+  <p><span class="stage">现象</span>搜索框输入时，下面 200 行表格卡顿。</p>
+  <p><span class="stage">原因</span>筛选关键字 state 放在页面顶层，每次输入触发整页重渲染，列表 props 中又传入了每次新建的内联对象与回调，<code>memo</code> 全部失效。</p>
+  <p><span class="stage">修复</span>关键字状态下移到搜索组件；用 <code>useMemo</code> 稳定派生列表、<code>useCallback</code> 稳定回调；列表项 <code>memo</code> 且 props 用原始值；大数据量上虚拟列表。先量Profiler 再优化，别盲目到处套 memo。</p>
+</div>
+<div class="debug">
+  <h4>现场三：Next.js 全标 'use client'，首屏更慢</h4>
+  <p><span class="stage">现象</span>迁移 Next.js 后首屏 JS 反而变大，控制台报 hydration mismatch。</p>
+  <p><span class="stage">原因</span>为了省事在每个文件顶部加 <code>'use client'</code>，导致整棵树进入客户端 bundle、丧失 RSC 收益；服务端与客户端渲染出不一致内容（如直接用 <code>Date.now()</code>、<code>window</code>）。</p>
+  <p><span class="stage">修复</span>只在真正需要交互的叶子组件标 <code>'use client'</code>，数据获取留在 Server Component；随时间/环境变化的内容放到客户端渲染或用 <code>suppressHydrationWarning</code> 谨慎处理；用 <code>next build</code> 的 bundle 分析确认客户端体积。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">协调 Reconciliation</span></td><td>不理解重渲染代价，性能靠猜</td><td>分析渲染性能</td><td>以为渲染等于 DOM 更新</td></tr>
+<tr><td><span class="term">key</span></td><td>列表复用错乱、状态串位</td><td>列表渲染</td><td>用数组下标当 key（列表会增删/重排时）</td></tr>
+<tr><td><span class="term">memo / useMemo / useCallback</span></td><td>无谓重渲染或滥用反而更慢</td><td>稳定引用、缩小渲染范围</td><td>到处套 memo；props 每次新建导致 memo 失效</td></tr>
+<tr><td><span class="term">闭包陷阱</span></td><td>异步回调读到旧 state</td><td>effect/定时器/订阅</td><td>以为 state 在闭包里会「自动更新」</td></tr>
+<tr><td><span class="term">Server Component</span></td><td>敏感逻辑与重依赖进客户端</td><td>数据获取、静态内容</td><td>以为它能用 useState/useEffect</td></tr>
+<tr><td><span class="term">水合 Hydration</span></td><td>SSR 页面交互失效或 mismatch 报错</td><td>SSR/RSC 应用</td><td>忽略服务端与客户端初始渲染必须一致</td></tr>
+<tr><td><span class="term">ISR / revalidate</span></td><td>动态页面全量 SSR 成本高</td><td>可容忍陈旧窗口的页面</td><td>把所有页面都设极短 revalidate，退化成每次渲染</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：React 技术栈的取舍</h2>
+<ul>
+  <li><strong>服务端状态 vs 客户端状态</strong>：列表/详情等服务端数据交给 TanStack Query / SWR（缓存、失效、重试、乐观更新），不要手写一堆 <code>useEffect + useState</code> 造轮子；局部 UI 状态（弹窗、输入）才用 useState。</li>
+  <li><strong>渲染边界纪律</strong>：制定「RSC 优先、client 最小化」规则，配合 bundle 体积门禁；交互组件通过 props 接收服务端数据，写操作后调用 <code>router.refresh()</code> 或失效查询缓存保持一致。</li>
+  <li><strong>状态库选型</strong>：Zustand 轻量适合多数应用；Redux Toolkit 适合复杂跨团队领域状态与可追溯调试；不要把服务端缓存塞进全局状态库手动同步。</li>
+  <li><strong>反模式</strong>：顶层巨型 state + 层层 props 透传；用 <code>useEffect</code> 链式派生数据；<code>'use client'</code> 全量铺开；列表用 index 当 key；缺乏清理函数的订阅与定时器。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜渲染优化</strong><p>一个聊天页流式输出时整棵消息列表卡顿，请给出至少 3 层优化并说明各自解决的问题。</p></div>
+<div class="answer"><strong>参考答案：</strong>① 结构上把流式文本状态下移到当前消息叶子组件，避免整列表重渲染；② 渲染上用 <code>memo</code> 隔离历史消息项，props 保持稳定引用；③ 更新频率上用 <code>requestAnimationFrame</code> 把每 token 的 setState 合并为每帧一次；④ 超长列表用虚拟列表控制 DOM 数量；⑤ 卸载/切换会话时取消 reader 与 rAF。三层分别解决「渲染范围」「更新频率」「DOM 规模」。</div>
+<div class="exercise"><strong>题 2｜RSC 边界</strong><p>一个订单详情页：需要展示订单数据、支持筛选与退款弹窗、需要登录态。请划分 Server / Client Component 边界。</p></div>
+<div class="answer"><strong>参考答案：</strong>页面与布局为 Server Component：在服务端校验登录态（读 HttpOnly Cookie）、获取订单数据、渲染静态标题与详情；<code>OrderFilter</code>、<code>RefundDialog</code>、<code>OrderTable</code> 的交互部分标 <code>'use client'</code>，接收服务端传入的初始数据与权限标志；退款提交走 Server Action 或 API Route，服务端再次鉴权并校验业务状态后用 <code>revalidateTag</code> 或 <code>router.refresh()</code> 刷新。敏感鉴权与数据获取不进客户端 bundle。</div>
+<div class="exercise"><strong>题 3｜依赖数组</strong><p>为什么 <code>useEffect(() =&gt; { const t = setInterval(() =&gt; setCount(count + 1), 1000); return () =&gt; clearInterval(t); }, [])</code> 里 count 永远停在 1？如何修复？</p></div>
+<div class="answer"><strong>参考答案：</strong>空依赖数组让 effect 只在挂载时创建一次定时器，回调闭包捕获的是首次渲染的 <code>count=0</code>，之后每次都执行 <code>setCount(0+1)</code>。修复用函数式更新 <code>setCount(c =&gt; c + 1)</code>，不依赖闭包里的 count；或对确实依赖外部变量的 effect 补齐依赖数组并正确处理清理。优先考虑把「定时器 + 计数」封装成自定义 Hook，减少裸露 effect。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>UI = f(state) 意味着什么？渲染与 DOM 更新的区别是什么？</li>
+  <li>为什么把 state 下移、稳定 props 引用能减少重渲染？<code>memo</code> 何时有效何时无效？</li>
+  <li>useEffect 的闭包陷阱是怎么产生的？函数式更新与依赖数组各解决什么？</li>
+  <li>Server Component 与 Client Component 的边界该划在哪？为什么不该全标 <code>'use client'</code>？</li>
+  <li>水合不一致（hydration mismatch）通常是什么原因？如何避免？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>两种框架心智之后，看它们如何管理状态：<a href="./06-状态管理与数据流.html">06 状态管理与数据流</a>；再看工程与构建如何支撑多项目：<a href="./07-前端工程化与构建体系.html">07 前端工程化与构建体系</a>。流式交互的完整前端方案见 <a href="./09-流式交互与实时前端.html">09 流式交互与实时前端</a>。也可回 <a href="./00-前端架构师技能地图.html">技能地图</a>。</p>
+
+<footer>前端架构师学习手册 · 05/13 · React 与 Next.js 架构</footer>
+</div>
+</body>
+</html>

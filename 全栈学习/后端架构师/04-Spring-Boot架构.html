@@ -1,0 +1,729 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>04 · Spring Boot 与分层架构｜后端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">BACKEND ARCHITECT · 04</span>
+  <h1>Spring Boot 与分层架构</h1>
+  <p class="lead">下单接口本地跑得好好的，一上预发就出现「订单写了、券也核销了，库存却没扣成」，日志只有一行 warn，<code>@Transactional</code> 明明加在方法上。问题通常不是框架，而是你没看清 Bean 如何被创建、被代理、被调用。如果你是第一次接触后端，别急：<strong>「三、从零跑通」的 0 节从建项目、写第一个接口、认识常用注解讲起</strong>，跑通之后再读 1~3 节和后面的 Bean、代理、事务机制，就能把「能用」和「懂为什么」连起来。</p>
+  <div class="pills">
+    <span class="pill pi">Spring Boot 3.x</span>
+    <span class="pill pg">零基础起步 · 注解速查 · 分层 · 代理 · 事务</span>
+    <span class="pill pa">含从空项目到订单创建的完整示例</span>
+  </div>
+  <nav>
+    <a href="#problem">问题</a>
+    <a href="#model">心智模型</a>
+    <a href="#walk">从零跑通</a>
+    <a href="#debug">失败现场</a>
+    <a href="#terms">名词对照</a>
+    <a href="#architect">架构师视角</a>
+    <a href="#exercise">练习</a>
+    <a href="#check">自检</a>
+    <a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>现场：一笔「只写了一半」的订单</h4>
+  <p>促销上线第二天，客服收到 7 笔投诉：用户说「下单提示库存不足，但刷新后多了一笔待支付订单，券也显示已使用」。</p>
+  <p>日志里的链路是：<code>OrderController.create</code> → <code>OrderService.createOrder</code>（标了 <code>@Transactional</code>）→ 写订单、核销券 → <code>this.deductStock()</code> 扣库存。扣库存抛了 <code>DuplicateKeyException</code>，但外层 <code>try { this.deductStock(...); } catch (Exception e) { log.warn(...); }</code> 把异常吞了；而 <code>deductStock</code> 是 <code>private</code>，上面还标了 <code>@Transactional(REQUIRES_NEW)</code>，你以为它会独立回滚。单测直接 <code>new OrderService(...)</code> 调 <code>deductStock</code> 抛异常，订单确实没写进去；一从 Controller 进来就不回滚。</p>
+  <p>同一周，另一个服务的 <code>OrderService</code> 与 <code>CouponService</code> 构造器互相注入，部署直接启动失败；测试环境的 <code>application.yml</code> 写死了库地址和密码，换到预发只能改配置重打包。根因是同一个：<strong>不清楚容器如何创建 Bean、如何用代理包住 Bean、请求在分层架构里经过哪些边界。</strong></p>
+</div>
+<p>学完这一章，你应该能做到：</p>
+<ul>
+  <li>画出 <code>SpringApplication.run()</code> 的关键阶段与 Bean 生命周期，说清自动配置何时、按什么条件生效，AOP 代理在哪一步产生；</li>
+  <li>独立写出 Controller → Service → Mapper 职责清晰，带校验、统一异常和事务的订单创建接口；</li>
+  <li>遇到事务失效、循环依赖、启动失败或配置写死时快速定位机制，并在评审里讲清模块依赖方向、事务边界与优雅停机。</li>
+</ul>
+
+<h2 id="model">二、心智模型</h2>
+<div class="model">
+  <h4>比喻：Spring Boot 是一家「先配菜单、再开火、最后统一接待」的餐厅</h4>
+  <p><strong>BeanDefinition 是菜单上的菜名和做法</strong>，只是描述不是菜；<strong>BeanFactory 是后厨</strong>，非懒加载单例在开门前全部做好；<strong>BeanPostProcessor 是出餐前的加工台</strong>，AOP 代理在这里给 Bean 套上「替身」；<strong>自动配置是总部给的缺省菜单</strong>，只要你自己写了一张菜谱（声明 <code>@Bean</code>），就优先用你的；<strong>DispatcherServlet 是前台唯一接待员</strong>，请求先经它按 URL 派给窗口（Controller），Controller 不炒菜，只接单和摆盘。</p>
+<pre><code>SpringApplication.run(OrderApplication.class, args)
+  1. prepareEnvironment  读 yml / 环境变量 / 命令行参数，决定激活哪个 profile
+  2. prepareContext      注册启动类 → 扫描 @Component → 加载自动配置候选（只是 BeanDefinition）
+  3. refreshContext  ← 核心
+       ├─ invokeBeanFactoryPostProcessors  解析自动配置：按 @ConditionalOnClass / @ConditionalOnMissingBean 筛选
+       ├─ registerBeanPostProcessors       注册 AOP、事务、校验等后置处理器
+       ├─ onRefresh                        创建 Tomcat 并绑定端口（端口冲突在此失败）
+       └─ finishBeanFactoryInitialization  实例化全部非懒加载单例：
+            实例化 → 属性填充 → Aware → 前置处理 → @PostConstruct → 后置处理（AOP 代理在此产生）
+  4. started / ready     发布 ApplicationReadyEvent，开始接流量</code></pre>
+<pre><code> POST /api/orders
+   ▼
+ Tomcat 线程池 ─▶ Filter 链（编码/鉴权/MDC）─▶ DispatcherServlet（唯一入口）─▶ HandlerMapping 找 handler
+   ─▶ HandlerAdapter（参数解析 + @Valid + 返回值序列化）─▶ Controller ─▶ Service（事务代理）─▶ Mapper ─▶ HikariCP ─▶ MySQL
+   记法：Controller 管进出，Service 管规则和事务，Mapper 管 SQL，DO 只在 Service 与 Mapper 间流动。
+
+ 外部调用 orderService.createOrder()  ─▶ [代理] ─▶ 开启事务 ─▶ [目标对象] 业务 ─▶ 提交 / 回滚
+ 目标对象内部的 this.deductStock()    ─▶ 直接调用 [目标对象]，不经过代理，注解形同注释</code></pre>
+  <h4>关键角色如何协作</h4>
+  <ul>
+    <li><strong>自动配置类</strong>只是带条件的 <code>@Configuration</code>：<code>@ConditionalOnMissingBean</code> 让你声明的数据源优先生效；<code>--debug</code> 看条件评估报告。</li>
+    <li><strong>代理由 BeanPostProcessor 生成</strong>：事务的 <code>InfrastructureAdvisorAutoProxyCreator</code> 在 <code>postProcessAfterInitialization</code> 发现 <code>@Transactional</code> 方法，返回 CGLIB 子类代理；<code>@Cacheable</code>、<code>@Async</code>、自定义切面同理。</li>
+    <li><strong>Service 是事务边界</strong>（一用例一公开方法，只做本库写与内存计算，远程调用放事务外）；<strong>Filter 属 Servlet 容器</strong>，拦得住 404，<strong>Interceptor 属 Spring MVC</strong>，拿得到 Handler 元数据，适合接口级权限与计时。</li>
+  </ul>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<div class="note ok"><strong>阅读路线：</strong>第一次学后端请从 <strong>0. 新人起步</strong> 开始，按顺序把「第一个接口 → 注解 → 分层 → 配置 → 连数据库」亲手跑一遍；有基础后可直接看 1~3 节的完整订单示例，再回头读「二、心智模型」理解 Bean 与代理的原理。</div>
+
+<h3>0. 新人起步：从空项目到第一个接口</h3>
+<p>这一节的目标是：<strong>不依赖任何已有代码，从零建一个 Spring Boot 工程，跑通接口，看懂每个注解在干什么</strong>。先不用 MySQL、不用 MyBatis，用内存 <code>Map</code> 假装存储，把「请求进来 → 代码处理 → 响应出去」这条最短的链路跑通，再逐步加数据库和分层。</p>
+
+<h4>0.1 环境准备与创建项目</h4>
+<ul>
+  <li><strong>JDK 17</strong>：Spring Boot 3.x 最低要求 Java 17，终端执行 <code>java -version</code> 确认；</li>
+  <li><strong>Maven 3.8+</strong>（或 Gradle）：负责下载依赖、编译打包，执行 <code>mvn -v</code> 确认；</li>
+  <li><strong>IntelliJ IDEA</strong>（Ultimate/Community 均可）：写代码、点一下就能启动。</li>
+</ul>
+<p>创建项目有两种方式，推荐先用网页向导 <strong>start.spring.io</strong>（Spring Initializr）：</p>
+<ol>
+  <li>Project 选 Maven、Language 选 Java、Spring Boot 选 3.2.x；</li>
+  <li>Group 填 <code>com.shop</code>，Artifact 填 <code>order-service</code>；</li>
+  <li>Dependencies 先只勾 <strong>Spring Web</strong>（自带 Tomcat 和 JSON 处理）；之后按需要加 <strong>Validation</strong>（参数校验）、<strong>MyBatis Framework</strong> + <strong>MySQL Driver</strong>（连数据库）、<strong>Lombok</strong>（少写 getter/构造器）；</li>
+  <li>点 Generate 下载 zip，解压后用 IDEA 打开 <code>pom.xml</code>，等依赖下载完即可。</li>
+</ol>
+<p>生成的 <code>pom.xml</code> 是项目的「依赖清单」，逐块看懂它：</p>
+<pre><code>&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;project xmlns="http://maven.apache.org/POM/4.0.0" ...&gt;
+  &lt;modelVersion&gt;4.0.0&lt;/modelVersion&gt;
+
+  &lt;!-- 1) 继承官方父工程：统一管理所有依赖的版本，你不用自己记版本号 --&gt;
+  &lt;parent&gt;
+    &lt;groupId&gt;org.springframework.boot&lt;/groupId&gt;
+    &lt;artifactId&gt;spring-boot-starter-parent&lt;/artifactId&gt;
+    &lt;version&gt;3.2.5&lt;/version&gt;
+  &lt;/parent&gt;
+
+  &lt;groupId&gt;com.shop&lt;/groupId&gt;
+  &lt;artifactId&gt;order-service&lt;/artifactId&gt;
+  &lt;version&gt;0.0.1-SNAPSHOT&lt;/version&gt;
+  &lt;properties&gt;&lt;java.version&gt;17&lt;/java.version&gt;&lt;/properties&gt;
+
+  &lt;dependencies&gt;
+    &lt;!-- 2) starter = 「依赖套餐」：一个坐标自动拉来 Web 需要的一整套 jar --&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;org.springframework.boot&lt;/groupId&gt;
+      &lt;artifactId&gt;spring-boot-starter-web&lt;/artifactId&gt;   &lt;!-- Tomcat + Spring MVC + Jackson --&gt;
+    &lt;/dependency&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;org.springframework.boot&lt;/groupId&gt;
+      &lt;artifactId&gt;spring-boot-starter-validation&lt;/artifactId&gt; &lt;!-- @NotNull 等校验 --&gt;
+    &lt;/dependency&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;org.projectlombok&lt;/groupId&gt;
+      &lt;artifactId&gt;lombok&lt;/artifactId&gt;                    &lt;!-- @Data / @RequiredArgsConstructor --&gt;
+      &lt;optional&gt;true&lt;/optional&gt;
+    &lt;/dependency&gt;
+  &lt;/dependencies&gt;
+
+  &lt;build&gt;
+    &lt;plugins&gt;
+      &lt;!-- 3) 打成「可执行 fat jar」：java -jar 就能跑，内置 Tomcat --&gt;
+      &lt;plugin&gt;
+        &lt;groupId&gt;org.springframework.boot&lt;/groupId&gt;
+        &lt;artifactId&gt;spring-boot-maven-plugin&lt;/artifactId&gt;
+      &lt;/plugin&gt;
+    &lt;/plugins&gt;
+  &lt;/build&gt;
+&lt;/project&gt;</code></pre>
+<p>目录结构各司其职，先记住这张图：</p>
+<pre><code>order-service/
+├── pom.xml                                   # 依赖清单
+└── src/
+    ├── main/
+    │   ├── java/com/shop/order/
+    │   │   ├── OrderApplication.java         # 启动类（含 main 方法，程序入口）
+    │   │   ├── controller/                   # 接请求、回响应（HTTP 层）
+    │   │   ├── service/                      # 业务规则与事务
+    │   │   ├── mapper/                       # 访问数据库（MyBatis 接口）
+    │   │   └── domain/ (或 dto/vo/entity/)   # 数据对象
+    │   └── resources/
+    │       └── application.yml               # 配置文件（端口、数据库地址等）
+    └── test/java/...                          # 测试代码</code></pre>
+
+<h4>0.2 第一个接口：Hello World</h4>
+<p>先写启动类，它是整个程序的入口：</p>
+<pre><code>// src/main/java/com/shop/order/OrderApplication.java
+package com.shop.order;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+@SpringBootApplication        // 核心注解：告诉 Spring「从这里开始扫描、并开启自动配置」
+public class OrderApplication {
+    public static void main(String[] args) {
+        SpringApplication.run(OrderApplication.class, args);   // 启动内嵌 Tomcat 并装配所有 Bean
+    }
+}</code></pre>
+<p>再写一个最简单的控制器：</p>
+<pre><code>// src/main/java/com/shop/order/controller/HelloController.java
+package com.shop.order.controller;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController                       // = @Controller + @ResponseBody：返回的内容直接写成 JSON/文本，不跳页面
+@RequestMapping("/api/hello")         // 给这个类的所有接口统一加路径前缀
+public class HelloController {
+
+    @GetMapping                      // 处理 GET /api/hello
+    public String hello() {
+        return "Hello, Spring Boot!";
+    }
+}</code></pre>
+<p>配置文件 <code>src/main/resources/application.yml</code>：</p>
+<pre><code>server:
+  port: 8080                         # 服务监听端口，浏览器就访问这个端口</code></pre>
+<p><strong>怎么启动：</strong>在 IDEA 里右键 <code>OrderApplication</code> → Run；或终端执行 <code>mvn spring-boot:run</code>；打包后执行 <code>mvn package</code> 再 <code>java -jar target/order-service-0.0.1-SNAPSHOT.jar</code>。看到控制台出现 <code>Tomcat started on port 8080</code> 和 <code>Started OrderApplication</code> 就成功了。打开浏览器访问 <code>http://localhost:8080/api/hello</code>，或用终端 <code>curl http://localhost:8080/api/hello</code>，应看到 <code>Hello, Spring Boot!</code>。</p>
+<div class="note"><strong>一句话理解 <code>@SpringBootApplication</code>：</strong>它其实是三个注解的合体——<code>@SpringBootConfiguration</code>（这是个配置类）+ <code>@EnableAutoConfiguration</code>（按依赖自动帮你配好 Tomcat、Jackson 等）+ <code>@ComponentScan</code>（扫描当前包及其子包下的 <code>@Component/@Controller/@Service</code> 等，把它们变成 Bean）。所以<strong>启动类要放在最外层包</strong>，否则扫不到子包里的类。</div>
+
+<h4>0.3 最常用的一批注解：请求怎么进来、参数怎么拿</h4>
+<p>Spring MVC 用注解把「HTTP 请求」映射到「Java 方法」。先记这张速查表，再对照代码看：</p>
+<table>
+<tr><th>注解</th><th>用在哪 / 解决什么</th><th>举例</th></tr>
+<tr><td><span class="term">@RestController</span></td><td>标在类上，返回 JSON/文本（做后端 API 几乎都用它）</td><td><code>@RestController public class UserController</code></td></tr>
+<tr><td><span class="term">@Controller</span></td><td>标在类上，返回页面模板（前后端分离项目较少用）</td><td>返回 Thymeleaf/JSP 页面</td></tr>
+<tr><td><span class="term">@RequestMapping</span></td><td>映射路径，可指定方法；常放类上做统一前缀</td><td><code>@RequestMapping("/api/users")</code></td></tr>
+<tr><td><span class="term">@GetMapping / @PostMapping / @PutMapping / @DeleteMapping</span></td><td>分别对应查询 / 新增 / 修改 / 删除，等价于 <code>@RequestMapping(method=...)</code></td><td><code>@GetMapping("/{id}")</code></td></tr>
+<tr><td><span class="term">@RequestBody</span></td><td>把请求体的 JSON 自动转成 Java 对象（常用于 POST/PUT）</td><td><code>create(@RequestBody @Valid UserReq req)</code></td></tr>
+<tr><td><span class="term">@RequestParam</span></td><td>取 URL 查询参数 <code>?page=1&amp;size=10</code></td><td><code>@RequestParam(defaultValue="1") int page</code></td></tr>
+<tr><td><span class="term">@PathVariable</span></td><td>取路径里的变量 <code>/users/1001</code></td><td><code>@PathVariable Long id</code></td></tr>
+<tr><td><span class="term">@RequestHeader</span></td><td>取请求头，如 <code>Authorization</code>、<code>X-Trace-Id</code></td><td><code>@RequestHeader("X-Trace-Id") String traceId</code></td></tr>
+<tr><td><span class="term">@Valid</span></td><td>触发 DTO 上的校验注解，不通过自动返回 400</td><td><code>@Valid CreateOrderRequest req</code></td></tr>
+<tr><td><span class="term">@ResponseStatus</span></td><td>指定响应状态码，如创建成功返回 201</td><td><code>@ResponseStatus(HttpStatus.CREATED)</code></td></tr>
+</table>
+<p>下面这个 <code>UserController</code> 用内存 <code>Map</code> 演示「增删改查 + 三种取参方式」，复制到项目里就能跑（先不加 Service，下一节再分层）：</p>
+<pre><code>package com.shop.order.controller;
+
+import jakarta.validation.Valid;                 // 注意：Spring Boot 3 用 jakarta.*，不是 javax.*
+import jakarta.validation.constraints.*;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.*;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+
+@RestController
+@RequestMapping("/api/users")
+public class UserController {
+    private final Map&lt;Long, String&gt; users = new ConcurrentHashMap&lt;&gt;();  // 临时内存存储，仅用于练习
+    private final Map&lt;Long, Integer&gt; ages  = new ConcurrentHashMap&lt;&gt;();
+
+    // ① 取查询参数：GET /api/users?page=1&amp;size=10
+    @GetMapping
+    public Map&lt;String, Object&gt; list(
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        return Map.of("page", page, "size", size, "total", users.size(), "data", users);
+    }
+
+    // ② 取路径变量：GET /api/users/1001
+    @GetMapping("/{id}")
+    public String get(@PathVariable Long id) {
+        return users.getOrDefault(id, "NOT_FOUND");
+    }
+
+    // ③ 取请求体 JSON：POST /api/users  {"id":1001,"name":"张三","age":20}
+    //    入参用 DTO（record）+ @Valid 校验，不直接拿 Map 或数据库实体接参
+    public record CreateUserReq(
+            @NotNull @Positive Long id,
+            @NotBlank @Size(max = 20) String name,
+            @Min(1) @Max(120) Integer age) {}
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)          // 成功创建返回 201
+    public String create(@RequestBody @Valid CreateUserReq req) {
+        users.put(req.id(), req.name());
+        ages.put(req.id(), req.age());
+        return "created: " + req.name();
+    }
+
+    @DeleteMapping("/{id}")
+    public String delete(@PathVariable Long id) {
+        users.remove(id);
+        ages.remove(id);
+        return "deleted: " + id;
+    }
+}</code></pre>
+<p>用 <code>curl</code> 试一遍，感受三种取参方式：</p>
+<pre><code>curl -X POST http://localhost:8080/api/users -H "Content-Type: application/json" \
+     -d '{"id":1001,"name":"张三","age":20}'        # → created: 张三（201）
+curl http://localhost:8080/api/users/1001            # → 张三
+curl "http://localhost:8080/api/users?page=1&amp;size=5"  # → {"page":1,"size":5,"total":1,"data":{...}}
+curl -X POST http://localhost:8080/api/users -H "Content-Type: application/json" \
+     -d '{"id":1002,"name":"","age":200}'            # → 400，@NotBlank 和 @Max 校验失败</code></pre>
+<table>
+<tr><th>写法</th><th>为什么</th><th>不做会怎样</th></tr>
+<tr><td>入参用 DTO + <code>@Valid</code></td><td>只暴露允许客户端传的字段，格式错误自动 400</td><td>直接用数据库实体接参，前端可传 <code>id</code>、<code>balance</code> 越权改字段</td></tr>
+<tr><td><code>jakarta.validation.*</code></td><td>Spring Boot 3 迁到 Jakarta 命名空间</td><td>引 <code>javax.validation</code> 会找不到注解或校验不生效</td></tr>
+<tr><td><code>ConcurrentHashMap</code> 而非 <code>HashMap</code></td><td>Tomcat 多线程同时处理请求，避免并发写坏 Map</td><td>高并发下 <code>HashMap</code> 可能死循环/丢数据</td></tr>
+<tr><td><code>201 CREATED</code></td><td>HTTP 语义清晰，监控能区分成功创建与查询</td><td>所有接口一律 200，监控看不出业务结果</td></tr>
+</table>
+
+<h4>0.4 分层与依赖注入：别把业务都堆在 Controller</h4>
+<p>上面的例子把存储写在 Controller 里，只适合练手。真实项目要分层：<strong>Controller 只接请求/回响应，Service 放业务规则，Mapper 访问数据库</strong>。对象之间不自己 <code>new</code>，而是交给 Spring 容器创建和装配——这就是 <strong>IoC（控制反转）/ DI（依赖注入）</strong>：你只声明「我需要谁」，Spring 负责把依赖传进来。</p>
+<table>
+<tr><th>注解</th><th>标在哪 / 作用</th></tr>
+<tr><td><span class="term">@Component</span></td><td>通用组件，被 Spring 扫描成 Bean</td></tr>
+<tr><td><span class="term">@Service</span></td><td>业务逻辑层（语义化的 @Component）</td></tr>
+<tr><td><span class="term">@Repository</span></td><td>数据访问层（Spring 还会翻译数据访问异常）</td></tr>
+<tr><td><span class="term">@Mapper</span></td><td>MyBatis 的 Mapper 接口，由 MyBatis 生成实现类并交给 Spring</td></tr>
+<tr><td><span class="term">@Configuration + @Bean</span></td><td>配置类里手动声明第三方对象为 Bean（如 RestTemplate、ObjectMapper）</td></tr>
+<tr><td><span class="term">@Autowired</span></td><td>按类型注入依赖；<strong>推荐用构造器注入而不是字段注入</strong></td></tr>
+<tr><td><span class="term">@RequiredArgsConstructor</span></td><td>Lombok 注解：为所有 <code>final</code> 字段自动生成构造器，配合构造器注入最简洁</td></tr>
+</table>
+<p>把 0.3 的用户例子改成分层版（仍用内存存储，便于零依赖运行）：</p>
+<pre><code>// 1) Service 接口与实现：业务规则放这里
+public interface UserService {
+    String nameOf(Long id);
+    void create(Long id, String name, int age);
+}
+@Service                                     // 交给 Spring 管理
+public class InMemoryUserService implements UserService {
+    private final Map&lt;Long, String&gt; store = new ConcurrentHashMap&lt;&gt;();
+    @Override public String nameOf(Long id) {
+        String name = store.get(id);
+        if (name == null) throw new IllegalArgumentException("用户不存在: " + id); // 业务规则示例
+        return name;
+    }
+    @Override public void create(Long id, String name, int age) {
+        if (age &lt; 1 || age &gt; 120) throw new IllegalArgumentException("年龄不合法");
+        store.put(id, name);
+    }
+}
+
+// 2) Controller 只做协议适配，依赖通过构造器传入
+@RestController @RequestMapping("/api/users")
+public class UserController {
+    private final UserService userService;                 // final，不可变
+    public UserController(UserService userService) {       // 构造器注入：Spring 自动把 UserService 传进来
+        this.userService = userService;
+    }
+    // 用 Lombok 时可简化为：@RequiredArgsConstructor + private final UserService userService;
+
+    @GetMapping("/{id}")
+    public String get(@PathVariable Long id) { return userService.nameOf(id); }
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public String create(@RequestBody @Valid CreateUserReq req) {
+        userService.create(req.id(), req.name(), req.age());
+        return "created: " + req.name();
+    }
+    public record CreateUserReq(@NotNull @Positive Long id,
+                                @NotBlank @Size(max = 20) String name,
+                                @Min(1) @Max(120) Integer age) {}
+}</code></pre>
+<div class="note warn"><strong>为什么推荐构造器注入（<code>private final</code> + 构造器），而不是在字段上直接 <code>@Autowired</code>？</strong>① 依赖在创建对象时就齐全，不会出现「对象还没初始化完就被用到」；② 单测时可以直接 <code>new UserController(new InMemoryUserService())</code>，无需启动 Spring；③ 依赖是最终字段，不会被意外替换；④ 构造器中需要两个互相依赖的 Bean 时会立刻报循环依赖，让问题早暴露（详见「四、失败现场 2」）。</div>
+
+<h4>0.5 读配置：application.yml 与 @Value / @ConfigurationProperties</h4>
+<p>把会随环境变化的值（端口、超时、限次）写进 <code>application.yml</code>，不要写死在代码里。yml 靠缩进表达层级，<code>key: value</code>，同级对齐：</p>
+<pre><code># application.yml —— 所有环境共用的默认值
+server:
+  port: 8080
+order:
+  pay-timeout: 30m          # 自定义业务配置
+  max-item-kinds: 50
+  allowed-channels:         # 列表写法
+    - ALIPAY
+    - WECHAT</code></pre>
+<p>两种读取方式：</p>
+<pre><code>// 方式一：@Value 读单个值，适合零散配置
+@Value("${order.pay-timeout}") private String payTimeout;
+
+// 方式二：@ConfigurationProperties 把一组配置绑定成对象，适合成组配置（推荐）
+@Component
+@ConfigurationProperties(prefix = "order")
+public class OrderProperties {
+    private String payTimeout;
+    private int maxItemKinds;
+    private List&lt;String&gt; allowedChannels;
+    // getter / setter（或用 Lombok @Data）；加 @Validated + @Min 可在启动时校验
+}</code></pre>
+<p><strong>多环境切换：</strong>建 <code>application-dev.yml</code>、<code>application-prod.yml</code> 只写差异项，用 <code>spring.profiles.active: dev</code> 或启动参数 <code>--spring.profiles.active=prod</code> 决定激活哪个，做到「一份 jar 多处运行」。敏感信息（数据库密码）用环境变量 <code>${DB_PASSWORD}</code> 注入，绝不提交到仓库。</p>
+
+<h4>0.6 连上数据库：最小 MyBatis 示例</h4>
+<p>把 0.3 的内存存储换成 MySQL，只需三步。先在 <code>pom.xml</code> 加依赖：</p>
+<pre><code>&lt;dependency&gt;
+  &lt;groupId&gt;org.mybatis.spring.boot&lt;/groupId&gt;
+  &lt;artifactId&gt;mybatis-spring-boot-starter&lt;/artifactId&gt;
+  &lt;version&gt;3.0.3&lt;/version&gt;
+&lt;/dependency&gt;
+&lt;dependency&gt;
+  &lt;groupId&gt;com.mysql&lt;/groupId&gt;
+  &lt;artifactId&gt;mysql-connector-j&lt;/artifactId&gt;
+  &lt;scope&gt;runtime&lt;/scope&gt;
+&lt;/dependency&gt;</code></pre>
+<p>在 <code>application.yml</code> 配数据源（密码走环境变量）；<code>application.java</code> 启动类加 <code>@MapperScan("com.shop.order.mapper")</code>：</p>
+<pre><code>spring:
+  datasource:
+    url: jdbc:mysql://${DB_HOST:127.0.0.1}:3306/shop?useUnicode=true&amp;characterEncoding=utf8&amp;serverTimezone=Asia/Shanghai
+    username: ${DB_USER:root}
+    password: ${DB_PASSWORD:}      # 仓库里不写真密码
+    driver-class-name: com.mysql.cj.jdbc.Driver</code></pre>
+<pre><code>// 1) 实体类（DO，与表字段对应）
+public record UserDO(Long id, String name, Integer age) {}
+
+// 2) Mapper 接口：先用注解写简单 SQL，零 XML 就能跑（复杂动态 SQL 见手册 06）
+@Mapper
+public interface UserMapper {
+    @Select("SELECT id, name, age FROM t_user WHERE id = #{id}")
+    UserDO findById(Long id);
+    @Insert("INSERT INTO t_user(id, name, age) VALUES(#{id}, #{name}, #{age})")
+    int insert(UserDO user);
+}
+
+// 3) Service 注入 Mapper
+@Service @RequiredArgsConstructor
+public class DbUserService implements UserService {
+    private final UserMapper userMapper;
+    @Override public String nameOf(Long id) {
+        UserDO u = userMapper.findById(id);
+        if (u == null) throw new IllegalArgumentException("用户不存在: " + id);
+        return u.name();
+    }
+    @Override public void create(Long id, String name, int age) {
+        userMapper.insert(new UserDO(id, name, age));
+    }
+}</code></pre>
+<p>对应的建表 SQL（在本地 MySQL 的 <code>shop</code> 库执行）：</p>
+<pre><code>CREATE TABLE t_user (
+  id   BIGINT PRIMARY KEY,
+  name VARCHAR(20) NOT NULL,
+  age  INT NOT NULL
+);</code></pre>
+<p><code>#{}</code> 是 MyBatis 的预编译占位符，能防 SQL 注入；<code>${}</code> 是直接字符串拼接，<strong>绝不能用来接用户输入</strong>（详见手册 06）。到这一步，你已经拥有了一个「HTTP 接口 → Controller → Service → Mapper → MySQL」的完整后端服务，后面 1~3 节就是在它之上把校验、事务、异常处理做扎实。</p>
+
+<h4>0.7 新人常见报错速查</h4>
+<table>
+<tr><th>现象</th><th>最可能的原因与排查</th></tr>
+<tr><td>启动报 <code>Port 8080 was already in use</code></td><td>端口被占用。<code>lsof -nP -iTCP:8080 -sTCP:LISTEN</code> 看是谁，或设 <code>server.port=8081</code></td></tr>
+<tr><td>访问接口 404</td><td>类上/方法上的路径拼错；或启动类包层级太外，没扫到 Controller；检查控制台有没有 <code>Mapped "{/api/...}"</code></td></tr>
+<tr><td><code>NoSuchBeanDefinitionException: No qualifying bean of type '...'</code></td><td>该类没加 <code>@Service/@Component/@Mapper</code>，或不在启动类的扫描包内，或忘了 <code>@MapperScan</code></td></tr>
+<tr><td><code>Communications link failure</code></td><td>数据库没启动、地址/端口/库名错，或网络不通；先用mysql客户端直连验证</td></tr>
+<tr><td>POST 请求体进了方法却是 <code>null</code></td><td>参数前漏了 <code>@RequestBody</code>，或请求头没有 <code>Content-Type: application/json</code></td></tr>
+<tr><td>加了校验注解却不生效</td><td>漏了 <code>spring-boot-starter-validation</code> 依赖，或入参前漏 <code>@Valid</code></td></tr>
+<tr><td>改了代码不生效 / 中文乱码</td><td>开 DevTools 热重启；yml 加 <code>server.servlet.encoding.charset: UTF-8</code> 或确认数据库 URL 带 <code>characterEncoding=utf8</code></td></tr>
+<tr><td><code>Field injection is not recommended</code> 警告</td><td>用了字段 <code>@Autowired</code>；改成 <code>private final</code> + 构造器注入（见 0.4）</td></tr>
+</table>
+
+<h3>1. 接口层：DTO 收参、VO 出参、Controller 只做协议适配</h3>
+<p>跑通上面的最小链路后，来看一个更完整的下单示例。工程用 Spring Boot 3.2 + <code>mybatis-spring-boot-starter</code> 3.0.3 + <code>mysql-connector-j</code> + <code>spring-boot-starter-validation</code>；启动类写 <code>@SpringBootApplication @MapperScan("com.shop.order.mapper") @ConfigurationPropertiesScan</code>。示例涉及 t_order、t_order_item、t_sku、t_stock、t_coupon 五张表，重点看<strong>分层与边界</strong>。</p>
+<pre><code>// api/dto/CreateOrderRequest.java —— 入参 DTO：record 不可变，校验注解只管格式，业务规则留给 Service
+public record CreateOrderRequest(
+        @NotNull @Positive Long userId,
+        @NotEmpty @Size(max = 50) @Valid List&lt;OrderItemRequest&gt; items,      // 嵌套对象必须加 @Valid
+        @NotBlank @Pattern(regexp = "^1[3-9]\\d{9}$", message = "手机号格式不正确") String receiverPhone,
+        @DecimalMin("0.01") BigDecimal couponAmount) {                      // 可为 null，null 跳过校验
+    public record OrderItemRequest(@NotNull @Positive Long skuId, @NotNull @Min(1) @Max(99) Integer quantity) {}
+}
+// api/vo/OrderVO.java —— 出参 VO（数据库改字段不波及前端）；统一结果 Result&lt;T&gt; 含 code/message/data
+public record OrderVO(String orderNo, Integer status, BigDecimal payAmount, LocalDateTime createdAt) {}
+// api/OrderController.java —— 只做校验、委派、包装，没有业务 if
+@RestController @RequestMapping("/api/orders") @RequiredArgsConstructor
+public class OrderController {
+    private final OrderService orderService;
+    @PostMapping @ResponseStatus(HttpStatus.CREATED)
+    public Result&lt;OrderVO&gt; create(@RequestBody @Valid CreateOrderRequest req) {
+        return Result.ok(orderService.createOrder(req));
+    }
+}</code></pre>
+
+<h3>2. Service：业务规则与事务边界</h3>
+<pre><code>@Service @RequiredArgsConstructor           // 构造器注入：依赖 final，单测可直接 new
+public class OrderService {
+    private final OrderMapper orderMapper;
+    private final StockService stockService;  // 独立 Bean，扣库存经代理进入事务
+    private final CouponMapper couponMapper;
+    private final SkuMapper skuMapper;
+
+    @Transactional(rollbackFor = Exception.class, timeout = 3)
+    public OrderVO createOrder(CreateOrderRequest req) {
+        BigDecimal total = BigDecimal.ZERO;
+        List&lt;OrderItemDO&gt; items = new ArrayList&lt;&gt;();
+        for (var it : req.items()) {
+            BigDecimal price = skuMapper.findPrice(it.skuId());      // 生产应批量查价，见 06 的 N+1
+            if (price == null) throw new BizException(ErrorCode.SKU_NOT_FOUND);
+            total = total.add(price.multiply(BigDecimal.valueOf(it.quantity())));
+            items.add(OrderItemDO.of(it.skuId(), it.quantity(), price));
+        }
+        BigDecimal coupon = req.couponAmount() == null ? BigDecimal.ZERO : req.couponAmount();
+        String orderNo = OrderNoGenerator.next();
+        // 条件更新：影响 0 行 = 券不可用；并发下不会重复核销
+        if (coupon.signum() &gt; 0 &amp;&amp; couponMapper.useCoupon(req.userId(), coupon, orderNo) == 0)
+            throw new BizException(ErrorCode.COUPON_UNAVAILABLE);
+        stockService.reserve(items);              // 库存不足抛 BizException，整单回滚
+        OrderDO order = OrderDO.create(orderNo, req.userId(), total, coupon, req.receiverPhone());
+        orderMapper.insert(order);                // useGeneratedKeys 回填自增 id
+        items.forEach(it -&gt; it.setOrderId(order.getId()));
+        orderMapper.insertItems(items);           // 一条 SQL 写全部明细
+        return OrderConverter.toVO(order);        // DO 不出 Service
+    }
+}</code></pre>
+<p>其中 <code>StockService.reserve</code> 是独立 Bean，标默认 <code>@Transactional(REQUIRED)</code> 加入下单事务，执行条件 UPDATE（<code>available &gt;= #{qty}</code>）影响 0 行就抛 <code>BizException</code>；<code>OrderMapper.xml</code> 里主表 insert 带 <code>useGeneratedKeys="true" keyProperty="id"</code> 回填 id，明细用 <code>&lt;foreach&gt;</code> 拼多值 INSERT（06 详讲）。</p>
+
+<h3>3. 统一异常、配置外置与 AOP 观测</h3>
+<p>ErrorCode 枚举持有 code / message / HttpStatus（如 STOCK_SHORTAGE 对应 409），BizException 是携带它的运行时异常。</p>
+<pre><code>@RestControllerAdvice @Slf4j
+public class GlobalExceptionHandler {
+    @ExceptionHandler(BizException.class)        // 可预期：4xx，只打一行 warn，不打堆栈
+    public ResponseEntity&lt;Result&lt;Void&gt;&gt; onBiz(BizException e) {
+        log.warn("业务失败 code={} msg={}", e.getCode().getCode(), e.getMessage());
+        return ResponseEntity.status(e.getCode().getStatus()).body(Result.fail(e.getCode().getCode(), e.getMessage()));
+    }
+    @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class})
+    public ResponseEntity&lt;Result&lt;Void&gt;&gt; onBadRequest(Exception e) {   // 字段校验/JSON 错误：400
+        return ResponseEntity.badRequest().body(Result.fail("A0400", "参数校验失败"));
+    }
+    @ExceptionHandler(Exception.class)           // 兜底：完整堆栈 + 500，绝不吞掉
+    public ResponseEntity&lt;Result&lt;Void&gt;&gt; onUnknown(Exception e) {
+        log.error("未预期异常", e);
+        return ResponseEntity.internalServerError().body(Result.fail("B0500", "系统繁忙，请稍后重试"));
+    }
+}</code></pre>
+<pre><code># application.yml —— 默认值 + 环境占位符；prod 时叠加 application-prod.yml（只覆盖连接池 50、show-details: never）
+spring:
+  profiles.active: ${SPRING_PROFILES_ACTIVE:dev}
+  datasource:
+    url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3306}/${DB_NAME:shop}?serverTimezone=Asia/Shanghai&amp;characterEncoding=utf8
+    username: ${DB_USER:shop_app}
+    password: ${DB_PASSWORD:}          # 仓库不出现真密码，生产由环境变量 / Secret 注入
+    hikari: { maximum-pool-size: 30, connection-timeout: 3000, max-lifetime: 1500000 }   # 3s 拿不到连接快速失败
+  lifecycle.timeout-per-shutdown-phase: 30s
+server: { port: ${SERVER_PORT:8080}, shutdown: graceful }     # 先拒绝新请求，等在途请求收尾再退
+management:
+  endpoints.web.exposure.include: health,info,prometheus     # 生产绝不 include: "*"
+  endpoint.health: { probes.enabled: true, show-details: when_authorized }
+order: { pay-timeout: 30m, max-item-kinds: 50 }               # @ConfigurationProperties + @Validated 启动时绑定校验</code></pre>
+
+<table>
+<thead>
+<tr><th>代码/命令</th><th>为什么这么写</th><th>不这么写会怎样</th></tr>
+</thead>
+<tbody>
+<tr><td>@MapperScan("...mapper")</td><td>Mapper 只有接口，由 MapperFactoryBean 生成代理</td><td>报 NoSuchBeanDefinitionException；漏扫一个，运行时才 NPE</td></tr>
+<tr><td>DTO record + 嵌套字段 @Valid</td><td>不可变契约；加 @Valid 才级联校验</td><td>quantity=-1 漏进业务层；用 DO 接参会被人传 payAmount、status</td></tr>
+<tr><td>Result&lt;OrderVO&gt; + @ResponseStatus(CREATED)</td><td>Controller 只管协议；201 表达「已创建」</td><td>返回 DO 泄露成本价；一律 200 时监控看不出失败</td></tr>
+<tr><td>@RequiredArgsConstructor + final</td><td>依赖构造时齐全，单测直接 new</td><td>字段注入靠反射，脱离 Spring 无法实例化，还掩盖循环依赖</td></tr>
+<tr><td>rollbackFor = Exception.class, timeout = 3</td><td>受检异常也回滚；超时防慢事务占连接和行锁</td><td>默认只对 RuntimeException 回滚；慢 SQL 长期占着连接池</td></tr>
+<tr><td>券 useCoupon 条件 UPDATE 看影响行数</td><td>判断 + 修改压成一条原子 SQL，0 行即抢不到</td><td>先 SELECT 再 UPDATE：并发请求都读到未使用，一券核销两次</td></tr>
+<tr><td>库存 WHERE available &gt;= #{qty}，0 行抛异常</td><td>不超卖由数据库保证；运行时异常回滚整单</td><td>先查后扣会超卖；异常被吞则订单与库存不一致</td></tr>
+<tr><td>useGeneratedKeys 回填 id 后 foreach 写明细</td><td>明细需要 orderId；多值插入 1 次往返代替 N 次</td><td>不回填则 order_id 为空；50 条明细 = 50 次网络往返</td></tr>
+<tr><td>三类 @ExceptionHandler</td><td>业务 4xx、校验 400、未知 500 打堆栈，各取所需</td><td>一把 catch 后返回 200 + 文案：事务不回滚、告警不触发、无线索</td></tr>
+<tr><td>yml 占位符 + Profile + 配置属性类 + 优雅停机</td><td>一份 jar 多处运行，只写差异；启动时校验；先摘流量再收尾</td><td>写死 IP 和密码；在途订单被截断；DB 检查放进 liveness 会集体重启</td></tr>
+</tbody>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场 1｜注解明明加了，事务为什么不回滚</h4>
+  <p><span class="stage">现象</span>预发压测，下单扣库存抛 <code>DuplicateKeyException</code>，订单主表记录还在，优惠券已变成「已使用」；日志只有一行 <code>WARN 扣库存失败</code>。单测直接 <code>new</code> Service 调却回滚正常。</p>
+  <p><span class="stage">原因</span>四个坑叠在一起：① <strong>自调用</strong>：<code>createOrder()</code> 里 <code>this.deductStock()</code> 不经过代理，<code>REQUIRES_NEW</code> 被忽略；② <strong>非 public</strong>：<code>private</code> 方法 CGLIB 代理拦不到；③ <strong>异常被吞</strong>：<code>catch</code> 后正常返回，代理认为成功，于是提交；④ <strong>受检异常</strong>：即便不吞，默认只对 <code>RuntimeException</code> 回滚，抛 <code>IOException</code> 照样提交。单测「正常」是因为绕过了代理和吞异常的 try 块。</p>
+  <p><span class="stage">修复</span>原则：<strong>让异常穿过代理边界；需要独立事务的方法，必须住在另一个 Bean 里。</strong>扣库存与订单同一事务、异常向上抛；只有「无论成败都要留痕」的审计才用 <code>REQUIRES_NEW</code>。</p>
+<pre><code>// 修复：OrderService 删掉 try/catch，直接调独立 Bean，BizException 冒泡使整单回滚
+stockService.reserve(items);
+// 确实需要独立留痕的审计，放到另一个 Bean 用 REQUIRES_NEW 开新事务
+@Service @RequiredArgsConstructor
+public class AuditService {
+    private final AuditMapper auditMapper;
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    public void recordFailure(Long userId, String reason) { auditMapper.insert(userId, "CREATE_ORDER", reason); }
+}</code></pre>
+  <p class="note">口诀：先看是否经过代理（<code>this.</code> 调用，<code>private/final/static</code> 全失效），再看异常是否被吞、是否受检，最后确认 Bean 归 Spring 管理。</p>
+
+  <h4>现场 2｜启动失败：构造器循环依赖</h4>
+  <p><span class="stage">现象</span>新增「下单后返券」，<code>CouponService</code> 注入 <code>OrderService</code> 查订单，两边都用构造器注入，启动直接失败：</p>
+<pre><code>Error creating bean with name 'orderService':
+Requested bean is currently in creation: Is there an unresolvable circular reference?</code></pre>
+  <p><span class="stage">原因</span>造 <code>OrderService</code> 前必须先造构造器参数 <code>CouponService</code>，后者又要 <code>OrderService</code>，而它还在创建中，于是抛 <code>BeanCurrentlyInCreationException</code>。字段/Setter 循环能被三级缓存「容忍」，是因为对象可先 <code>new</code> 出来、提前暴露半成品引用再填字段；<strong>构造器注入在实例化前就要依赖，没有半成品可暴露</strong>。Spring Boot 2.6 起默认 <code>allow-circular-references=false</code>；双向依赖本质是两个类在抢同一块职责。</p>
+  <p><span class="stage">修复</span>首选<strong>消除双向依赖</strong>：<code>OrderService</code> 单向依赖 <code>CouponService</code>，返券作为订单创建后的副作用用领域事件在提交后触发；或把共享逻辑下沉到第三个 Bean。<code>@Lazy</code> 只是把失败推迟到首次调用，不应成为常态。</p>
+<pre><code>// OrderService 不再依赖 CouponService：下单事务里只多发一个事件，依赖变成单向
+publisher.publishEvent(new OrderCreatedEvent(order.getOrderNo(), req.userId()));
+
+@Component @RequiredArgsConstructor
+public class OrderCreatedListener {
+    private final CouponService couponService;
+    // AFTER_COMMIT：订单事务提交后才返券，事务回滚不触发，避免给失败订单发券
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void onCreated(OrderCreatedEvent e) { couponService.grantGiftCoupon(e.userId(), e.orderNo()); }
+}</code></pre>
+  <p class="note">注意：监听器在提交后同线程同步执行，不在订单事务里；返券失败时订单已提交，需重试表或 MQ 兜底。</p>
+
+  <h4>现场 3｜启动失败与写死的配置：一次「改端口 + 改库地址」的深夜发布</h4>
+  <p><span class="stage">现象</span>预发执行 <code>java -jar order-service.jar</code> 秒退：<code>Port 8080 was already in use</code>。运维加 <code>--server.port=8081</code> 后进程起来了，健康检查却报 <code>Communications link failure</code>——yml 里写的是测试库 <code>jdbc:mysql://10.0.1.12:3306/shop</code>，预发库已迁网段；密码还明文在仓库里，回滚只能重打包。</p>
+  <p><span class="stage">原因</span>① 旧实例没退干净仍占 8080；② 配置与代码一起打包，环境差异固化进 jar，「一次构建、多环境运行」失效；③ 缺启动期校验与就绪探针，端口通了不代表能服务；④ 生产还开着 <code>exposure.include: "*"</code>，环境变量暴露在公网路径。</p>
+  <p><span class="stage">修复</span>配置全部外部注入并启动期校验；先查端口占用，再用环境变量覆盖启动；生产只暴露必要端点，K8s 用 readiness / liveness 分流，并配合 preStop（<code>sleep 5</code> 等 Endpoints 摘流）与优雅停机。</p>
+<pre><code>lsof -nP -iTCP:8080 -sTCP:LISTEN                      # 1) 谁占了端口
+# 2) 不重新打包，用环境变量覆盖端口与数据源（prod 配置里这些变量均无默认值）
+SERVER_PORT=8081 SPRING_PROFILES_ACTIVE=prod DB_HOST=10.0.8.21 DB_NAME=shop \
+  DB_USER=shop_app DB_PASSWORD="$SECRET" java -jar order-service.jar
+curl -s http://127.0.0.1:8081/actuator/health/readiness   # 3) 就绪探针；/actuator/env 应为 404</code></pre>
+<p class="note">生产配置把 <code>${DB_HOST}</code> 等写成无默认值且 <code>show-details: never</code>（见「从零跑通」）；K8s 侧加 preStop <code>sleep 5</code> 摘流，再用 30s 优雅停机窗口收尾。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<thead>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+</thead>
+<tbody>
+<tr><td>IoC 与 DI</td><td>对象互相 new，依赖写死，换实现、做单测都要改源码</td><td>所有容器管理的协作对象；默认用构造器注入</td><td>「IoC 就是 @Autowired」——IoC 是容器掌握创建权，DI 只是交付依赖的方式</td></tr>
+<tr><td>Bean 生命周期</td><td>在 @PostConstruct 用还没注入完的字段；构造器里调事务方法失效</td><td>初始化缓存、预加载配置、释放资源</td><td>以为 AOP 代理 new 后就有；代理在 postProcessAfterInitialization 才包上</td></tr>
+<tr><td>AOP 代理（JDK / CGLIB）与 BeanPostProcessor</td><td>注解变成魔法，自调用、private 方法无法解释；不懂 @Async、@Cacheable 为何生效</td><td>事务、缓存、审计、限流、耗时等横切；代理在初始化后置阶段包上</td><td>以为标注解就在事务里；CGLIB 也拦不住 final 类/方法；业务 Bean 注入 BeanPostProcessor 会触发早期初始化警告</td></tr>
+<tr><td>DispatcherServlet 与 Filter/Interceptor</td><td>不知道请求怎么找到 Controller、怎么变 JSON；鉴权日志放错层</td><td>Filter 做编码、跨域、认证入口；Interceptor 做接口级权限与计时</td><td>把它和 Tomcat 混为一谈；Filter 里抛的异常不走全局异常处理器</td></tr>
+<tr><td>DTO / VO / DO</td><td>接口契约与表结构绑死：改字段前端崩，内部字段泄露，越权赋值</td><td>DTO 接请求、VO 回响应、DO 只给 Mapper 与 Service 用</td><td>「多写几个类太啰嗦」——省几行换来耦合、泄露和兼容性事故</td></tr>
+<tr><td>事务传播（REQUIRED / REQUIRES_NEW）</td><td>全挤在一个事务里，或该独立留痕的记录跟着回滚消失</td><td>默认 REQUIRED 加入当前事务；审计记录用 REQUIRES_NEW 且拆独立 Bean</td><td>以为加了属性就生效，忘了自调用；也忘了外层挂起、内层占第二条连接</td></tr>
+<tr><td>自动配置与 Profile</td><td>每个依赖手写 @Bean，或所有环境共用一份配置、上线前手工改文件</td><td>starter 快速起步；dev / test / pre / prod 只写差异项</td><td>以为自动配置靠类路径魔法猜；把密钥写进 profile 文件提交仓库</td></tr>
+<tr><td>Actuator 探针与优雅停机</td><td>流量打到还没连上库的实例；发布时在途请求被强杀，出现半写数据</td><td>readiness 含依赖检查，liveness 只看进程；停机配合 preStop 与 graceful</td><td>把 DB 塞进 liveness 导致集体重启；没提前摘流量，设了 graceful 仍会被切断</td></tr>
+</tbody>
+</table>
+
+<h2 id="architect">六、架构师视角：取舍与容量</h2>
+<p><strong>取舍 1：按技术层分包 vs 按业务模块分包。</strong><strong>方案 A 全局按层</strong>（controller / service / mapper 顶层分目录）：上手快、样板少，适合 10 人以内、模块少于 5 个的 MVP；代价是半年后任何 Service 都能注入任意 Mapper，边界只靠口头约定。<strong>方案 B 按业务模块</strong>（order/{api,app,domain,infra}，对外只暴露 api 包）：依赖方向可用 ArchUnit 在 CI 断言，模块能整体搬迁甚至拆服务，适合多人并行、计划拆服务的团队；代价是包和接口变多。折中：订单、支付、库存按模块，后台查询按层；铁律是<strong>依赖只能由外向内，模块间只能走接口或事件，不能直接读对方的表</strong>。</p>
+
+<h3>取舍 2：事务内同步远程调用 vs 本地事务 + 最终一致</h3>
+<p><strong>方案 A 大事务包住 RPC/MQ</strong>：写法直白、看似强一致，但 RPC 超时后下游可能已成功、本地却回滚，照样不一致；持锁时间 = SQL + 全部 RPC，下游一慢连接池就被拖垮。只适合同库同事务，或远程接口幂等、RT 极低（&lt;10ms）且流量很小的内部写。<strong>方案 B 本地短事务 + 提交后异步</strong>：事务内只写本库（含 Outbox），提交后发消息或由 CDC 投递，下游幂等消费；事务只有几十毫秒，下游故障只影响异步任务，适合通知、积分、搜索索引、跨服务状态同步，代价是要做重试、幂等、对账。判断标准：<strong>调用不在数据库事务里，就不要让它出现在 <code>@Transactional</code> 代码块内</strong>。</p>
+
+<h3>取舍 3：声明式 @Transactional vs 编程式 TransactionTemplate</h3>
+<p><strong>方案 A 声明式</strong>一行注解、风格统一，适合 80% 的标准写操作（一方法一事务、无远程调用），但事务范围靠肉眼找方法边界，自调用、非 public、吞异常都靠记忆。<strong>方案 B 编程式</strong>把事务写成代码块，边界一目了然，适合「远程查询 → 短事务写库 → 远程通知」的编排或同类内自控边界，代价是样板代码更多。</p>
+
+<h3>容量估算：连接池不是越大越好</h3>
+<p>用 Little's Law：<strong>同时占用资源的请求数 ≈ 到达率 × 平均持有时间</strong>。设下单峰值 600 QPS，正常事务 40ms（SQL 12ms），单实例部署：</p>
+<ul>
+  <li>并发事务 = 600 × 0.04 = <strong>24</strong>，Hikari 连接池设 30 留余量；Tomcat 默认 200 线程上限 200 / 0.04 = 5000 QPS，瓶颈不在 Tomcat。</li>
+  <li>若事务里加一次优惠券中心 RPC（P99 300ms），持连接时间变成 340ms：并发占用 = 600 × 0.34 = <strong>204 条</strong>；池只有 30 条时可持续吞吐上限 = 30 / 0.34 ≈ <strong>88 QPS</strong>。其余请求 3s 后抛 <code>SQLTransientConnectionException</code>，线程占满、健康检查超时、实例被摘除。</li>
+  <li>把 RPC 移到事务外，事务回到 40ms，30 条连接可支撑 30 / 0.04 = 750 QPS；拆两个实例各 300 QPS，每实例只需 12 条并发连接。这就是「事务边界决定容量」的量化版本。</li>
+</ul>
+
+<h3>三个反模式</h3>
+<ul>
+  <li><strong>大事务 + 万能 Service。</strong>3000 行的 OrderService，@Transactional 打在类上，里面夹着 RPC、MQ、导出 Excel：连接池耗尽、行锁等待、超时回滚但消息已发出。对策：事务只包本库写，远程调用和消息放到提交后。</li>
+  <li><strong>把 DO 当 API 契约。</strong>直接返回 OrderDO，costPrice 全暴露；用 DO 接参，前端可传 payAmount=0.01。对策：DTO/VO 显式建模，对外字段只增不改。</li>
+  <li><strong>吞异常 + 全局返回 200。</strong>到处 try/catch 后 return Result.fail(...)，或把 Exception 一律映射 200：调用方分不清成败，重试失效，监控成功率永远 100%，事务也不回滚。对策：业务失败明确错误码 + 4xx，未知异常 500 并打堆栈。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+
+<div class="exercise"><strong>题 1｜找出所有不会回滚的原因并改写。</strong>下面这段支付代码，updateStatus 成功后 insert 抛受检异常（模拟第三方超时）。期望「订单状态与支付流水要么都成功、要么都回滚，失败要让调用方知道」。找出至少 4 处问题并给出两种改法。</div>
+<pre><code>@Service
+public class PayService {
+    @Autowired private PayMapper payMapper;
+    @Autowired private OrderMapper orderMapper;
+    public void pay(Long orderId) {
+        try { this.doPay(orderId); }
+        catch (Exception e) { log.warn("支付失败 orderId={}", orderId, e); }   // 吞掉，方法正常返回
+    }
+    @Transactional
+    private void doPay(Long orderId) throws IOException {
+        orderMapper.updateStatus(orderId, 1);
+        payMapper.insert(new PayRecord(orderId));
+        throw new IOException("回调超时");                                     // 受检异常
+    }
+}</code></pre>
+<div class="answer"><strong>参考答案：</strong>四处问题：① <code>pay()</code> 里 <code>this.doPay()</code> 是自调用，不经过代理，<code>@Transactional</code> 不生效；② <code>doPay</code> 是 <code>private</code>，CGLIB 代理无法拦截；③ <code>catch</code> 吞掉异常后 <code>pay()</code> 正常返回，调用方以为成功；④ 默认只对 <code>RuntimeException</code>/<code>Error</code> 回滚，<code>IOException</code> 必须配 <code>rollbackFor = Exception.class</code>。另外两个 Mapper 必须在同一数据源、同一事务管理器下。
+<br/>改法一（推荐）：拆独立 Bean，调用穿过代理，失败继续上抛，外层转成业务异常。
+<pre><code>@Service @RequiredArgsConstructor
+public class PayService {
+    private final PayTxService payTxService;   // 独立 Bean，走代理
+    public void pay(Long orderId) {
+        try { payTxService.doPay(orderId); }
+        catch (Exception e) { throw new BizException(ErrorCode.PAY_FAILED); }   // 不吞，向上抛
+    }
+}
+@Service @RequiredArgsConstructor
+public class PayTxService {
+    private final PayMapper payMapper;  private final OrderMapper orderMapper;
+    @Transactional(rollbackFor = Exception.class, timeout = 5)
+    public void doPay(Long orderId) throws IOException {
+        orderMapper.updateStatus(orderId, 1);
+        payMapper.insert(new PayRecord(orderId));
+        throw new IOException("回调超时");   // 受检异常也会回滚
+    }
+}</code></pre>
+改法二：同类内用编程式事务写死边界——注入 <code>TransactionTemplate</code>，在 <code>executeWithoutResult(status -&gt; { ... })</code> 里写两行并抛 <code>UncheckedIOException</code> 触发回滚，外层 <code>catch</code> 后同样转成 <code>BizException</code>。推理顺序：有没有事务（是否穿过代理）→ 异常能否触发回滚 → 是否在同一事务管理器。</div>
+
+<div class="exercise"><strong>题 2｜为「取消订单并退款」设计分层与事务边界。</strong>用户可取消待支付或已支付订单：改状态为已取消、回补库存、退券、写退款任务；已支付订单还要调支付网关退款（RPC，P99 300ms，可能超时）；最后发短信。请给出类职责划分、事务边界、退款超时/失败的处理，并说明什么场景才用 <code>REQUIRES_NEW</code>。</div>
+<div class="answer"><strong>参考答案：</strong>三个判断：① 退款 RPC 绝不放进 <code>@Transactional</code>：行锁和连接持有时间从几十毫秒拉到 300ms 以上，压垮连接池；且超时属于「结果未知」，本地回滚后钱可能已退，重试还可能重复退款。② 取消的本地写操作（状态、库存、券、退款任务）必须原子，放一个本地事务。③ 退款与通知是「取消后的副作用」，用状态机 + 任务表驱动，可重试、可对账。
+<br/>职责：Controller 校验并包装结果（同步「已退款」或 202「退款处理中」）；OrderCancelService 编排（先本地事务、再事务外退款）；OrderTxService.cancelLocal 是事务层；RefundClient 超时 800ms、幂等键 <code>orderNo + "-R1"</code>；RefundCompensateJob 扫 INIT/FAILED 重试，超次转人工；短信走 AFTER_COMMIT 或 MQ。
+<pre><code>@Service @RequiredArgsConstructor
+public class OrderCancelService {                 // 编排层：事务外调远程
+    private final OrderTxService orderTxService; private final RefundClient refundClient;
+    private final RefundTaskMapper refundTaskMapper;
+
+    public CancelResult cancel(String orderNo, Long userId) {
+        RefundTask task = orderTxService.cancelLocal(orderNo, userId);   // 1) 本地事务，提交即释放行锁
+        if (task == null) return CancelResult.canceled(orderNo);         // 待支付：无退款
+        try {   // 2) 事务外退款：幂等键由订单号决定，超时重试不重复退钱
+            RefundResp resp = refundClient.refund(task.getRefundNo(), task.getAmount());
+            refundTaskMapper.markSuccess(task.getId(), resp.getRefundId());
+            return CancelResult.refunded(orderNo);
+        } catch (Exception e) {   // 3) 超时/失败不回滚取消结果，留给补偿 Job 重试
+            refundTaskMapper.markFailed(task.getId(), e.getMessage());
+            return CancelResult.refunding(orderNo);                      // HTTP 202
+        }
+    }
+}
+@Service @RequiredArgsConstructor
+public class OrderTxService {                     // 独立 Bean，@Transactional 才生效
+    private final OrderMapper orderMapper;  private final StockMapper stockMapper;
+    private final CouponMapper couponMapper;  private final RefundTaskMapper refundTaskMapper;
+    @Transactional(rollbackFor = Exception.class, timeout = 3)
+    public RefundTask cancelLocal(String orderNo, Long userId) {
+        OrderDO order = orderMapper.selectForUpdate(orderNo, userId);    // 锁订单行，防并发重复取消
+        if (order == null) throw new BizException(ErrorCode.ORDER_NOT_FOUND);
+        if (order.getStatus() == CANCELED || orderMapper.cancel(orderNo, userId) == 0) return null; // 幂等 + 条件更新
+        stockMapper.restore(orderNo);  couponMapper.refund(order.getCouponId(), orderNo);  // 回补库存、退券
+        if (order.getStatus() != PAID) return null;
+        RefundTask task = RefundTask.init(orderNo + "-R1", order.getPayAmount());
+        refundTaskMapper.insert(task);                                   // 与取消同事务落库，提交后由 Job 接力
+        return task;
+    }
+}</code></pre>
+何时用 <code>REQUIRES_NEW</code>：需要「即使外层回滚也必须保留」的独立记录（取消失败的风控事件、幂等记录）或独立提交的子步骤。前提是放在另一个 Bean（否则自调用失效），且它会挂起外层事务、再取一条连接。远程退款 RPC 不能靠它包进事务。</div>
+
+<div class="exercise"><strong>题 3｜循环依赖与配置外置改造。</strong>（1）OrderService 构造器依赖 InventoryService，InventoryService 构造器又依赖 OrderService，同事建议加 <code>spring.main.allow-circular-references=true</code> 或 <code>@Lazy</code>，为什么不是好方案？给出两种重构方案。（2）把下面的配置改造成「一份 jar 多环境运行、缺配置启动失败、K8s 可探活可优雅停机」。</div>
+<pre><code>spring:
+  datasource: { url: "jdbc:mysql://10.0.1.12:3306/shop", username: root, password: "Test@123456" }
+server: { port: 8080 }
+management:
+  endpoints.web.exposure.include: "*"</code></pre>
+<div class="answer"><strong>参考答案：</strong>（1）循环依赖的本质是职责边界不清。<code>allow-circular-references=true</code> 只是关掉启动期检查；<code>@Lazy</code> 只是注入延迟代理，首次真正调用才实例化，把「启动失败」换成「首次请求失败」，循环仍在，单测也没法直接 <code>new</code>。方案一（编排上移，推荐）：把「下单扣库存」编排放在 OrderService，只剩 Order → Inventory 单向依赖；InventoryService 只管库存，订单信息由调用方传参或下沉共享 Bean。方案二（事件解耦）：InventoryService 想在订单变更后做动作就发领域事件，由监听器调用它，依赖变成「监听器 → 两者」。
+<br/>（2）默认 application.yml 只放与环境无关的默认值；application-prod.yml 只覆盖差异且必需变量不给默认值，缺失时报 <code>Could not resolve placeholder</code> 启动失败。验证：<code>SPRING_PROFILES_ACTIVE=prod java -jar order-service.jar</code> 应失败；补齐 DB_HOST / DB_NAME / DB_USER / DB_PASSWORD 与 SERVER_PORT=8081 后启动成功，readiness 为 UP，<code>/actuator/env</code> 为 404。
+<pre><code># application-prod.yml：默认值沿用「从零跑通」的 application.yml，这里只写差异且必需项不给默认值
+spring.datasource:
+  url: jdbc:mysql://${DB_HOST}:${DB_PORT:3306}/${DB_NAME}?serverTimezone=Asia/Shanghai&amp;characterEncoding=utf8
+  username: ${DB_USER}       # 缺失即 Could not resolve placeholder，启动失败（fail-fast）
+  password: ${DB_PASSWORD}
+management.endpoint.health.show-details: never</code></pre>
+推理要点：配置外置解决环境差异与保密（profile + 占位符 + Secret + 最小暴露面）；启动期校验防带病上线；探针 + 优雅停机保证发布期间的流量与数据完整。</div>
+
+<h2 id="check">八、自检：你能用自己的话解释吗</h2>
+<ul>
+  <li><code>@SpringBootApplication</code> 是哪三个注解的合体？为什么启动类要放在最外层包？</li>
+  <li><code>@RestController</code> 与 <code>@Controller</code> 有何区别？<code>@RequestBody</code>、<code>@RequestParam</code>、<code>@PathVariable</code> 分别取请求里的哪一部分？</li>
+  <li>为什么推荐「<code>private final</code> + 构造器注入」而不是字段上直接 <code>@Autowired</code>？</li>
+  <li>为什么 <code>@Transactional</code> 加在 private 方法上、或同类 this 调用时不生效？外层已有事务时内层 <code>REQUIRES_NEW</code> 为何也失效？</li>
+  <li>启动时 Bean 的实例化、属性填充、初始化、AOP 代理产生、入单例池分别在什么阶段？为何构造器里调自己的事务方法会失效？</li>
+  <li><code>@SpringBootApplication</code> 包含哪三个注解？自动配置何时被筛选？你声明了 DataSource 后默认数据源为何让位？用什么参数看条件报告？</li>
+  <li>下单请求从 Tomcat 到 MySQL 再返回经过哪些组件？Filter、HandlerInterceptor、<code>@RestControllerAdvice</code> 各最适合处理什么？</li>
+  <li>用 Little's Law 解释：事务里调一次 300ms 的 RPC，为何 30 条连接的吞吐从 750 QPS 掉到 88 QPS？修复方向与新代价是什么？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>这一章把请求进入 Spring 之后的路走通了：谁创建对象、谁包代理、谁管事务、谁翻译异常。但下单示例里 <code>OrderMapper</code> 背后的表结构与 SQL，我们只是「先假设它没问题」。翻到下一本 <a href="./05-数据库与SQL优化.html">05 · 数据库设计与 SQL 优化</a>：从 t_order 的字段类型与主键开始，弄清一条跑得好好的 SQL 为什么到千万级会从 80ms 变成 4 秒；用 <code>EXPLAIN</code> 读懂优化器的选择，理解 B+ 树索引、回表、最左前缀与 MVCC，看清深分页、长事务和死锁在真实系统里的样子。若对线程池或代理字节码不熟，可先回看 <a href="./03-Java并发与JVM.html">03 · Java 并发与 JVM</a>。</p>
+
+<footer>后端架构师学习手册 · 04/25 · Spring Boot 与分层架构</footer>
+</div>
+</body>
+</html>

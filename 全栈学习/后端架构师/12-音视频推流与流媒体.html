@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>12 · 音视频推流与流媒体｜后端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">BACKEND ARCHITECT · 12</span>
+  <h1>音视频推流与流媒体</h1>
+  <p class="lead">讲师用 OBS 推流，学员在 PC、微信 H5 和 iOS 上看：第一版 HLS 切片 10 秒，延迟 30 秒被投诉；换 HTTP-FLV 延迟降到 2 秒，微信 iOS 却播不了；页面上了 HTTPS，播放器又报混合内容；再一算晚高峰带宽，技术选型直接被账单推翻。</p>
+  <div class="pills">
+    <span class="pill pi">采集 → 编码 → 封装 → 传输 → 播放</span>
+    <span class="pill pg">H.264/AAC · GOP · FLV/TS/MP4 · RTMP/HLS/WebRTC</span>
+    <span class="pill pa">FFmpeg · MediaMTX · hls.js · 带宽与转码成本</span>
+  </div>
+  <nav>
+    <a href="#problem">一、问题</a>
+    <a href="#model">二、心智模型</a>
+    <a href="#walk">三、从零跑通</a>
+    <a href="#debug">四、失败现场</a>
+    <a href="#terms">五、名词对照</a>
+    <a href="#architect">六、架构师视角</a>
+    <a href="#exercise">七、练习</a>
+    <a href="#check">八、自检</a>
+    <a href="#next">九、下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>场景：一个在线教育直播的「三版播放器」</h4>
+  <p>讲师用 OBS 推 <code>rtmp://live.example.com/live/room-42</code>，学员端有 PC Chrome、微信 H5 和 iOS Safari。需求三条：端到端延迟不超过 3 秒；手机弱网能看；7 天内可回放。</p>
+  <p>第一版「Nginx-rtmp + HLS 10 秒切片」：切片要等关键帧、播放器要缓冲 3 片，实测延迟 30–60 秒，讲师提问学员 30 秒后才笑，产品直接打回。</p>
+  <p>第二版换 HTTP-FLV：延迟降到 2 秒，PC 上效果很好；可微信内置浏览器和 iOS 不支持 FLV 解码，一半学员黑屏。第三版想上 WebRTC，又发现 HTTPS 页面拉 <code>http://…:8888</code> 被浏览器按混合内容拦掉，HLS 的 <code>m3u8</code> 还有跨域和缓存问题；财务同时发来账单：晚高峰 3000 人并发看 2.5Mbps，出口带宽 7.5Gbps。</p>
+</div>
+<p>直播的每一次体验问题，几乎都能落回这条链路的某一环：<strong>采集 → 编码 → 封装 → 传输 → 播放</strong>。延迟由 GOP 长度、切片时长、播放器缓冲和协议共同决定；花屏卡顿来自码率、丢帧和关键帧；兼容性由协议和容器决定；成本由带宽和转码核数决定。架构师要做的不是背命令，而是知道每个旋钮拧动之后，延迟、画质、兼容、成本这四个数怎么变。</p>
+<div class="note"><strong>学完这一章，你能做到：</strong>用 FFmpeg 按指定码率、GOP、编码参数推一路流；用 MediaMTX（或 Nginx-rtmp）完成 RTMP 接入与 HLS/WebRTC 输出；用 hls.js 写出带延迟追帧和错误恢复的播放页；在延迟、兼容、成本之间为业务选协议；并估出带宽、流量费用与转码核数。</div>
+
+<h2 id="model">二、心智模型</h2>
+<div class="model">
+  <p><strong>一句话比喻：</strong>直播像一条自来水线。摄像头和麦克风是水源（原始画面 YUV、原始声音 PCM，体积巨大）；编码器是压缩泵，把水压进更细的管子（H.264/H.265 压视频，AAC 压音频）；封装是选桶，把压缩后的数据按固定规格装好（FLV、TS、MP4 只是不同的桶，不改变水本身）；协议是运水方式——RTMP 是专线卡车，HLS 是把水切成一小桶一小桶摆上便利店货架让任何人自取，WebRTC 是点对点急送。播放器是收件人：开桶、解码、渲染。</p>
+  <h3>全链路：一次「编码」多次「转封装」</h3>
+<pre><code> 主播端（采集→编码→封装→推流）                 媒体服务器 / 边缘                        观众端（拉流→解复用→解码→渲染）
+ ┌───────────────┐  ┌─────────────┐  ┌────────┐   ┌────────────────────┐  HTTP-FLV   ┌───────────────┐  ┌─────────┐
+ │ 摄像头 / 麦克风 │→ │ H.264 / H265 │→ │ FLV 封装│─RTMP→│ MediaMTX / SRS      │───────────→ │ mpegts.js      │→ │ video   │
+ │ YUV / PCM     │  │ AAC         │  │ (RTMP) │   │ 一路接入，多路转封装  │─HLS(m3u8+TS)→ │ hls.js / 原生   │  │ 解码渲染 │
+ └───────────────┘  └─────────────┘  └────────┘   │ 几乎不重编码，CPU≈0  │─WebRTC(WHEP)→ │ 浏览器原生      │  └─────────┘
+                                                   └────────────────────┘              └───────────────┘
+  转码(transcode)= 解码再重新编码：改分辨率/码率/编码格式，吃 CPU；转封装(remux)= 只换桶：FLV→TS，几乎免费
+</code></pre>
+  <h3>GOP：整个实时链路里最重要的一个参数</h3>
+<pre><code> 时间 →   0s                          2s                          4s
+ 帧序列:  [IDR] P P P ... P P P P P | [IDR] P P P ... P P P P P | [IDR] ...
+          └────── 一个 GOP = 60 帧 @ 30fps = 2 秒 ──────┘
+ IDR 关键帧：完整画面，可独立解码；P 帧只记录与前一帧的差异；B 帧需要前后参考，会增加解码重排延迟
+ 切片、秒开、拖动、丢包恢复全卡在 IDR 上：HLS 每个切片必须从 IDR 开始；GOP 越长，切片越粗、首屏越慢、延迟越大
+</code></pre>
+  <h3>关键角色怎么协作</h3>
+  <ul>
+    <li><strong>编码器：</strong>决定码率、分辨率、帧率、GOP 和画质档位。推流端 OBS/FFmpeg 做第一次编码；媒体服务器默认<strong>只转封装不转码</strong>，除非你显式配置多码率输出。</li>
+    <li><strong>封装格式：</strong>FLV 结构简单、适合 RTMP 和 HTTP-FLV 的低延迟长连接；TS 是 188 字节定长小包，天然适合 HLS 切片；MP4/fMP4 索引在文件头/分片里，适合点播回放和 fMP4 版 HLS。</li>
+    <li><strong>协议：</strong>RTMP 是 TCP 上的推流协议，主播端几乎都用它；HLS 是「HTTP 下载静态切片」，兼容最好、延迟最大；HTTP-FLV 是「一条不断开的 HTTP 响应」持续吐 FLV tag，延迟 1–3 秒；WebRTC 走 UDP/SRTP，延迟可做到 500ms 内，但需要边缘节点和额外运维。</li>
+    <li><strong>媒体服务器（MediaMTX / SRS / Nginx-rtmp）：</strong>收一路 RTMP/RTSP/SRT 输入，同时转封装出 HLS、HTTP-FLV、WebRTC 多路输出。它是「格式翻译官」，不是转码农场。</li>
+    <li><strong>播放器与 CDN：</strong>播放器负责缓冲、追帧、错误恢复；HLS 的切片是普通静态文件，可以被 CDN 大面积缓存，这是它便宜、扛量的根本原因；FLV/WebRTC 是长连接，CDN 只能做边缘转发，成本和架构复杂度更高。</li>
+  </ul>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<p>目标：本机用 FFmpeg 推一路 720p 测试流到 MediaMTX，MediaMTX 同时输出 HLS 和 WebRTC，浏览器用 hls.js 在 HTTPS 页面下播放。准备：安装 <code>ffmpeg</code> 与 <code>docker</code>（或直接下载 MediaMTX 二进制）。</p>
+
+<h3>3.1 FFmpeg 推一路参数可控的测试流</h3>
+<pre><code>ffmpeg -re \
+  -f lavfi -i testsrc2=size=1280x720:rate=30 \
+  -f lavfi -i sine=frequency=880:sample_rate=44100 \
+  -c:v libx264 -preset veryfast -tune zerolatency -profile:v baseline \
+  -g 60 -keyint_min 60 -sc_threshold 0 -bf 0 \
+  -b:v 2500k -maxrate 2500k -bufsize 5000k \
+  -c:a aac -b:a 128k -ar 44100 -ac 2 \
+  -f flv "rtmp://127.0.0.1:1935/live/room42?token=dev-secret"
+# 视频源：testsrc2 720p30 彩条；音频源：880Hz 正弦波（都不接真实设备）
+# -g 60 -keyint_min 60 -sc_threshold 0：GOP 固定 2 秒（60 帧），不插 B 帧、不按场景切关键帧
+# -b:v / -maxrate / -bufsize：目标码率 2.5Mbps 且封顶，VBV 缓冲约 2 秒</code></pre>
+<p>换成真实摄像头推流时，把两个 <code>lavfi</code> 输入换成 OBS 的「推流地址 + 串流密钥」，或 <code>-i /dev/video0 -f alsa -i default</code>（macOS 用 <code>avfoundation</code>）。OBS 里务必把「关键帧间隔」设为 2 秒，其它参数与上面保持一致。</p>
+
+<h3>3.2 MediaMTX 最小配置</h3>
+<pre><code># mediamtx.yml（放在工作目录，docker 启动时挂载到容器根目录 /mediamtx.yml）
+logLevel: info
+rtmp: yes
+rtmpAddress: :1935          # OBS / FFmpeg 推流入口
+hls: yes
+hlsAddress: :8888           # HLS 输出：http://host:8888/live/room42/index.m3u8
+hlsAlwaysRemux: yes         # 上游已是 H.264/AAC，也持续切成 HLS
+hlsVariant: lowLatency      # 低延迟 HLS（部分切片+阻塞重载），比 mpegts 变体延迟低
+hlsSegmentDuration: 1s      # 切片时长贴近 GOP，延迟才压得住
+hlsPartDuration: 200ms      # LL-HLS 部分切片长度
+hlsSegmentCount: 7          # 播放列表保留 7 片（约 7 秒窗口）
+webrtc: yes
+webrtcAddress: :8889        # WHEP（播放）/ WHIP（推流）HTTP 信令端口，另需放行 UDP 8189（ICE）
+paths:
+  all_others:               # 任意路径均可推拉；生产环境应改成按房间路径并开启鉴权（见第六节）</code></pre>
+<pre><code># macOS / Linux 通用写法：挂载配置并映射端口（1935 RTMP、8888 HLS、8889 WebRTC 信令、8189/udp ICE）
+docker run --rm -v "$PWD/mediamtx.yml:/mediamtx.yml" \
+  -p 1935:1935 -p 8888:8888 -p 8889:8889 -p 8189:8189/udp \
+  bluenviron/mediamtx:latest
+# 另开一个终端执行 3.1 的 ffmpeg 推流命令；等 1–3 秒后验证播放列表已经生成：
+curl -s http://127.0.0.1:8888/live/room42/index.m3u8
+# 期望看到 #EXTM3U、#EXT-X-TARGETDURATION、若干 .ts 文件名，且每隔 1 秒左右列表会更新</code></pre>
+<div class="note warn"><strong>路径规则：</strong>推流地址 <code>rtmp://host:1935/live/room42</code> 对应路径 <code>live/room42</code>，HLS 地址就是 <code>http://host:8888/live/room42/index.m3u8</code>，<strong>没有</strong>额外的 <code>hls/</code> 前缀。路径只在有发布者推流时存在，发布者一断开，HLS 很快 404——这是现场 3 的常见根因。</div>
+
+<h3>3.3 播放端：hls.js 与延迟追帧</h3>
+<pre><code>&lt;video id="video" muted playsinline controls&gt;&lt;/video&gt;
+&lt;!-- hls.js 自托管到自己的域名，别依赖外部 CDN；下面假设 Nginx 已把 /hls/ 反代到 MediaMTX --&gt;
+&lt;script src="/static/hls.min.js"&gt;&lt;/script&gt;
+&lt;script&gt;
+const video = document.getElementById('video');
+const src = 'https://live.example.com/hls/live/room42/index.m3u8';   // 必须是 HTTPS，与页面同协议
+if (video.canPlayType('application/vnd.apple.mpegurl')) {
+  video.src = src;                                   // Safari / iOS 走原生 HLS
+} else if (Hls.isSupported()) {
+  const hls = new Hls({
+    liveSyncDurationCount: 2,          // 播放点保持落后直播边缘 2 个切片：起始延迟约 2–3 秒
+    liveMaxLatencyDurationCount: 4,    // 落后超过 4 片自动加速追帧，防止延迟越积越大
+    maxLiveSyncPlaybackRate: 1.2,      // 追帧最多 1.2 倍速，再快人眼能察觉变声/快放
+  });
+  hls.loadSource(src);
+  hls.attachMedia(video);
+  hls.on(Hls.Events.ERROR, (_, data) =&gt; {
+    if (!data.fatal) return;
+    if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();          // 网络抖动：重载列表
+    else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError(); // 解码异常：尝试恢复
+    else hls.destroy();                                                       // 其它致命错：销毁重建
+  });
+}
+video.play().catch(() =&gt; {});          // 自动播放被拦时，静音（muted）通常可放行；仍失败就等用户点击
+&lt;/script&gt;</code></pre>
+<p>需要 <strong>1–3 秒延迟</strong>且终端支持 FLV 时，可换 mpegts.js 拉 HTTP-FLV：<code>mpegts.createPlayer({ type: 'flv', isLive: true, url: 'https://live.example.com/flv/live/room42.flv' })</code>，但微信 iOS 不支持 MSE，必须准备 HLS 回退。</p>
+
+<h3>3.4 Nginx：把 HLS / WebRTC 统一收到 HTTPS 域名下</h3>
+<pre><code>server {
+    listen 443 ssl;
+    http2 on;
+    server_name live.example.com;
+
+    # HLS：m3u8 每次都要校验（no-cache），ts 切片内容不变可交给 CDN 长缓存
+    location /hls/ {
+        proxy_pass http://127.0.0.1:8888/;       # /hls/live/room42/index.m3u8 → /live/room42/index.m3u8
+        proxy_buffering off;                     # LL-HLS 阻塞重载依赖逐块下发，不能缓冲
+        add_header Cache-Control "no-cache" always;
+        add_header Access-Control-Allow-Origin "https://app.example.com" always;
+    }
+    # WebRTC WHEP 信令与 HTTP-FLV 也走同一个 HTTPS 域名，否则 HTTPS 页面会被混合内容规则拦截
+    location /webrtc/ {
+        proxy_pass http://127.0.0.1:8889/;
+        proxy_buffering off;
+    }
+}
+# 切片长缓存示例：location ~ ^/hls/live/room42/[0-9]+\.ts$ { expires 7d; add_header Cache-Control "public, immutable"; }</code></pre>
+
+<h3>3.5 逐块拆解：每个参数在拧哪颗螺丝</h3>
+<table>
+<tr><th>代码/命令</th><th>为什么这么写</th><th>不这么写会怎样</th></tr>
+<tr><td><code>-re</code></td><td>按实时速率读输入，模拟真实直播节奏</td><td>文件源会被瞬间推完，服务器上路径随发布者断开立刻消失，播放端 404</td></tr>
+<tr><td><code>-g 60 -keyint_min 60 -sc_threshold 0</code></td><td>30fps 下固定每 2 秒一个关键帧，不因场景切换临时插帧</td><td>默认 GOP 约 250 帧（8 秒以上），切片被迫拉长，首屏和延迟都变差；关键帧不固定则切片边界不可控</td></tr>
+<tr><td><code>-bf 0</code>、<code>-tune zerolatency</code></td><td>关闭 B 帧、减少编码器前瞻缓冲，降低编码到出帧的延迟</td><td>B 帧要等后续帧才能解码，实时场景白添 1–3 帧延迟和抖动</td></tr>
+<tr><td><code>-profile:v baseline</code></td><td>最低公共档位，老设备、微信内置解码器兼容性最好</td><td>High 档在老安卓/硬件解码上可能黑屏或花屏</td></tr>
+<tr><td><code>-b:v 2500k -maxrate 2500k -bufsize 5000k</code></td><td>把码率封顶在 2.5Mbps，缓冲约 2 秒，对抗瞬时画面复杂</td><td>只写目标码率不封顶，运动画面码率飙升，超过主播上行就卡顿、延迟越积越大</td></tr>
+<tr><td><code>-preset veryfast</code></td><td>用一点压缩率换编码速度，实时场景 CPU 更稳</td><td><code>slow</code> 档单路 720p30 就要好几个核，多路转码直接打满 CPU 丢帧</td></tr>
+<tr><td><code>-c:a aac -b:a 128k -ar 44100 -ac 2</code></td><td>把音频统一成 AAC-LC 立体声 44.1kHz，HLS 与 FLV 的公共子集</td><td>采样率/声道不统一时转封装失败，或 HLS 丢音轨</td></tr>
+<tr><td><code>-f flv rtmp://…/live/room42?token=…</code></td><td>FLV 封装走 RTMP 推流，token 放查询串供服务端握手前鉴权</td><td>无鉴权的推流地址会被盗推，垃圾流占用带宽和录制存储</td></tr>
+<tr><td><code>hlsSegmentDuration: 1s</code> + <code>hlsSegmentCount: 7</code></td><td>切片贴近 GOP，窗口只留 7 秒，起始缓冲只需 2–3 片</td><td>10 秒切片 + 6 片窗口 = 起步就落后 30 秒以上</td></tr>
+<tr><td><code>hlsAlwaysRemux: yes</code>、<code>hlsVariant: lowLatency</code></td><td>上游已是 H.264 也持续切片；LL-HLS 用部分切片和阻塞重载把延迟降到 2–4 秒</td><td>不 remux 时不主动生成切片；普通 HLS 在 6–10 秒切片下只能做到 15–30 秒延迟</td></tr>
+<tr><td><code>webrtc: yes</code> + <code>webrtcAddress: :8889</code></td><td>同一路输入额外输出 WHEP，给连麦、低延迟互动场景使用</td><td>只留 HTTP-FLV 时，iOS 微信无解；只留 HLS 时互动场景延迟不可接受</td></tr>
+<tr><td><code>liveSyncDurationCount: 2</code>、<code>liveMaxLatencyDurationCount: 4</code>、<code>maxLiveSyncPlaybackRate: 1.2</code></td><td>把播放点钉在直播边缘附近，落后就温和加速追帧</td><td>默认配置只保起始延迟，网络一抖缓冲变大就不再追回，导致「越看越慢」</td></tr>
+<tr><td><code>&lt;video muted playsinline&gt;</code> + <code>video.play().catch()</code></td><td>满足移动端自动播放策略，被拒时静默降级到用户点击</td><td>未静音的视频在 iOS/Chrome 直接拒绝播放，页面看着像「没有流」</td></tr>
+<tr><td><code>proxy_buffering off</code> + <code>m3u8 no-cache</code> + <code>CORS</code></td><td>LL-HLS 需要逐块下发；播放列表每秒更新不能被缓存；跨域拉流必须带 CORS 头</td><td>播放列表被缓存后一直指着过期切片，播放器反复 404 或卡在几十秒前</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场 1：延迟越积越大，开播 5 分钟后画面比现场慢 30 秒</h4>
+  <p><span class="stage">现象</span>刚开播延迟 4–5 秒，还算能接受；播到第 5 分钟，讲师已经翻页，学员画面还停在上上页；越看越落后，只有刷新页面才回到「只慢几秒」。</p>
+  <p><span class="stage">原因</span>三层叠加：① 推流端 GOP 太长——OBS 默认关键帧间隔常是 0（按场景自动）或 5–10 秒，FFmpeg 没写 <code>-g</code> 时 x264 默认约 250 帧（30fps 下 8 秒以上）；HLS 切片必须从 IDR 开始，GOP 多长，切片就只能多长。② MediaMTX 配了 <code>hlsSegmentDuration: 10s</code>、<code>hlsSegmentCount: 6</code>，播放器起步要拿到 2–3 片，起播就落后 30 秒。③ 播放器只会按初始设置同步一次，网络一抖缓冲变大后不会追帧——HLS 是「直播边缘在往前走、播放器原地踏步」，不追就会越落越远。</p>
+  <p><span class="stage">修复</span>把 GOP、切片、播放器三处同时收紧：编码端 GOP=2 秒；切片 1 秒、窗口 5–7 片；hls.js 开启延迟上限与追帧倍率，再加一个「落后超过 6 秒直接跳回边缘」的兜底。</p>
+<pre><code># 1) 推流端：GOP 固定 2 秒（OBS：设置 → 输出 → 高级 → 关键帧间隔 2s，并关掉「自动」）
+ffmpeg -re -i input.mp4 -c:v libx264 -preset veryfast -tune zerolatency \
+  -g 60 -keyint_min 60 -sc_threshold 0 -bf 0 -b:v 2500k -maxrate 2500k -bufsize 5000k \
+  -c:a aac -b:a 128k -f flv rtmp://127.0.0.1:1935/live/room42</code></pre>
+<pre><code>// 2) 播放端：把播放点钉在直播边缘，落后就追；追不回来就直接跳
+const hls = new Hls({ liveSyncDurationCount: 2, liveMaxLatencyDurationCount: 4, maxLiveSyncPlaybackRate: 1.2 });
+hls.loadSource(src); hls.attachMedia(video);
+setInterval(() =&gt; {
+  const s = video.seekable;
+  if (!s.length) return;
+  const edge = s.end(s.length - 1);              // 当前直播边缘（秒）
+  if (edge - video.currentTime &gt; 6) video.currentTime = edge - 2.5;   // 落后太多，直接跳到边缘前 2.5 秒
+}, 5000);</code></pre>
+  <p>MediaMTX 对应配置：<code>hlsSegmentDuration: 1s</code>、<code>hlsSegmentCount: 5</code>、<code>hlsVariant: lowLatency</code>。端到端延迟可以按「GOP(2s) + 切片缓冲(2 片 ≈ 2s) + 网络(0.5s)」估，落在 3–5 秒；要 1 秒内只能上 WebRTC。</p>
+
+  <h4>现场 2：画面花屏、马赛克、频繁转圈卡顿</h4>
+  <p><span class="stage">现象</span>讲师 PPT 清晰，一切换到摄像头或快速运动画面就出现绿块马赛克，几秒后跳一下恢复；弱网学员反馈「经常转圈」，播放器日志里 <code>bufferStalledError</code>、<code>fragParsingError</code> 交替出现；服务器转码进程 CPU 100%。</p>
+  <p><span class="stage">原因</span>三个方向一起查：① 码率超过上行——主播摄像头 1080p 默认能飙到 6Mbps，实际上行只有 4Mbps，RTMP 走 TCP 会重传，发送缓冲越堆越多，表现为延迟涨、卡顿甚至掉帧。② 关键帧不规整——<code>-g</code> 与 <code>-keyint_min</code> 不一致，或开了场景切换自动插帧（<code>sc_threshold</code> 非 0），HLS 切片边界落在两个 IDR 之间，播放器跨片解码缺参考帧就花屏。③ 转码端 <code>-preset</code> 太重或 <code>-bufsize</code> 太小，CPU 打满丢帧、码率控制剧烈波动。</p>
+  <p><span class="stage">修复</span>码率按上行实测值的 60%–80% 设并封顶；用 <code>-force_key_frames</code> 强制关键帧对齐切片时长；转码降 preset、关 B 帧，并监控转码实例 CPU 与丢帧指标。</p>
+<pre><code># 把「多码率转码」写对：固定关键帧边界 + 封顶码率 + 关闭 B 帧
+ffmpeg -re -i rtmp://127.0.0.1/live/room42 \
+  -c:v libx264 -preset veryfast -profile:v main -bf 0 \
+  -b:v 2500k -maxrate 2500k -bufsize 5000k \
+  -force_key_frames "expr:gte(t,n_forced*2)" -sc_threshold 0 \
+  -c:a aac -b:a 128k -f flv rtmp://127.0.0.1:1935/live/room42_720p</code></pre>
+  <p>排查顺序：先在推流端看 OBS 的「丢帧」计数与上行网速；再在播放器里看 <code>hls.levels</code> 实际码率与 <code>bufferStalledError</code> 出现的片段；最后在服务器上 <code>top</code> 看 <code>ffmpeg</code> 是否持续占满核。推荐给主播端一个「建议码率」提示，并在 CDN/边缘按观众网络自适配低码率档。</p>
+
+  <h4>现场 3：推流显示成功，播放却 404；搬上 HTTPS 后控制台报混合内容</h4>
+  <p><span class="stage">现象</span>FFmpeg 日志里有 <code>Stream #0:0</code>、没有报错，但 <code>http://live.example.com:8888/hls/live/room42/index.m3u8</code> 返回 404；或者 HLS 能放了，把网页换成 HTTPS 后控制台报 <code>Mixed Content: … was loaded over HTTP</code>，WebRTC 的 <code>whep</code> 请求直接 <code>blocked</code>，iOS 上干脆什么都没有。</p>
+  <p><span class="stage">原因</span>① 路径对不上：推流路径是 <code>live/room42</code>，拉流却写成 <code>/hls/live/room42</code>（Playlist 地址本来没有 <code>hls</code> 这一段）。② 发布者已经断开：FFmpeg 没加 <code>-re</code> 时文件瞬间推完就退出，或开播后 <code>OBS</code> 断线，MediaMTX 的路径只在有发布者时存在，HLS 切片也不存在，自然 404；另外刚推流的前 1–3 秒首个切片还没生成，立刻请求也会 404。③ HTTPS 页面只能加载 HTTPS/WSS 资源，<code>http://…:8888</code> 会被浏览器按混合内容拦截；同时 <code>8888/8889/1935</code> 端口若没在安全组放行，外网也访问不到。</p>
+  <p><span class="stage">修复</span>统一通过 443 域名反代 HLS 与 WHEP（见 3.4 的 Nginx 配置），播放地址全部写 <code>https://</code>；播放列表加 <code>no-cache</code>、切片长缓存、补 CORS；在 Nginx 上用 <code>proxy_pass</code> 去掉多余的 <code>hls/</code> 前缀，或用 <code>curl --retry</code> 等待首个切片。</p>
+<pre><code># 验证路径：推流保持运行后，用 -I 看状态码，retry 覆盖开播前 3 秒的空窗
+curl -sI --retry 3 --retry-delay 1 http://127.0.0.1:8888/live/room42/index.m3u8
+# 现代浏览器：HTTPS 页面只能用 HTTPS 媒体；跨域时确认响应里有 CORS 头
+curl -sI https://live.example.com/hls/live/room42/index.m3u8 | grep -i "access-control\|content-type"</code></pre>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td>H.264 / H.265（HEVC）</td><td>原始视频每秒几十 MB，任何网络都推不动、存不起</td><td>H.264 是兼容性基线；H.265 省约 30%–50% 码率，用于 4K/安防/可控终端</td><td>以为 H.265 全面更好——浏览器与老设备硬解支持差，Web 直播普遍仍以 H.264 为主</td></tr>
+<tr><td>GOP / IDR 关键帧</td><td>没法切片、没法秒开、丢一帧就连环花屏</td><td>直播 GOP 取 1–2 秒；点播可放宽到 4–10 秒提高压缩率</td><td>以为关键帧越多画质越好——关键帧只占码率、不涨画质，过密反而浪费带宽</td></tr>
+<tr><td>码率 / 分辨率 / 帧率</td><td>码率超上行就卡；分辨率不匹配档位就模糊或浪费带宽</td><td>720p30 直播约 1.8–2.5Mbps，1080p30 约 3–5Mbps，480p 约 0.8–1.2Mbps</td><td>以为清晰度只由分辨率决定——运动画面看码率，静态 PPT 高分辨率低码率也能很清</td></tr>
+<tr><td>封装：FLV / TS / MP4</td><td>压缩数据没有容器就无法被协议承载、被播放器识别</td><td>FLV 配 RTMP/HTTP-FLV；TS 配 HLS 切片；MP4/fMP4 配点播回放</td><td>以为换封装就是转码——封装只换「桶」，不重新压缩，几乎不耗 CPU</td></tr>
+<tr><td>RTMP</td><td>OBS、FFmpeg、硬件编码器没有统一的推流出口</td><td>主播端上行推流、内部采集接入；浏览器已不支持直接播 RTMP</td><td>以为 RTMP 延迟一定低——它只负责上行，端到端延迟由下行协议和缓冲决定</td></tr>
+<tr><td>HLS / M3U8</td><td>iOS Safari 和微信系浏览器播不了，CDN 也缺少可缓存的切片</td><td>大规模分发、回放、对延迟不敏感（或接受 LL-HLS）的场景</td><td>以为 HLS 延迟天生很高——普通 HLS 8–30 秒，LL-HLS 可到 2–4 秒，关键在切片和播放器配置</td></tr>
+<tr><td>HTTP-FLV</td><td>要在 1–3 秒延迟下兼容 PC/安卓 App，只能被迫用 HLS 或自研长连接</td><td>PC 浏览器、安卓 App、低延迟但不需要 &lt;1 秒的直播</td><td>以为所有浏览器都能播——依赖 MSE，iOS 微信和旧 Safari 不支持</td></tr>
+<tr><td>WebRTC / WHEP</td><td>连麦、互动课堂这类 &lt;1 秒延迟场景无解</td><td>连麦、在线教育互动、安防低延迟预览；WHEP 是标准化的拉流信令</td><td>以为 WebRTC 只是「更快的 HLS」——它走 UDP、要 ICE/TURN，规模化需要边缘节点和更多运维</td></tr>
+<tr><td>转封装 vs 转码</td><td>误把转码当默认动作，CPU 成本随路数线性爆炸</td><td>只换协议/容器就转封装；要改分辨率、码率、编码格式才转码</td><td>以为媒体服务器会自动出多档清晰度——多码率必须显式配置转码，且非常吃核</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：取舍与容量</h2>
+<table>
+<tr><th>协议</th><th>端到端延迟</th><th>传输方式</th><th>浏览器 / 终端</th><th>适用场景与代价</th></tr>
+<tr><td>RTMP</td><td>上行约 1–2s（仅推流）</td><td>TCP 长连接</td><td>OBS、FFmpeg、硬件编码器；浏览器不可直播</td><td>推流入口的默认选择；服务端要再转封装成下行协议</td></tr>
+<tr><td>HLS</td><td>8–30s</td><td>HTTP 短连接下载切片</td><td>全平台；iOS/Safari 原生支持</td><td>CDN 缓存友好、最便宜、最稳；不适合互动</td></tr>
+<tr><td>LL-HLS</td><td>2–4s</td><td>HTTP + 部分切片 + 阻塞重载</td><td>现代浏览器 + 新版 hls.js</td><td>兼顾兼容与延迟；对 CDN 回源和 <code>no-cache</code> 要求高</td></tr>
+<tr><td>HTTP-FLV</td><td>1–3s</td><td>HTTP 长响应流式吐 FLV</td><td>PC 浏览器（MSE）、安卓 App；iOS 不行</td><td>国内低延迟直播常用；CDN 按长连接计费、成本高于 HLS</td></tr>
+<tr><td>WebRTC</td><td>0.3–1s</td><td>UDP / SRTP，ICE 打洞</td><td>现代浏览器原生</td><td>连麦、互动课堂、低延迟预览；需要边缘节点与 TURN，运维最重</td></tr>
+</table>
+<p><strong>三组取舍：</strong>① <strong>延迟 vs 兼容与成本</strong>：同一场直播没有「全都好」的方案，常见做法是分场景：App/PC 走 HTTP-FLV 拿 2 秒延迟，微信 iOS 回退 LL-HLS 拿 3–5 秒，连麦环节单独走 WebRTC。② <strong>转封装 vs 转码</strong>：MediaMTX/SRS 默认只转封装，一路 2.5Mbps 进、多路协议出，CPU 几乎为零；一旦要 1080p+720p+480p 三档，就要为每档付出一路编码成本——按需转码（有观众才转、或只对高价值房间转）比全量转码省一个数量级。③ <strong>自建 vs 云直播</strong>：自建 MediaMTX + 自建 CDN 只适合内网、安防、小规模；公网大规模直播的带宽和边缘节点成本，交给云厂商直播/CDN 通常更划算，自建只需保留推流鉴权与业务逻辑。</p>
+<table>
+<tr><th>容量与成本估算（示例）</th><th>估算过程</th><th>结论</th></tr>
+<tr><td>晚高峰出口带宽</td><td>3000 并发 × 2.5Mbps（720p）= 7,500Mbps</td><td>约 7.5Gbps；单机房 10Gbps 网卡已接近打满，必须靠 CDN 分摊</td></tr>
+<tr><td>流量与费用</td><td>7.5Gbps ÷ 8 × 3600s × 2 小时 ≈ 6,750GB；按 CDN 0.2 元/GB</td><td>约 6.75TB / 2 小时，费用约 1,350 元；1 万并发同口径约 4,500 元/2 小时</td></tr>
+<tr><td>转码核数</td><td>50 个房间同时开播，每路转 720p + 480p 两档；libx264 veryfast 下 720p30 约 1–2 个物理核、480p 约 0.5–1 个核</td><td>约 75–150 核，按 16 核机器需 5–10 台；若只转封装，CPU 近乎为 0。上线前务必用真实画面压测校准</td></tr>
+<tr><td>回放存储</td><td>2.5Mbps × 3600s ÷ 8 ≈ 1.1GB/小时/路</td><td>100 路 × 每天 4 小时 × 保留 7 天 ≈ 3TB；可用对象存储低频层 + 生命周期清理</td></tr>
+<tr><td>上行与首屏</td><td>主播上行按实测 4Mbps × 70% ≈ 2.8Mbps → 720p 2.5Mbps 刚好；首屏 ≈ GOP(2s) + 2 片(2s)</td><td>4 秒左右起播；要更快只能减小 GOP 或换 HTTP-FLV / WebRTC</td></tr>
+</table>
+<div class="danger note"><strong>反模式：</strong>① 想让浏览器直接播 <code>rtmp://</code>——Flash 早已退场，RTMP 只做上行推流。② 用 10 秒切片的 HLS 做互动连麦——延迟 20 秒以上，互动根本不存在。③ 每个房间默认全量多码率转码——空房间也在烧 CPU，应按观看数与房间等级触发。④ 推流地址固定且无鉴权——被盗推后带宽、录制、转码全为别人买单；推流地址应带短期过期 token，并限制单房间并发发布者。</div>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜选型：</strong>① 电商带货直播，观众来自 App、PC 和微信 H5，要求延迟 2–3 秒，偶发弱网；② 园区安防监控，200 路摄像头 7×24 在线，值班室大屏看实时、保安手机看回放；③ 6 人小班互动课，老师要看到学生举手、学生要抢答，延迟要求 500ms 内。分别该怎么组合协议？</div>
+<div class="answer"><strong>参考答案：</strong>① 主链路 RTMP 推流 → MediaMTX 转封装；能播 MSE 的 App/PC 拉 HTTP-FLV（延迟 1–3 秒），iOS 微信与不支持 MSE 的终端降级到 LL-HLS（3–5 秒）。理由是「延迟」和「兼容」不能同时最优，按终端能力降级最稳。② 摄像头统一 RTSP/RTMP 接入，服务端转封装为 HLS 供手机和大屏观看，需要更低延迟的少数画面走 WebRTC；7×24 必须配录制与磁盘轮转，带宽按每路 2Mbps 上行 × 200 路 = 400Mbps 预留内网。③ WebRTC 为主：延迟 300–800ms，只有在 WebRTC 不可达时才退回 HTTP-FLV。落地时播放器按能力降级：<br/><pre><code>const video = document.getElementById('video');
+const canFlv = window.mpegts &amp;&amp; mpegts.isSupported() &amp;&amp; mpegts.getFeatureList().mseLivePlayback;
+if (canFlv) {
+  mpegts.createPlayer({ type: 'flv', isLive: true, url: 'https://live.example.com/flv/live/room42.flv' })
+        .attachMediaElement(video);
+  video.play().catch(() =&gt; {});
+} else {
+  loadHls('https://live.example.com/hls/live/room42/index.m3u8');   // iOS 原生或 hls.js
+}</code></pre></div>
+
+<div class="exercise"><strong>题 2｜延迟调优：</strong>某直播使用 <code>ffmpeg -g 300 -c:v libx264 … -f flv rtmp://…</code> 推流，MediaMTX 配置 <code>hlsSegmentDuration: 6s</code>、<code>hlsSegmentCount: 10</code>，学员端普通 HLS 播放。实测延迟 35–45 秒。请拆出延迟来源，并给出把端到端延迟压到 4 秒内的完整参数。</div>
+<div class="answer"><strong>参考答案：</strong>先拆延迟账：<code>-g 300</code> 在 30fps 下 GOP = 10 秒，切片时长 6 秒会被关键帧对齐到 6 或 12 秒；普通 HLS 播放器起步通常落后 3 片即 18 秒；再加上编码器前瞻与网络，合计 35–45 秒。三项必须一起改，只改一项延迟不会下来：GOP→1 秒、切片→1 秒、播放器→贴近直播边缘。<br/>延迟预算：GOP 对齐平均 0.5 秒、切片发布 1 秒（LL-HLS 部分切片可到 0.2 秒）、播放器 2 片约 2 秒、网络 0.3–0.5 秒 ≈ 3.8–4 秒；若改 HTTP-FLV 可到 1–2 秒。<br/>推流端：<pre><code>ffmpeg -re -i input.mp4 -c:v libx264 -preset veryfast -tune zerolatency -bf 0 \
+  -g 30 -keyint_min 30 -sc_threshold 0 \
+  -b:v 2000k -maxrate 2000k -bufsize 4000k \
+  -c:a aac -b:a 128k -f flv rtmp://127.0.0.1:1935/live/room42</code></pre>MediaMTX：<code>hlsVariant: lowLatency</code>、<code>hlsSegmentDuration: 1s</code>、<code>hlsPartDuration: 200ms</code>、<code>hlsSegmentCount: 5</code>；播放端：<code>new Hls({ liveSyncDurationCount: 2, liveMaxLatencyDurationCount: 3, maxLiveSyncPlaybackRate: 1.2 })</code>，并保留「落后超过 5 秒直接 seek 回边缘」的兜底。修改后 <code>curl</code> 看 <code>#EXT-X-TARGETDURATION</code> 应从 6 变为 1–2，再用播放器实测起播与 5 分钟后的延迟。</div>
+
+<div class="exercise"><strong>题 3｜容量与成本：</strong>促销直播晚高峰 4000 人并发观看，平均码率 2Mbps，活动持续 3 小时；CDN 流量单价按 0.2 元/GB 估；同时有 80 个分会场需要从 720p 转出 720p 与 480p 两档。请估算出口带宽、3 小时流量与 CDN 费用、转码所需核数与机器数（16 物理核/台，留 30% 水位）。</div>
+<div class="answer"><strong>参考答案：</strong>带宽：4000 × 2Mbps = 8,000Mbps = 8Gbps，必须走 CDN，单机房出口不可能扛住。流量：8Gbps ÷ 8 = 1GB/s，× 3600 × 3 = 10,800GB ≈ 10.8TB。费用：10,800GB × 0.2 元/GB = 2,160 元（若走 H.264 720p 2Mbps，码率降到 480p 可省约一半）。转码：720p30 veryfast 按 1.5 核、480p 按 0.6 核估，每路 2.1 核，80 路共 168 核；16 核机器按 70% 水位约 11.2 核/台，需 15 台。如果分会场没人看就不转码、或只对 VIP 会场转 720p，可省下大半核数。速算脚本：<pre><code>bitrate=2e6; viewers=4000; seconds=10800; price=0.2; cores=80*(1.5+0.6)
+Gbps=$(echo "$bitrate*$viewers/1e9" | bc -l)
+GB=$(echo "$bitrate*$viewers*$seconds/8/1e9" | bc -l)
+echo "带宽=${Gbps}Gbps 流量=${GB}GB 费用=$(echo "$GB*$price" | bc -l)元"
+awk -v c=$cores 'BEGIN { printf "转码核数=%d 机器=%d 台\n", c, int(c/(16*0.7)+0.999) }'</code></pre>答案：8Gbps、10,800GB、2,160 元、168 核、15 台。注意转码核数是估算值，x264 的耗时随画面复杂度变化很大，必须用真实素材压测校准。</div>
+
+<h2 id="check">八、自检：你能用自己的话解释吗</h2>
+<ul>
+  <li>为什么说「转封装几乎不耗 CPU，转码很贵」？换封装格式和换编码格式分别改变了什么？</li>
+  <li>GOP 长度会同时影响哪四件事？为什么 HLS 切片时长必须和 GOP 对齐？</li>
+  <li>HLS、HTTP-FLV、WebRTC 的延迟差距来自哪里？为什么 HTTPS 页面播不了 <code>http://…:8888</code> 的流？</li>
+  <li>「延迟越看越大」和「画面花屏」各自最可能对应哪些参数或环节的问题？</li>
+  <li>老板要求「延迟 1 秒、全终端兼容、成本最低」，你应该怎么拆解需求并给出分场景方案？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>把 MediaMTX、你的业务后端和 Nginx 打包成可复现的环境，正好用 <a href="./13-Docker容器化.html">13 Docker 容器化</a> 与 <a href="./15-Kubernetes云原生.html">15 Kubernetes 与云原生</a>；直播的卡顿率、首屏时间、卡顿用户占比这些指标，放到 <a href="./16-可观测性与性能调优.html">16 可观测性与性能调优</a> 里做成看板。全部章节见 <a href="./00-后端架构师技能地图.html">后端架构师技能地图</a>。</p>
+<p>回头看，推流是把媒体切成字节持续送出去，它的「消息」仍然落在 TCP/HTTP 长连接上——上一本 <a href="./11-SSE与WebSocket.html">11 SSE 与 WebSocket 实时通信</a> 讲的缓冲、超时、心跳、跨实例扇出，在这里一个都没消失，只是换成了更大的数据量。</p>
+
+<footer>后端架构师学习手册 · 12/25 · 音视频推流与流媒体</footer>
+</div>
+</body>
+</html>

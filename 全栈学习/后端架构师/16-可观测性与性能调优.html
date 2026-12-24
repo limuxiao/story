@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>16 · 可观测性与性能调优｜后端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">BACKEND ARCHITECT · 16</span>
+  <h1>可观测性与性能调优</h1>
+  <p class="lead">大促晚高峰，订单接口 P99 从 180ms 涨到 2.4s，40 个容器、几百万行日志，值班的人却不知道该先看哪里——可观测性的价值，是让系统在 5 分钟内自己说出“哪一跳慢了、慢在谁身上”。</p>
+  <div class="pills">
+    <span class="pill pi">Logs / Metrics / Traces</span>
+    <span class="pill pg">RED + USE</span>
+    <span class="pill pa">SLO 与错误预算</span>
+    <span class="pill pi">压测与瓶颈定位</span>
+  </div>
+  <nav>
+    <a href="#problem">问题</a>
+    <a href="#model">心智模型</a>
+    <a href="#walk">从零跑通</a>
+    <a href="#debug">失败现场</a>
+    <a href="#terms">名词对照</a>
+    <a href="#architect">架构师视角</a>
+    <a href="#exercise">练习</a>
+    <a href="#check">自检</a>
+    <a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>20:03，订单接口突然变慢</h4>
+  <p>大促开场第 3 分钟，订单创建接口 P99 从 180ms 涨到 2.4s，错误率从 0.3% 升到 4.1%。值班的三个人做了三件事：一个人 SSH 到 40 个容器上 <code>grep</code> 日志，但日志里没有 traceId，只能按时间戳猜哪几行属于同一次请求；一个人盯着监控大盘，只看到 CPU 90%、GC 次数上涨；第三个人提议“先扩容”，加了 20 台机器，10 分钟后 P99 还是 2.4s。</p>
+  <p>真实原因并不复杂：订单服务调用优惠券服务，优惠券接口平时 40ms，当晚一个没建好索引的查询让它变成 900ms；订单侧对它的超时是 1s、失败重试 3 次，于是重试把 Tomcat 线程池占满，连原本 30ms 的库存查询也开始排队。链路追踪采样率配的是 0.01%，没有一条慢请求被采到；日志里也没有记录“调用下游耗时”。最后靠一名老员工凭经验猜到优惠券，前后用了 45 分钟。</p>
+  <p>问题不在工具少——日志、Prometheus、SkyWalking 都有，只是三者没用同一个 ID 串起来，指标没按用户症状组织，告警没分组，压测也没测出饱和点。监控装上了，可观测性并没有建立。</p>
+  <p>学完本章，你应能做到：看到 P99 或错误率异常，按“指标发现异常 → 链路找到最慢的一跳 → 日志看清那一行错误”在 10 分钟内定位到服务与代码位置；能设计带错误预算的 SLO 告警；能设计一次可信的压测，并从曲线里读出饱和点。</p>
+</div>
+
+<h2 id="model">二、心智模型</h2>
+<div class="model">
+  <p><strong>把可观测性想成一家医院。</strong>指标是体温、血压、心率——连续、便宜、适合报警；日志是病历和化验单——记录单次发生了什么，细节多但占地方；链路是会诊记录——病人从挂号到取药经过哪些科室、每站等了多久。医生不会一有风吹草动就把全院化验单复印一遍（对应 100% 采集与追踪），也不会只看平均体温判断有没有人发烧（对应只看平均值）。分诊台先看血压心率决定是否拉警报（SLO 告警），再翻会诊记录找到堵在哪个科室（链路），最后查那一站的化验单（日志）。</p>
+  <pre><code>                      一个请求的旅程（同一个 traceId=7f3a 贯穿全部信号）
+  用户 ─▶ 网关 ─▶ 订单服务 ─▶ 优惠券服务 ─▶ MySQL
+           │          │  Timer(下游=优惠券, 耗时=912ms)     │
+           ▼          ▼                                    ▼
+   OTel SDK / Micrometer / Logback(MDC)        ← 代码里只埋一次点
+           │ OTLP / HTTP / 每 15s 抓取
+           ▼
+   OpenTelemetry Collector / Prometheus        ← 缓冲、脱敏、采样、扇出
+           │
+   ┌───────┼──────────────┐
+   ▼       ▼              ▼
+ Metrics   Logs          Traces
+ Prometheus  Loki / ES   Tempo / Jaeger
+   │       │              │
+   └───────┴──────┬───────┘
+                 ▼
+        Grafana 看板 + Alertmanager ─▶ 值班人
+                 │
+                 ▼
+   定位顺序：指标发现“哪项症状”→ 链路找到“哪一跳慢”→ 日志看到“哪一行错”</code></pre>
+  <p><strong>角色怎么协作：</strong>应用里的 SDK（Micrometer、OTel SDK、Logback）只埋一次点，信号必须带统一的服务名、环境和 traceId；OpenTelemetry 的直觉是：SDK 用 OTLP 把三种信号交给 Collector，采样、脱敏、扇出与后端存储解耦在后半段，换存储或厂商不改业务代码。Prometheus 存可聚合的数值，Loki/ES 存事件，Tempo/Jaeger 存 Span 树；Grafana 按 traceId 把三者关联起来；Alertmanager 负责去重、分组、抑制与通知。缺了上下文传播，链路就是断的；标签不统一，指标就聚合不出来。</p>
+  <p><strong>为什么不能互相替代：</strong>指标是聚合后的数值，便宜、适合算速率和分位数，但不知道“为什么”；日志是离散事件，信息最全，但按量占盘、无索引只能全文扫；链路是一次请求的调用树，能拆出网络、排队、下游各占多少毫秒，但全量存太贵。所以指标发现问题，链路缩小范围，日志确认细节，三者靠 traceId 连接。</p>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<p>下面用一个 Spring Boot 订单服务，把“埋点 → 采集 → 查询 → 告警 → 压测”走一遍。依赖：<code>spring-boot-starter-actuator</code>、<code>micrometer-registry-prometheus</code>、<code>logstash-logback-encoder</code>（版本按 Spring Boot BOM）。</p>
+
+<h3>第 1 步：给每条日志带上 traceId，并写成 JSON</h3>
+<pre><code>// TraceIdFilter.java：入口确定 traceId 放进 MDC，请求结束必须清理
+public class TraceIdFilter extends OncePerRequestFilter {
+    protected void doFilterInternal(HttpServletRequest req, HttpServletResponse resp, FilterChain chain)
+            throws ServletException, IOException {
+        // 优先复用上游传来的 traceId，保证同一笔请求全链路是同一个值
+        String traceId = Optional.ofNullable(req.getHeader("X-Trace-Id"))
+                .filter(s -&gt; !s.isBlank())
+                .orElseGet(() -&gt; UUID.randomUUID().toString().replace("-", "").substring(0, 16));
+        MDC.put("traceId", traceId);
+        resp.setHeader("X-Trace-Id", traceId);   // 回写给调用方，用户报这个值就能查
+        try {
+            chain.doFilter(req, resp);
+        } finally {
+            MDC.remove("traceId");   // 线程池复用线程，不清会把旧 traceId 串到下一个请求
+        }
+    }
+}
+// OrderService.java：只打排查需要的字段，用占位符，不拼字符串
+log.info("order_created orderNo={} userId={} skuId={} costMs={}", orderNo, userId, skuId, costMs);</code></pre>
+<pre><code>&lt;!-- logback-spring.xml：每行一条 JSON；字段固定，采集端不需要写正则 --&gt;
+&lt;configuration&gt;
+  &lt;appender name="JSON" class="ch.qos.logback.core.ConsoleAppender"&gt;
+    &lt;encoder class="net.logstash.logback.encoder.LogstashEncoder"&gt;
+      &lt;includeMdcKeyName&gt;traceId&lt;/includeMdcKeyName&gt;
+      &lt;customFields&gt;{"service":"order-service","env":"prod"}&lt;/customFields&gt;
+      &lt;fieldNames&gt;&lt;timestamp&gt;ts&lt;/timestamp&gt;&lt;message&gt;msg&lt;/message&gt;&lt;/fieldNames&gt;
+    &lt;/encoder&gt;
+  &lt;/appender&gt;
+  &lt;root level="INFO"&gt;&lt;appender-ref ref="JSON"/&gt;&lt;/root&gt;
+&lt;/configuration&gt;</code></pre>
+<p>日志采集有两条常见路线：<strong>ELK</strong>（Fluent Bit/Filebeat → Kafka → Elasticsearch → Kibana）支持全文检索与任意字段聚合，但索引占空间、写入贵；<strong>Loki</strong> 只为 <code>service</code>、<code>env</code>、<code>level</code> 等低基数标签建索引，正文压缩后存对象存储，便宜、运维轻，查任意字段不如 ES 快。无论选哪个，JSON 里固定 <code>service/env/traceId</code> 都比每行自由文本强。</p>
+
+<h3>第 2 步：用 Micrometer 埋指标，按“结果”而不是“用户”打标签</h3>
+<pre><code>@RestController
+@RequiredArgsConstructor
+public class OrderController {
+    private final MeterRegistry registry;      // Spring Boot 自动配置，/actuator/prometheus 直接暴露
+    private final OrderService orderService;
+
+    @PostMapping("/orders")
+    public ResponseEntity&lt;OrderVO&gt; create(@RequestBody CreateOrderReq req) {
+        Timer.Sample sample = Timer.start(registry);
+        String result = "ok";
+        try {
+            return ResponseEntity.ok(orderService.create(req));
+        } catch (StockException e) {
+            result = "sold_out";
+            throw e;
+        } catch (Exception e) {
+            result = "error";
+            throw e;
+        } finally {
+            // 用 histogram + SLO 桶才能算 P99；不要只留平均值
+            sample.stop(Timer.builder("order_create_seconds")
+                    .tag("result", result)              // 低基数标签：ok/error/sold_out
+                    .publishPercentileHistogram()
+                    .slo(0.1, 0.3, 1.0)
+                    .register(registry));
+            registry.counter("order_create_total", "result", result).increment();
+        }
+    }
+}</code></pre>
+<pre><code># application.yml：暴露 Prometheus 端点，并给所有指标加上 application 标签
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+      slo:
+        http.server.requests: 100ms,300ms,1s</code></pre>
+<p>关键约定是<strong>标签基数</strong>：<code>result</code> 只有三个值，序列数可控；把 <code>userId</code> 或 <code>orderNo</code> 做成标签，每个用户一条时间序列，几万用户就能把 Prometheus 内存打爆。按用户定位的细节属于日志和链路，不属于指标。</p>
+
+<h3>第 3 步：Prometheus 抓取、PromQL 查询与 SLO 燃尽率告警</h3>
+<pre><code># prometheus.yml：每 15 秒抓一次，超时不超过抓取间隔的 1/2
+scrape_configs:
+  - job_name: order-service
+    scrape_interval: 15s
+    scrape_timeout: 10s
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ['10.0.3.11:8080', '10.0.3.12:8080']   # 生产用服务发现，不写死 IP</code></pre>
+<pre><code># 三个最常用的查询（rate 窗口至少是抓取间隔的 4 倍，这里 5m）
+sum by (instance) (rate(order_create_total[5m]))              # 1) 按实例的下单 QPS
+sum(rate(order_create_total{result="error"}[5m]))              # 2) 错误率
+  / sum(rate(order_create_total[5m]))
+histogram_quantile(0.99,                                       # 3) P99：从直方图桶聚合
+  sum by (le) (rate(order_create_seconds_bucket[5m])))</code></pre>
+<pre><code># order-slo.yml：SLI = 非错误请求占比，SLO = 30 天 99.9%；错误预算 = 0.1%
+groups:
+  - name: order-slo
+    rules:
+      - record: order:error_ratio:5m
+        expr: |
+          sum(rate(order_create_total{result="error"}[5m]))
+          / sum(rate(order_create_total[5m]))
+      - alert: OrderSLOBurnFast        # 1 小时窗口燃尽速度超过 14.4 倍 → 大约 50 小时烧完月预算
+        expr: order:error_ratio:5m &gt; (14.4 * 0.001)
+        for: 2m
+        labels: { severity: page, team: trade }
+        annotations: { summary: "下单错误预算快速燃烧", runbook: "https://wiki.internal/runbook/order-slo" }
+      - alert: OrderHighLatency        # 延迟症状单独看 P99，不拿 CPU 阈值当页面告警
+        expr: histogram_quantile(0.99, sum by (le) (rate(order_create_seconds_bucket[5m]))) &gt; 1.0
+        for: 5m
+        labels: { severity: ticket, team: trade }</code></pre>
+<p>14.4 的来历：30 天 99.9% 的预算只有 43.2 分钟，1 小时烧掉 14.4 小时额度就等于消耗约 2% 月预算（常见做法用 1h 与 5m 双窗口确认，避免毛刺误报）。<code>for: 2m</code> 过滤瞬时抖动，<code>severity</code> 区分“叫醒人”和“上班处理”，<code>runbook</code> 让值班不靠记忆。告警设计的关键不是调低阈值，而是只对用户可感知的症状做页面告警。</p>
+
+<h3>第 4 步：用 k6 做一次可信的压测</h3>
+<pre><code>// scripts/order.js：开放模型（按到达率施压），把 P99 断言写进脚本
+import http from 'k6/http';
+import { check, sleep } from 'k6';
+
+export const options = {
+  scenarios: {
+    orders: {
+      executor: 'ramping-arrival-rate',   // 按固定 QPS 到达率压，系统变慢时压力不会被“憋住”
+      startRate: 200, timeUnit: '1s',
+      preAllocatedVUs: 300, maxVUs: 3000,
+      stages: [
+        { target: 200,  duration: '2m' },   // 日常峰值基线
+        { target: 1000, duration: '5m' },   // 逐步加压，找 P99 拐点
+        { target: 1000, duration: '10m' },  // 稳态观察：GC、连接池、慢查询是否累积
+        { target: 0,    duration: '1m' },
+      ],
+    },
+  },
+  thresholds: {
+    // 以“用户能否接受”为目标：P99 不超过 300ms，错误率低于 0.1%
+    http_req_duration: ['p(99)&lt;300'],
+    http_req_failed: ['rate&lt;0.001'],
+  },
+};
+
+export default function () {
+  const res = http.post(`${__ENV.BASE_URL}/orders`,
+    JSON.stringify({ skuId: 1001, qty: 1 }),
+    { headers: { 'Content-Type': 'application/json', 'X-Trace-Id': `load-${__VU}-${__ITER}` } });
+  check(res, { 'status is 200 or 409': (r) =&gt; r.status === 200 || r.status === 409 });
+  // 模拟思考时间；不加 sleep 等于让一个用户疯狂连点，与真实流量形状不同
+  sleep(Math.random() * 0.8 + 0.2);
+}</code></pre>
+<p>压测结果要按阶段看，不能只看汇总。假设 1000 QPS 阶段：平均 96ms、P50 70ms、P99 640ms、错误率 0.3%，且 P99 从第 6 分钟起持续上升、GC 停顿翻倍——结论不是“平均 96ms 还行”，而是“已越过拐点，P99 与错误率均超标，饱和点在 700–800 QPS”，应去查线程池、连接池、GC 与下游。</p>
+
+<h3>拿到数据后的瓶颈定位顺序</h3>
+<p>原则是<strong>先度量再优化：先缩小到一跳，每次只改一个变量，用 P99 验收</strong>。顺序按“试错代价从低到高”排列：① 对比实例，全部慢还是个别慢（个别慢先查机器、GC、坏连接、热点分片）；② 看资源 USE：CPU（us/sy、load、run queue）、内存与 GC（分配速率、Full GC 停顿）、磁盘 IO（iowait、await、fsync）、网络（带宽、重传、TIME_WAIT）；③ 看并发原语：线程栈里等什么锁、线程池与连接池是否排队；④ 看 DB：慢查询、锁等待、主从延迟；⑤ 看下游：链路里每一跳的耗时占比。如果 1s 里有 900ms 花在优惠券服务，把订单自己的代码从 40ms 优化到 10ms 对整体也只有 3% 改善——所以必须先找到最慢的一跳。</p>
+
+<table>
+<tr><th>代码/命令</th><th>为什么这么写</th><th>不这么写会怎样</th></tr>
+<tr><td><code>X-Trace-Id</code> 优先复用上游传入值，并在响应头回写</td><td>一次请求经过网关、订单、优惠券仍是同一个 ID，前端/客户端报错时也能直接定位</td><td>每个服务各自生成 ID，链路断开，只能按时间戳猜；用户报障时无法反查</td></tr>
+<tr><td><code>LogstashEncoder</code> + 固定 <code>service/env</code> 字段</td><td>采集端不用写正则，Loki/ES 可以按标签过滤、按字段聚合</td><td>半结构化文本解析失败率高；多行堆栈被拆成多条，排查时断片</td></tr>
+<tr><td>日志用占位符且不打印完整请求体</td><td>只输出排查所需字段，避免敏感数据入盘与日志膨胀</td><td>身份证/token 进日志造成泄露，单条日志过大拖慢采集与查询</td></tr>
+<tr><td><code>Timer</code> 的 tag 只放 <code>result</code> 等低基数值</td><td>每个标签组合是一条时间序列，基数可控才存得下、查得快</td><td>把 userId/orderNo 当标签，时间序列爆炸，Prometheus 内存耗尽</td></tr>
+<tr><td><code>publishPercentileHistogram()</code> + <code>slo(0.1, 0.3, 1.0)</code></td><td>分位数只能从直方图桶近似计算，SLO 边界要有精确的桶</td><td>只存平均值或默认粗桶，P99 算不准；1s 边界落在两个桶之间时误差巨大</td></tr>
+<tr><td>Prometheus <code>scrape_interval: 15s</code>、<code>rate(...[5m])</code></td><td>查询窗口至少是抓取间隔的 4 倍，曲线平滑且不会因抓取抖动出现尖刺</td><td>用 <code>[15s]</code> 或 <code>irate</code> 做告警，数据点不足或抖动导致误报漏报</td></tr>
+<tr><td><code>histogram_quantile(0.99, sum by (le) (...))</code></td><td>先在应用维度聚合桶再算分位；P99 才代表最慢的 1% 用户体验</td><td>用 <code>avg</code> 看耗时或先算每个实例分位再平均，前者掩盖长尾，后者数学上无意义</td></tr>
+<tr><td>燃尽率告警 <code>14.4 × 0.001</code> + <code>for: 2m</code></td><td>告警直接对应错误预算消耗速度；短窗口确认、持续时间过滤毛刺</td><td>阈值拍脑袋（如错误率超过 1% 就 page），要么太吵要么预算烧完了还不知道</td></tr>
+<tr><td>k6 用 <code>ramping-arrival-rate</code> 而不是固定 VU</td><td>开放模型按目标 QPS 施压，系统变慢时并发自动上升，才能暴露排队与雪崩</td><td>固定 VU 在系统变慢时吞吐自动下降（封闭模型），误以为“系统只是慢，没到瓶颈”</td></tr>
+<tr><td><code>thresholds</code> 写 P99 与错误率</td><td>验收标准前置到脚本里，CI 中回归直接失败</td><td>只由人眼看平均耗时，性能回归悄无声息地上线</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：一次 Redis 抖动，值班群 12 分钟收到 386 条告警</h4>
+  <p><span class="stage">现象</span>20:00 Redis 主从切换，抖动 8 秒。随后 gateway、order、coupon、cart 四个服务共 40 个实例，每个实例 5 条告警（CPU、P99、错误率、连接池、健康检查）全部触发；值班群 12 分钟收到 386 条消息，手机被打爆。真正重要的“支付成功率跌破 97%”淹没在中间，还有人误以为 MySQL 挂了，跑去重启数据库。</p>
+  <p><span class="stage">原因</span>三个问题叠加：告警按资源而不是用户症状设计，CPU 80% 这种没有行动价值的指标被设成 page；没有分组，同一规则在 40 个实例上各报一条；没有抑制，Redis 挂了之后依赖它的服务必然报错，这些告警只是同一件事的回声。另外 <code>for</code> 是 0，8 秒抖动立刻触发。</p>
+  <p><span class="stage">修复</span>只对症状做页面告警，资源指标降级为看板或工单；Alertmanager 按服务和规则分组，配置抑制规则，并把 <code>for</code> 改为 2 分钟。修复配置如下：</p>
+  <pre><code># alertmanager.yml：分组 + 抑制 + 分级路由
+route:
+  receiver: ticket                    # 默认只进工单，不叫醒人
+  group_by: ['alertname', 'service']  # 同一服务同一规则的 40 个实例合成一条通知
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers: [severity="page"]     # 只有 page 级别才打值班电话
+      receiver: oncall
+      continue: true
+inhibit_rules:
+  # 根因告警已存在时，抑制它的“回声”：Redis 不可用就别再报订单/优惠券/购物车的错误率
+  - source_matchers: [alertname="RedisDown"]
+    target_matchers: [service=~"order|coupon|cart"]
+    equal: ['env']
+receivers:
+  - name: oncall
+    webhook_configs: [{ url: 'https://im.internal/hook/oncall' }]
+  - name: ticket
+    webhook_configs: [{ url: 'https://im.internal/hook/ticket' }]</code></pre>
+</div>
+<div class="debug">
+  <h4>现场二：日志打满磁盘，还把身份证号同步到了测试环境</h4>
+  <p><span class="stage">现象</span>凌晨 3 点，订单服务所在节点磁盘使用率 100%，日志文件写不进去，业务线程卡在同步写日志的系统调用上，接口开始大面积超时；同时安全扫描发现，日志平台里能直接搜到用户身份证号、手机号和收货地址——因为开发为了排查方便，写了 <code>log.info("create order req={}", JSON.toJSONString(req))</code>，日志被同步到了权限很宽的测试索引。</p>
+  <p><span class="stage">原因</span>把整个请求体当日志：单条 800B～5KB，还夹带敏感字段；同步写文件且没有大小上限与保留策略，磁盘迟早被写满；日志平台单一索引、所有环境共用，测试人员也能查生产数据。</p>
+  <p><span class="stage">修复</span>日志只打白名单字段，必须记录的敏感字段做脱敏；同时给本地日志加上体积上限，长期归档交给日志平台做分级存储。代码与配置：</p>
+  <pre><code>// 只记录排查需要的字段；敏感字段永不进日志，确有必要时脱敏
+log.info("create order userId={} skuId={} qty={} idCard={}",
+        userId, skuId, qty, Desensitize.idCard(req.getIdCard()));
+// 反例：log.info("req={}", JSON.toJSONString(req));   // 请求体里可能有身份证、地址、token
+
+public static String idCard(String s) {
+    if (s == null || s.length() &lt; 8) return "***";
+    return s.substring(0, 3) + "***********" + s.substring(s.length() - 4);
+}
+// 再加一道日志限流：同类异常 1 分钟只打 1 次，避免故障时日志量再放大 10 倍（rateLimiter 略）</code></pre>
+  <pre><code>&lt;!-- logback-spring.xml：按天 + 200MB 切分，本地最多留 14 天且总量不超过 20GB --&gt;
+&lt;appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender"&gt;
+  &lt;rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy"&gt;
+    &lt;fileNamePattern&gt;/var/log/app/order.%d{yyyy-MM-dd}.%i.log.gz&lt;/fileNamePattern&gt;
+    &lt;maxFileSize&gt;200MB&lt;/maxFileSize&gt;
+    &lt;maxHistory&gt;14&lt;/maxHistory&gt;
+    &lt;totalSizeCap&gt;20GB&lt;/totalSizeCap&gt;
+  &lt;/rollingPolicy&gt;
+  &lt;encoder&gt;
+    &lt;pattern&gt;%d{ISO8601} %-5level [%X{traceId}] %logger{36} - %msg%n&lt;/pattern&gt;
+  &lt;/encoder&gt;
+&lt;/appender&gt;</code></pre>
+  <p>平台侧配套：生产与测试分索引/分租户，生产索引只给值班与安全审计只读权限；Loki 设置 <code>retention_period: 14d</code>；接入前扫描日志样本中的证件号、银行卡号模式。普通业务日志走异步 appender，落盘失败不应阻塞业务线程。</p>
+</div>
+<div class="debug">
+  <h4>现场三：压测“单机能扛 5000 QPS”，上线 400 QPS 就雪崩</h4>
+  <p><span class="stage">现象</span>压测报告写着：100 并发、平均响应 18ms，“100 ÷ 0.018 ≈ 5555 QPS，单机可扛 5000 QPS”。上线后晚高峰 400 QPS，P99 从 40ms 涨到 1.5s，日志里大量 <code>Connection is not available, request timed out after 30000ms</code>，数据库连接池耗尽，接口线程全部 WAITING。CPU 和 Redis 都很闲。</p>
+  <p><span class="stage">原因</span>两处硬伤。第一，用平均值替代长尾：100 并发下 P99 其实已有几百毫秒，只是被平均掉了；第二，用“并发 ÷ 平均耗时”倒推吞吐，无视下游连接池上限。该服务用 HikariCP 默认 <code>maximumPoolSize=10</code>，每个请求持有连接约 45ms，单实例理论上限只有 10 ÷ 0.045 ≈ 222 QPS，到 400 QPS 时请求只能排队，默认 30 秒超时把 Tomcat 线程占满；而压测数据只有 1000 行，线上是 500 万行，SQL 实际更慢。</p>
+  <p><span class="stage">修复</span>第一，压测数据量必须接近线上量级，并以阶梯加压找饱和点（P99 拐点），不能只测一个并发点；第二，连接池按 Little 定律定容并快速失败，队列有界。修复配置：</p>
+  <pre><code>spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 60        # 目标 800 QPS × 单请求持连接 45ms ≈ 36 并发，留余量取 60
+      minimum-idle: 20
+      connection-timeout: 1000     # 拿不到连接 1s 就失败，交给上层降级，绝不排 30s 的队
+      max-lifetime: 1800000        # 小于 MySQL wait_timeout，避免拿到已被服务端关闭的连接
+server:
+  tomcat:
+    threads:
+      max: 200
+    accept-count: 50               # 等待队列有界，满了直接拒绝，保护内存与线程
+# 核算总连接数：8 实例 × 60 = 480，MySQL max_connections 设为 600（而非默认 151），并留 20% 给运维</code></pre>
+  <p>然后用阶梯脚本复测，每 2 分钟加 200 QPS，记录哪一级开始 P99 超标——要的是“P99 达标时的最大 TPS”（容量水位），不是“最大 TPS”。修复后的结论写成：“单实例在 P99 低于 300ms、错误率低于 0.1% 时稳定承受 700 QPS；8 台按 60% 水位运行，目标 3000 QPS，N+1 冗余。”压测数据行数、缓存命中率也要写进报告，否则结果不可复现。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td>结构化日志</td><td>只能靠正则解析文本，字段缺失、堆栈断行，排查靠肉眼 grep</td><td>所有进入日志平台的服务日志</td><td>以为输出 JSON 就算结构化；字段名不统一、没有 service/traceId 仍无法关联</td></tr>
+<tr><td>基数（Cardinality）</td><td>标签取值爆炸，时序库内存飙升、写入被拒，账单失控</td><td>设计指标、日志、追踪的标签之前都要评估</td><td>以为 Prometheus 什么标签都能放；userId、orderId、原始 URL 都是高基数炸弹</td></tr>
+<tr><td>RED 方法</td><td>不知道一个服务健康与否该看什么，只能看 CPU 猜</td><td>服务看板与告警：Rate、Errors、Duration</td><td>不按 result/uri 拆分，结果“整体正常、某接口全挂”</td></tr>
+<tr><td>USE 方法</td><td>服务报警了却找不到资源瓶颈，扩容靠试</td><td>资源分析：Utilization、Saturation（队列/run queue）、Errors</td><td>把使用率高当资源不足；饱和度和排队才是信号</td></tr>
+<tr><td>SLI / SLO / SLA</td><td>说不清“多快算正常”，开发运维互相甩锅，发布没有判断依据</td><td>SLI 是度量（成功率、P99），SLO 是内部目标，SLA 是对外合同</td><td>以为 SLO 越高越好；每多一个 9 成本和复杂度都上一个台阶</td></tr>
+<tr><td>燃尽率（Burn Rate）</td><td>等错误率超过静态阈值再报，预算可能已烧一半；阈值太低又天天误报</td><td>多窗口告警：短窗口发现、长窗口确认，如 1h 燃尽 14.4 倍</td><td>把燃尽率当错误率绝对值；它表示消耗预算的速度，与窗口长度绑定</td></tr>
+<tr><td>Trace / Span / 上下文传播</td><td>只知道整体慢，不知道慢在哪一跳，跨服务只能猜</td><td>调用链与异步排查；传播用 W3C <code>traceparent</code> 或统一 header</td><td>以为日志打 traceId 就是链路；没有 Span 耗时与父子关系，只是一串同 ID 日志</td></tr>
+<tr><td>采样（头部/尾部）</td><td>全量采集存储费爆炸；不采样则慢请求全丢，出事查不到</td><td>头部按比例降量；尾部按“错误/慢/关键链路”保留</td><td>以为采样率越低越省事；0.01% 的采样在长尾故障里几乎等于没有链路</td></tr>
+<tr><td>P95 / P99 / 长尾</td><td>平均值好看，实际每分钟几百个用户卡顿</td><td>用户体验类 SLI、压测验收、容量水位判断</td><td>以为平均 RT 低就没问题；P99 不等于最慢，聚合方式不对也会失真</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：取舍与容量</h2>
+<p>可观测性本身也是要做容量与成本设计的系统：埋点越细、采样越高、日志留得越久，排查越舒服，账单越贵。架构师要回答的不是“要不要”，而是“在什么信号上花多少钱，换回多快的定位速度”。</p>
+
+<h3>四组必须说清的取舍</h3>
+<ul>
+  <li><strong>全量链路 vs 采样 + 尾部保留。</strong>100% 保存 Span 能复现任何一次请求，但 2 亿请求 × 20 Span × 1KB 就是每天 4TB 原始数据。可行做法：头部采样 10% 覆盖正常流量，Collector 尾部采样把错误、超过 1s 的慢请求、支付/下单等关键链路全部留下。代价是 Collector 要等整条 trace 结束、多占几秒内存，并需按 traceId 路由到同一实例；换来成本降一个数量级、关键现场不丢。</li>
+  <li><strong>告警灵敏度 vs 疲劳度。</strong>阈值越低越“安全”，但值班人被误报训练成“先忽略再说”，真故障反而没人看。用错误预算燃尽率替代资源阈值做页面告警，是把灵敏度交给 SLO：预算多时允许试错，快烧完时提高发布门槛。副作用是必须先定义准 SLI 口径。</li>
+  <li><strong>日志全留 vs 分级保留。</strong>审计与合规日志（支付、权限变更）可能要留 180 天以上且不可篡改；DEBUG 日志留 3 天都嫌多。落地是热存 14 天在 Loki/ES，30 天后归档对象存储（单价常为热存的几分之一），审计日志单独加密与授权。不要“全部 90 天”一刀切：省了最便宜的对象存储，却为最贵的索引持续付费。</li>
+  <li><strong>自建 vs 托管观测平台。</strong>自建 Prometheus + Grafana + Loki 软件免费，但要人值班、升级、扩容、处理存储，两三个人的隐性成本常高于早期账单；日日志量到十几 TB 后，托管按量计费又可能比自建贵数倍。小团队先托管，大规模且有平台能力时再自建或混合，并保留 OTel 标准接入避免锁定。</li>
+</ul>
+
+<h3>容量估算示例：一个订单服务集群的可观测性成本</h3>
+<p>假设订单服务日均 2 亿次请求，40 个实例，每实例约 300 条活跃指标，平均每次请求打 5 条日志（每条 400B），每笔请求产生 20 个 Span（每个 Span 约 1KB）。按 30 天窗口估算三支柱的存储：</p>
+<ul>
+  <li><strong>日志：</strong>2×10^8 请求 × 5 条 × 400B = 400GB/天原始量。JSON 压缩比约 8:1，约 50GB/天；热存 14 天 = 700GB，1 副本 = 1.4TB。留 90 天则是 9TB、成本 ×6.4，所以只热存 14 天、30 天后归档对象存储；DEBUG 日志 1% 采样还能再省 15%～20%。</li>
+  <li><strong>指标：</strong>公司规模按 6 万活跃序列算（下单服务自身 40 实例 × 300 series = 1.2 万）。15 秒抓取 → 6 万 ÷ 15 = 4,000 样本/秒，每样本约 2B → 8KB/s ≈ 0.7GB/天，30 天约 21GB，留出索引开销按 40GB 算；内存按每序列 3KB 约 180MB。指标最便宜，不要在这上面砍维度和桶。</li>
+  <li><strong>链路：</strong>2×10^8 × 20 Span × 1KB = 4TB/天原始量，100% 采样不可接受。采用“头部 10% + 尾部保留全部错误与慢请求（约 1%）”约保留 11% → 440GB/天，压缩 5:1 → 88GB/天，留 7 天 ≈ 620GB，比全量省约 89%，而故障请求 100% 有链路。</li>
+</ul>
+<p>三项加总：热存约 1.4TB（日志）+ 0.62TB（链路）+ 40GB（指标）≈ 2.1TB，乘混合单价即可估月成本。向老板汇报时应说“每月花 X 元把平均定位时间从 45 分钟降到 10 分钟，采样策略比全量方案省约 80%”——这比“可观测性很重要”有说服力。</p>
+
+<h3>反模式：花了钱却看不清</h3>
+<ul>
+  <li><strong>高基数标签：</strong>把 <code>userId</code>、<code>orderNo</code>、完整 URL、异常堆栈塞进 Prometheus 标签，每个唯一值生成一条时间序列，几小时内序列数从 6 万涨到几百万，内存暴涨甚至 OOM。规则：标签值域控制在百级以内，高基数维度放进日志或 Span 属性。</li>
+  <li><strong>资源阈值告警 + 仪表盘墓地：</strong>99 条告警全是“CPU &gt; 80%”“内存 &gt; 85%”，没人知道哪条对应用户受损；60 个看板无人维护，接口改名后曲线断掉。告警要绑定症状与 runbook，看板按排障路径组织并定期清理。</li>
+  <li><strong>只采集不验证：</strong>TraceId 在异步线程里丢失、脱敏规则漏掉新字段、采样率配错导致关键链路全丢，直到出故障才发现“监控坏了”。可观测性本身要演练：故障注入、断链、告警静默，至少每季度一次。</li>
+</ul>
+
+<h3>故障复盘：无责复盘怎么开</h3>
+<p>上面 20:03 的故障定位用了 45 分钟。复盘会如果开成“谁的代码谁负责”，下次大家只会把问题藏起来。无责复盘（Blameless Postmortem）的原则是：<strong>人会犯错是正常的，系统应该让同样的错不容易再犯；人为失误是系统缺陷的症状，不是根因。</strong>模板：时间线（精确到分钟，附 traceId）→ 影响（多少用户、是否资损、持续多久）→ 直接原因与系统性原因（为什么没更早发现、为什么没自动降级、为什么日志查不到）→ 做得好的与靠运气的地方 → 改进项（负责人、截止时间、可验证的验收方式）。</p>
+<p>本章开头的故障，改进项不应是“以后写 SQL 先看索引”，而应是：“order 调 coupon 超时从 1s 降到 300ms，只对幂等 GET 重试且重试不超过请求量 10%”；“下游调用加 <code>downstream/target</code> 标签的 Timer”；“尾部采样保留全部错误与慢 trace”；“7 天内故障注入复现，验证告警 3 分钟内触发”。复盘的价值不在文档，而在这些可验证的系统改动。</p>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜读数：平均耗时 110ms 真的健康吗？</strong>某接口某分钟的数据：QPS 200，请求数 12,000，平均耗时 110ms，P50=80ms，P95=350ms，P99=1.2s，P99.9=4s。SLO 要求 P99 不超过 500ms。请回答：（1）这一分钟大约有多少次请求耗时超过 1.2s？大促峰值 2000 QPS 时呢？（2）当前是否满足 SLO？大约多少比例的请求超过 500ms？（3）为什么平均耗时 110ms 会误导容量规划？</div>
+<div class="answer"><strong>参考答案：</strong>（1）P99=1.2s 表示约 1% 的请求慢于 1.2s。12,000 × 1% = 120 次；峰值 2000 QPS × 60s = 120,000 次，1% 即 1,200 次/分钟在等 1.2s 以上。平均值把长尾摊薄，但用户感受到的是自己那一次。<br/>（2）不满足：P99=1.2s 远高于 500ms。P95=350ms 说明至少 5% 的请求超过 350ms，P99=1.2s 说明最慢的 1% 超过 1.2s，所以超过 500ms 的比例在 1%～5% 之间，大约 3%～4%，即每分钟 360～480 次。精确判断需要一条 <code>le="0.5"</code> 的桶，直接算 <code>1 - 达标请求数/总请求数</code>。<br/>（3）Little 定律给的是平均并发：L = λ × W = 200 × 0.11 ≈ 22；但按 P99 的 1.2s 算，慢请求会长期占着线程和连接，再加排队就会把连接池打满。更关键的是，平均值无法区分“所有请求 110ms”和“99% 只要 60ms、1% 要 4s”，后者多半是锁、GC、慢查询或下游超时，扩容未必有用。容量应以 P99 达标时的最大吞吐为准，同时看错误率与饱和度。</div>
+
+<div class="exercise"><strong>题 2｜写 PromQL 与燃尽率告警</strong>指标 <code>http_server_requests_seconds_count{service,uri,status}</code> 与 <code>http_server_requests_seconds_bucket{service,uri,le}</code> 已按 15 秒采集，SLO 为 30 天 99.9% 可用性（只把 5xx 算作错误，4xx 是客户端问题）。请写出：（1）按 service 统计的 5 分钟 5xx 错误率；（2）<code>uri="/api/orders"</code> 的 P95；（3）一个“1 小时窗口快速燃尽”告警表达式，并解释 14.4 这个系数怎么来的。</div>
+<div class="answer"><strong>参考答案：</strong>（1）分子分母都用 5 分钟 <code>rate</code> 并按 service 对齐，排除 4xx 带来的干扰：<br/>
+<code>sum by (service) (rate(http_server_requests_seconds_count{status=~"5.."}[5m])) / sum by (service) (rate(http_server_requests_seconds_count[5m]))</code><br/>
+（2）直方图要先把各实例的桶相加再按 le 求分位，不能每个实例算完再平均；<code>uri</code> 必须是模板化路径，否则基数爆炸：<br/>
+<code>histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{uri="/api/orders"}[5m])))</code><br/>
+（3）错误预算 = 1 − 99.9% = 0.001。1 小时燃尽 14.4 倍 = 烧掉 14.4 小时额度，占 30 天总预算（720 小时）的 14.4/720 = 2%。用 1 小时长窗口确认、5 分钟短窗口佐证：<br/>
+<code>sum(rate(http_server_requests_seconds_count{status=~"5.."}[1h])) / sum(rate(http_server_requests_seconds_count[1h])) &gt; (14.4 * 0.001)</code><br/><code>and</code><br/><code>sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m])) / sum(rate(http_server_requests_seconds_count[5m])) &gt; (14.4 * 0.001)</code><br/>再加 <code>for: 2m</code>、<code>severity: page</code> 与 runbook 链接；分母为 0（无流量）时结果为空、不触发，这是期望行为。6 小时窗口可用 6 倍，3 天窗口用 1 倍，对应工单级别。</div>
+
+<div class="exercise"><strong>题 3｜压测报告能直接推出容量吗？</strong>同事报告：4C8G 单机，<code>wrk -t8 -c64 -d60s</code> 压订单接口，RPS 2800，Avg 22ms，P99 480ms，60 秒内 12 个 socket timeout；结论是“再扩 3 台就能扛 1 万 QPS”。目标是 3000 QPS 且 P99 低于 200ms。请指出至少三个问题，并给出下一步定位顺序与容量结论写法。</div>
+<div class="answer"><strong>参考答案：</strong>问题一，数据已越过饱和点：P99 480ms 远高于 200ms 且出现 timeout，2800 RPS 是“压垮状态下的吞吐”，不是可用容量，外推 1 万 QPS 没有依据。问题二，wrk 与服务在同一台 4C8G 上争抢 CPU，压测机应独立并确认自身不是瓶颈。问题三，只有 64 并发一个点，没有阶梯加压，也没说明数据量、缓存命中率、下游是否 mock，无法知道拐点；12 个 timeout 约 0.007%，错误率虽低但 P99 已不合格。<br/>定位顺序：先看是单实例还是全部实例 P99 同步上涨；再看 USE：<code>top</code> 看 us/sy 与 load、<code>vmstat 1</code> 看 run queue、<code>iostat -x 1</code> 看 await、<code>pidstat -w -u -r 1</code> 看上下文切换；然后看 GC 日志、<code>jstack</code> 找 BLOCKED 锁、线程池队列与连接池等待；最后看 DB 慢查询与下游耗时。吞吐上不去且延迟抬升，优先怀疑饱和排队。<br/>容量写法：“独立压测机、数据量与线上同量级，阶梯加压测得单实例在 P99 ≤ 200ms、错误率 ≤ 0.1% 时稳定吞吐 1000 QPS（需实测）；目标 3000 QPS，按 60% 水位需 3000 ÷ (1000×0.6) = 5 台；跨 2 个可用区、N+1 冗余需 6 台（每区 3 台）。若实测拐点低于 1000 QPS，先优化连接池、慢 SQL、GC，再重算台数。”</div>
+
+<h2 id="check">八、自检：你能用自己的话解释吗</h2>
+<ul>
+  <li>指标、日志、链路分别最擅长回答什么问题？为什么有了 Prometheus 和 ELK 还需要 Trace，三者靠什么串起来？</li>
+  <li>为什么 P99 比平均耗时更能代表用户体验？P99 在哪些情况下也会“骗人”（例如请求量太小、桶边界太粗、跨实例聚合方式不对）？</li>
+  <li>traceId 是怎么从网关传过三个服务的？在线程池、异步回调、消息消费里为什么会丢，分别在什么位置补？</li>
+  <li>99.9% 和 99.99% 的 SLO 差了多少错误预算？错误预算和燃尽率如何影响“今晚能不能发布”这个决定？</li>
+  <li>压测为什么优先用开放模型？看到“吞吐上不去、P99 抬头”时，你怎么按顺序判断是 CPU、GC、锁、连接池、数据库还是下游的问题？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>可观测性解决的是“系统已经跑起来之后，能不能看清它”。但最好的排障，是让故障根本不要发生：在写第一行代码之前就把容量算清楚、把单点消掉、把降级和限流设计进去、把一致性的代价说清楚。下一本手册 <a href="./17-系统架构设计.html">17 · 系统架构设计</a> 会把你在前面 15 本里学到的数据库、缓存、消息、微服务、容器与可观测性串成一套可评审、可落地的方法——从需求拆解、容量估算、高可用设计，到 ADR、灰度回滚和架构评审。</p>
+<p>想补部署侧的知识，可回看 <a href="./15-Kubernetes云原生.html">15 · Kubernetes 与云原生</a> 的探针与 HPA，或回到 <a href="./00-后端架构师技能地图.html">后端架构师技能地图</a>。读完后做一件事：挑你项目里的一个接口，指出它的 RED 指标、P99 桶和一条带 traceId 的日志——三样都能说清，就可以开始谈性能调优了。</p>
+
+<footer>后端架构师学习手册 · 16/25 · 可观测性与性能调优</footer>
+</div>
+</body>
+</html>

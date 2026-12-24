@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>10 · 前端安全与权限控制｜前端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">FRONTEND ARCHITECT · 10</span>
+  <h1>前端安全与权限控制</h1>
+  <p class="lead">富文本评论里插了一句 <code>&lt;img src=x onerror=...&gt;</code>，管理员打开后台就被盗了会话；管理接口只在菜单上隐藏了入口，普通用户直接敲 URL 照样调用；把 JWT 存进 localStorage，一次 XSS 就能长期冒充用户；npm 装了个被投毒的传递依赖，构建时密钥被外传。前端是攻击的第一入口，也是用户数据的展示面——<strong>安全不能只靠后端，但前端绝不能把「隐藏按钮」当权限</strong>。配合 <code>../后端架构师/19-安全架构与认证授权.html</code> 一起看。</p>
+  <div class="pills">
+    <span class="pill pi">前置：01 JS/TS · 02 浏览器网络</span>
+    <span class="pill pg">产出：能设计前端鉴权、权限模型与 XSS/CSRF 防线</span>
+    <span class="pill pa">关键词：XSS · CSRF · CSP · JWT/Cookie · 权限模型 · 依赖安全</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>「菜单藏了，接口没藏」</h4>
+  <p>一个 SaaS 后台：普通用户看不到「导出全部客户」菜单，但有人用浏览器直接调 <code>/api/customers/export</code> 导出了全量数据；聊天区展示用户昵称没转义，攻击者把昵称改成脚本，客服一打开就中招；令牌存在 localStorage，XSS 之后攻击者拿 token 在别处长时间操作，改密码也踢不掉。复盘发现，团队把「前端能不能看见」当成「有没有权限」，把「存 token」当成「做了鉴权」。</p>
+  <p>这一章建立一条主线：<strong>前端负责体验与纵深防御，服务端负责权威授权；令牌最小化暴露，任何用户输入都不可信</strong>。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>分清认证、授权、前端权限展示与服务端强制鉴权的边界。</li>
+  <li>防御 XSS（转义/净化/CSP）、CSRF（SameSite/Token）、点击劫持与开放重定向。</li>
+  <li>设计令牌存储与刷新策略（HttpOnly Cookie vs 内存 token）、路由与按钮级权限。</li>
+  <li>治理第三方依赖与供应链风险，把安全纳入 CI 门禁。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：前端是「门厅保安」，不是「金库锁」</h2>
+<div class="model">
+  <p>把系统想成一栋楼：<strong>前端权限是门厅引导「你该去哪层」，服务端授权才是每层金库的锁</strong>。藏菜单、禁用按钮是为了体验与减少误操作，绝不能当安全边界——攻击者可以绕过 UI 直接调接口。前端真正要守的是三件事：<strong>不让恶意内容在自己页面执行（XSS/CSP）、不让浏览器被跨站滥用（CSRF/SameSite）、不把长期凭证暴露给脚本（令牌策略）</strong>。</p>
+  <pre>一次安全请求的防线（纵深防御）
+
+  用户输入 ──▶ [前端] 转义/净化 + CSP 限制脚本执行
+                  │
+  认证态   ──▶ [前端] HttpOnly Secure Cookie 自动携带（脚本不可读）
+                  │  或内存短期 access token + 安全刷新
+                  ▼
+  请求 ──▶ 网关/服务端：鉴权(你是谁) + 授权(能否操作这个对象) + 输入校验
+                  │
+  响应 ──▶ [前端] 按权限位展示/隐藏 UI + 输出编码后再渲染
+                  │
+  审计 ──▶ 关键操作留痕（谁、何时、对什么、结果）
+
+  原则：前端隐藏 ≠ 服务端拒绝；每一层都独立成立。</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>XSS 三原则</h4><p>不信任任何用户输入；输出按上下文编码（HTML/属性/JS/URL）；富文本用白名单净化（DOMPurify），配严格 CSP 兜底。框架的默认转义只覆盖模板插值，<code>v-html</code>/<code>dangerouslySetInnerHTML</code> 会绕过它。</p></div>
+  <div class="mini"><h4>CSRF 靠 Cookie 策略与 Token</h4><p>Cookie 设 <code>SameSite=Lax/Strict</code>，敏感写操作校验 CSRF Token 或自定义头（配合 CORS 白名单）；跨站请求默认不带凭证。</p></div>
+  <div class="mini"><h4>令牌存储权衡</h4><p>HttpOnly + Secure + SameSite Cookie 最抗 XSS 窃取（需防 CSRF）；内存 access token（短 TTL）+ HttpOnly refresh token 是常见折中；localStorage 长期存 token 风险最高。</p></div>
+  <div class="mini"><h4>对象级授权必须在服务端</h4><p>前端可隐藏「别人的订单」入口，但 <code>/api/orders/{id}</code> 必须服务端校验归属（见后端 19 的 IDOR）。前端只做「提前不显示」，不做「安全保证」。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.1 富文本安全渲染与 CSP</h3>
+<pre><code>import DOMPurify from 'dompurify';
+
+// 富文本：白名单净化后才允许 innerHTML
+const clean = DOMPurify.sanitize(userHtml, {
+  ALLOWED_TAGS: ['p', 'b', 'i', 'a', 'ul', 'li', 'code'],
+  ALLOWED_ATTR: ['href', 'title'],
+  ALLOW_DATA_ATTR: false,
+});
+// 再配合链接协议白名单（DOMPurify 默认已拦截 javascript:）
+element.innerHTML = clean;
+
+// 普通文本：永远用文本插值，不拼 HTML
+// Vue: {{ user.nickname }}   React: {user.nickname}</code></pre>
+<pre><code># 响应头 CSP（示意，按实际资源域调整）
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
+  img-src 'self' https://cdn.example.com data:; connect-src 'self' https://api.example.com;
+  frame-ancestors 'none'; base-uri 'self'; object-src 'none';
+# frame-ancestors 'none' 防点击劫持；object-src 'none' 禁插件；
+# 尽量不用 'unsafe-eval'（开发期可放宽，生产必须移除）。</code></pre>
+<table>
+  <tr><th>场景</th><th>正确做法</th><th>禁止</th></tr>
+  <tr><td>普通用户输入</td><td>模板文本插值（自动转义）</td><td>拼 HTML 字符串、<code>v-html</code>/<code>innerHTML</code></td></tr>
+  <tr><td>富文本</td><td>DOMPurify 白名单净化 + CSP</td><td>直接渲染原文、靠正则黑名单过滤</td></tr>
+  <tr><td>URL 参数回显</td><td>校验协议（仅 http/https）与白名单跳转</td><td>把 <code>?redirect=</code> 直接赋给 <code>location.href</code></td></tr>
+  <tr><td>动态脚本/样式</td><td>避免；必须时用 nonce/hash</td><td><code>unsafe-eval</code>、内联脚本满飞</td></tr>
+</table>
+
+<h3>3.2 鉴权与权限模型</h3>
+<pre><code>// 请求层：凭证由浏览器自动携带（HttpOnly Cookie），前端不读也不存 token
+fetch('/api/orders', { credentials: 'include' });
+
+// 权限来自服务端下发的权限点（而非前端硬编码角色推断）
+type Permission = 'order:read' | 'order:refund' | 'customer:export';
+const can = (p: Permission) => permissions.has(p);
+
+// UI 层：仅做体验控制；服务端必须独立校验同一权限点
+&lt;Button v-if="can('order:refund')" @click="doRefund"&gt;退款&lt;/Button&gt;
+
+// 路由守卫：未登录跳转登录；无权限展示 403 页，但仍以服务端拒绝为准
+router.beforeEach((to) =&gt; {
+  if (to.meta.requiresAuth &amp;&amp; !session.loggedIn) return '/login';
+  if (to.meta.permission &amp;&amp; !can(to.meta.permission)) return '/403';
+});</code></pre>
+<pre><code># 关键响应头
+Set-Cookie: sid=...; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=1800
+# 刷新会话用短期 refresh token（HttpOnly），服务端可撤销；
+# 退出登录调用 /api/logout 使服务端会话失效，而不只是清前端状态。</code></pre>
+<table>
+  <tr><th>层级</th><th>前端职责</th><th>服务端职责（权威）</th></tr>
+  <tr><td>认证</td><td>引导登录、处理 401 跳转</td><td>校验凭证、签发/刷新/撤销会话</td></tr>
+  <tr><td>功能权限</td><td>隐藏/禁用菜单按钮、路由守卫</td><td>每个接口校验权限点，拒绝越权</td></tr>
+  <tr><td>对象权限</td><td>不展示越权数据入口</td><td>校验操作对象归属（租户/用户 IDOR）</td></tr>
+  <tr><td>审计</td><td>记录前端关键操作上下文</td><td>权威审计日志、异常行为告警</td></tr>
+</table>
+
+<h3>3.3 依赖与供应链安全</h3>
+<pre><code># CI 门禁
+pnpm audit --audit-level=high          # 依赖漏洞扫描
+# 锁定 lockfile + 私有镜像源 + 依赖准入评审 + SBOM 生成
+# 构建环境最小权限，密钥用 OIDC 短期凭证注入，不落盘、不进前端产物</code></pre>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：昵称 XSS 盗走管理员会话</h4>
+  <p><span class="stage">现象</span>客服打开工单列表后，管理员账号在异地发起导出操作。</p>
+  <p><span class="stage">原因</span>工单列表用 <code>v-html</code> 渲染用户昵称，昵称含 <code>&lt;img onerror&gt;</code> 脚本；令牌存 localStorage，脚本直接读取并外传。</p>
+  <p><span class="stage">修复</span>昵称改用文本插值；富文本区域用 DOMPurify 白名单净化；上线严格 CSP 限制外连；令牌改为 HttpOnly Secure Cookie 或内存短期 token，使脚本无法读取；排查并撤销泄露会话。</p>
+</div>
+<div class="debug">
+  <h4>现场二：隐藏菜单后接口仍被越权调用</h4>
+  <p><span class="stage">现象</span>普通用户通过 Postman 调 <code>/api/customers/export</code> 导出全量客户。</p>
+  <p><span class="stage">原因</span>只在前端按角色隐藏入口，服务端导出接口未校验权限点；且对象级查询未带租户/归属条件。</p>
+  <p><span class="stage">修复</span>服务端对所有接口强制鉴权与授权（功能权限 + 对象归属），前端隐藏仅作体验；加越权负向测试用例与 403 异常告警；数据导出类高风险操作增加二次校验与操作审计。</p>
+</div>
+<div class="debug">
+  <h4>现场三：开放重定向与令牌长期有效</h4>
+  <p><span class="stage">现象</span>钓鱼链接 <code>/login?redirect=https://evil.com</code> 登录后跳到假站点；用户改密码后旧 token 仍可用一周。</p>
+  <p><span class="stage">原因</span>直接用 URL 参数做跳转目标；JWT 有效期 7 天且无撤销机制。</p>
+  <p><span class="stage">修复</span>重定向目标校验为同域或白名单，否则回退首页；access token 降到 5~15 分钟，refresh token 服务端可撤销，改密/登出提升 token_version 或清会话族（详见后端 19）。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">XSS</span></td><td>恶意脚本在用户页面执行、盗会话</td><td>所有用户输入展示</td><td>以为前端框架自动转义涵盖所有场景</td></tr>
+<tr><td><span class="term">CSRF</span></td><td>跨站请求借用户会话做写操作</td><td>Cookie 鉴权的写接口</td><td>与 CORS 混淆；SameSite 与 CSRF Token 是不同防线</td></tr>
+<tr><td><span class="term">CSP</span></td><td>XSS 发生时无兜底、可外连数据</td><td>全站响应头</td><td>靠 CSP 替代输出编码；应作纵深防御</td></tr>
+<tr><td><span class="term">HttpOnly / Secure / SameSite</span></td><td>脚本可读 Cookie 或跨站携带</td><td>会话 Cookie</td><td>只设 HttpOnly 忘 SameSite，CSRF 风险仍在</td></tr>
+<tr><td><span class="term">认证 vs 授权</span></td><td>登录了就以为能访问一切</td><td>每个接口设计</td><td>前端隐藏当成授权</td></tr>
+<tr><td><span class="term">IDOR 越权</span></td><td>改 ID 看别人数据</td><td>按对象 ID 访问</td><td>换 UUID 就以为安全；核心是归属校验</td></tr>
+<tr><td><span class="term">依赖安全 / SBOM</span></td><td>投毒依赖、未知漏洞组件</td><td>CI 与发布</td><td>只用 <code>npm audit</code> 一次，无准入与锁定</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：把安全变成体系与门禁</h2>
+<ul>
+  <li><strong>令牌策略统一</strong>：全站统一会话方案（推荐 HttpOnly Cookie + 短期刷新，或内存 access token + HttpOnly refresh），禁止各项目各存 localStorage；退出登录编排服务端失效 + 前端清零 + 缓存清理（见 06）。</li>
+  <li><strong>权限模型统一</strong>：权限点由服务端下发，前端只做展示控制；路由与按钮权限声明式配置，服务端以同一权限点强制校验；高风险操作加二次确认与审计。</li>
+  <li><strong>CI 安全门禁</strong>：依赖漏洞扫描、密钥泄露扫描、CSP 响应头校验、富文本渲染规范评审；把「禁止 innerHTML 原文、禁止 localStorage 存 token、禁止 unsafe-eval」写成 lint/评审规则。</li>
+  <li><strong>反模式</strong>：前端隐藏当权限；localStorage 长期存 JWT；正则黑名单过滤 XSS；<code>redirect</code> 参数不校验；CSP 全放开 <code>*</code>；忽略第三方依赖更新。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜XSS 防线</strong><p>一个既要显示用户昵称、又要显示用户提交的富文本内容、还要支持 Markdown 的页面，如何分层防御 XSS？</p></div>
+<div class="answer"><strong>参考答案：</strong>昵称与 Markdown 纯文本用框架文本插值（自动转义）；Markdown 渲染后若含 HTML 需经 DOMPurify 白名单净化；富文本用严格白名单（标签/属性/协议）净化后再渲染，禁止内联事件与 <code>javascript:</code>；全站加 CSP（<code>script-src 'self'</code>、<code>object-src 'none'</code>、<code>frame-ancestors 'none'</code>），并配 HttpOnly Cookie 降低被窃影响。四层任一失效仍有下一层兜底。</div>
+<div class="exercise"><strong>题 2｜令牌与权限</strong><p>为什么「把 JWT 存 localStorage + 前端按角色隐藏按钮」不是合格的安全方案？如何改进？</p></div>
+<div class="answer"><strong>参考答案：</strong>localStorage 可被任意 JS 读取，一次 XSS 即长期失窃且无法由服务端即时撤销（长 TTL 时）；前端隐藏按钮只是体验，攻击者可直接调接口。改进：令牌用 HttpOnly Secure SameSite Cookie（或内存短期 access token + HttpOnly refresh），服务端可撤销；权限点由服务端下发，前端仅做展示，服务端对每个接口强制校验功能权限与对象归属；改密/登出提升 token_version 并清会话；高风险操作加审计。</div>
+<div class="exercise"><strong>题 3｜开放重定向</strong><p>登录页支持 <code>?redirect=</code> 以便登录后回到原页面，如何安全实现？</p></div>
+<div class="answer"><strong>参考答案：</strong>只接受相对路径（以单个 <code>/</code> 开头且不是 <code>//</code>）或配置好的域名白名单；解析为 URL 后校验 origin 与本站一致，否则丢弃并回退首页；禁止把用户输入直接赋给 <code>location.href</code> 或 <code>window.open</code>。同时对登录成功后的跳转做二次校验，避免开放重定向被用于钓鱼。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>为什么「前端隐藏按钮」不能算权限控制？前端授权与服务端授权各负责什么？</li>
+  <li>XSS 的防御为什么要分「输出编码、白名单净化、CSP、Cookie 策略」多层？</li>
+  <li>HttpOnly Cookie、SameSite、CSRF Token、CORS 各解决什么问题？</li>
+  <li>localStorage 存长期 JWT 的风险是什么？有什么更稳的令牌方案？</li>
+  <li>为什么开放重定向危险？如何校验 redirect 参数？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>安全之外，还要能看见线上发生了什么：<a href="./11-前端可观测性与错误追踪.html">11 前端可观测性与错误追踪</a>；安全与质量如何进 CI 见 <a href="./12-前端测试与质量门禁.html">12 前端测试与质量门禁</a>；后端完整安全模型见 <code>../后端架构师/19-安全架构与认证授权.html</code>，等保合规见 <code>../运维部署安全等保其他/</code>。也可回 <a href="./00-前端架构师技能地图.html">技能地图</a>。</p>
+
+<footer>前端架构师学习手册 · 10/13 · 前端安全与权限控制</footer>
+</div>
+</body>
+</html>

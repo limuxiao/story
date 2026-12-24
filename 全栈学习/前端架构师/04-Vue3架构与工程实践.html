@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>04 · Vue3 架构与工程实践｜前端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">FRONTEND ARCHITECT · 04</span>
+  <h1>Vue3 架构与工程实践</h1>
+  <p class="lead">一个 3000 行的 <code>OrderPage.vue</code>，数据获取、格式化、权限判断、弹窗状态全挤在一起；<code>watch</code> 套 <code>watch</code>，改一个字段触发连锁更新，排查半小时；组件间靠 <code>provide/inject</code> 层层透传，改一处牵动十几个文件。Vue3 上手快，但「组合式 API 写得好」和「组合式 API  organizes 得好」是两回事。架构师要能用响应式原理、组合函数与清晰的组件边界，把规模化的 Vue 应用管住。</p>
+  <div class="pills">
+    <span class="pill pi">前置：01 JS/TS · 02 浏览器 · 03 布局</span>
+    <span class="pill pg">产出：能设计组件边界、组合函数与工程结构</span>
+    <span class="pill pa">关键词：响应式 · Composition API · Composable · 组件边界 · SSR</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>「组合式 API 让代码更乱了」</h4>
+  <p>团队从 Vue2 迁到 Vue3，本以为 <code>&lt;script setup&gt;</code> 会更清爽，结果出现两种病：一种是「Options 思维搬过来」，一个组件里堆 20 个 <code>ref</code>、5 个 <code>watch</code>，逻辑仍然按 data/methods 分块而不是按功能分块；另一种是「什么都做成 composable」，连一个简单按钮都抽成 <code>useButton</code>，跳转五六层才能看懂。同时，响应式对象被直接解构丢失响应、把整个大对象塞进 <code>reactive</code> 导致无关字段更新也触发渲染。</p>
+  <p>这一章建立一套判断标准：<strong>逻辑按「功能关注点」组织成组合函数，状态按「最小必要响应」暴露，组件按「职责与边界」拆分</strong>。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>解释 Proxy 响应式、依赖收集与触发更新的机制，知道哪些写法会丢响应或过度触发。</li>
+  <li>用组合函数（composable）按关注点复用逻辑，而非按技术类型堆叠。</li>
+  <li>设计组件分层（页面 / 业务组件 / 基础组件）与通信方式（props / emit / 状态层 / provide）。</li>
+  <li>理解 SSR / Nuxt 的适用场景与代价，能判断项目该不该上。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：响应式是「订阅表」，组合函数是「按功能切片的积木」</h2>
+<div class="model">
+  <p>把 Vue3 响应式想成<strong>订阅表</strong>：读一个 <code>ref</code> 时，当前渲染/计算函数被登记为订阅者；写它时，只通知这张表上的订阅者重算。Proxy 让 Vue 能拦截任意属性的读写，因此不必像 Vue2 那样受限于 <code>$set</code>。把组合函数想成<strong>按功能切片的积木</strong>：一个「订单筛选」 concerns 相关的状态、计算、请求、清理都放一个 <code>useOrderFilter()</code> 里，组件只负责组装与模板。</p>
+  <pre>Vue3 应用分层与数据流
+
+  页面组件 (路由级)
+    │ 组合多个 composable，只做编排与布局
+    ├── useOrderList()      ── 服务端状态：请求/分页/缓存/竞态取消
+    ├── useOrderFilter()    ── 筛选条件与 URL 同步
+    └── usePermission()     ── 权限判定
+    │
+    ▼ props ↓ / emit ↑
+  业务组件 (OrderTable / RefundDialog)  ── 含业务语义，不直接发请求
+    │
+    ▼
+  基础组件 (Button / Modal / Input)     ── 无业务，受控，可复用
+    │
+  全局状态层 (Pinia：会话、主题、少量跨页共享状态)
+
+  规则：状态尽量靠近使用处；组合函数按「功能」而非「技术类型」划分；
+        组件通信优先 props/emit，跨层级共享再上状态层或 provide/inject。</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>ref vs reactive</h4><p><code>ref</code> 适合任何值（含原始类型），解构需 <code>.value</code> 或用 <code>toRefs</code>；<code>reactive</code> 适合成组对象，直接解构会丢响应，需用 <code>toRefs</code>。架构上更推荐默认 <code>ref</code> + 按需 <code>reactive</code>。</p></div>
+  <div class="mini"><h4>computed 与 watch 的分工</h4><p>能派生就用 <code>computed</code>（声明式、可缓存）；只有「副作用」（发请求、写 localStorage、同步外部系统）才用 <code>watch</code>。大量 watch 互相触发通常是设计坏味道。</p></div>
+  <div class="mini"><h4>组合函数要有生命周期纪律</h4><p>在 composable 里注册的 <code>watch</code>/事件监听，要随组件卸载自动清理（在 <code>onScopeDispose</code> 中），否则内存泄漏与重复订阅。</p></div>
+  <div class="mini"><h4>组件边界按「变化轴」划</h4><p>会同时变化、被同一团队维护、复用于多个页面的部分抽成组件；只在一个页面用一次且无复用价值的，别急着抽象。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.1 一个按关注点组织的组合函数</h3>
+<pre><code>// composables/useOrderList.ts
+import { ref, computed, onScopeDispose } from 'vue';
+import { listOrders, type Order } from '@/api/orders';
+
+export function useOrderList() {
+  const status = ref&lt;'ALL' | 'UNPAID' | 'PAID'&gt;('ALL');
+  const keyword = ref('');
+  const orders = ref&lt;Order[]&gt;([]);
+  const loading = ref(false);
+  const error = ref&lt;string | null&gt;(null);
+  let controller: AbortController | null = null;
+
+  const filtered = computed(() =&gt;
+    orders.value.filter(o =&gt; (status.value === 'ALL' || o.status === status.value)
+      &amp;&amp; o.id.includes(keyword.value)));
+
+  async function reload() {
+    controller?.abort();
+    const my = new AbortController();
+    controller = my;
+    loading.value = true; error.value = null;
+    try {
+      orders.value = await listOrders(my.signal);
+    } catch (e) {
+      if (!(e instanceof DOMException &amp;&amp; e.name === 'AbortError')) {
+        error.value = (e as Error).message;
+      }
+    } finally {
+      if (controller === my) loading.value = false;   // 只让最新请求关 loading
+    }
+  }
+
+  onScopeDispose(() =&gt; controller?.abort());            // 卸载取消，防泄漏
+  return { status, keyword, filtered, loading, error, reload };
+}</code></pre>
+<table>
+  <tr><th>设计点</th><th>为什么</th><th>不做会怎样</th></tr>
+  <tr><td>关注点内聚</td><td>筛选、请求、状态都在一个功能切片里</td><td>20 个 ref 平铺在组件里，改一个需求要来回跳</td></tr>
+  <tr><td><code>computed</code> 派生</td><td>筛选结果自动随依赖更新且缓存</td><td>手写 watch 维护 filtered，漏更新或死循环</td></tr>
+  <tr><td><code>AbortController</code> + scope 清理</td><td>解决竞态与卸载后更新</td><td>旧请求覆盖新结果、组件卸载后仍写状态</td></tr>
+  <tr><td>返回裸 ref</td><td>调用方按需 <code>.value</code> 或模板自动解包</td><td>直接返回 <code>reactive</code> 大对象，解构就丢响应</td></tr>
+</table>
+
+<h3>3.2 组件分层与 props/emit 契约</h3>
+<pre><code>&lt;!-- 业务组件 OrderTable.vue：只接收数据与事件，不直接发请求 --&gt;
+&lt;script setup lang="ts"&gt;
+defineProps&lt;{
+  orders: Order[];
+  loading?: boolean;
+  canRefund?: boolean;
+}&gt;();
+const emit = defineEmits&lt;{ (e: 'refund', orderId: string): void }&gt;();
+&lt;/script&gt;
+&lt;template&gt;
+  &lt;table&gt;
+    &lt;tr v-for="o in orders" :key="o.id"&gt;
+      &lt;td&gt;{{ o.id }}&lt;/td&gt;
+      &lt;td&gt;{{ o.amount.toFixed(2) }}&lt;/td&gt;
+      &lt;td&gt;
+        &lt;Button v-if="canRefund &amp;&amp; o.status === 'PAID'" @click="emit('refund', o.id)"&gt;退款&lt;/Button&gt;
+      &lt;/td&gt;
+    &lt;/tr&gt;
+  &lt;/table&gt;
+&lt;/template&gt;</code></pre>
+<table>
+  <tr><th>层级</th><th>职责</th><th>依赖</th></tr>
+  <tr><td>页面 (views)</td><td>路由、组合 composable、编排</td><td>可依赖 API、状态层、业务组件</td></tr>
+  <tr><td>业务组件</td><td>封装业务展示与交互，TS 声明 props/emits</td><td>只依赖基础组件与领域类型，不直接发请求</td></tr>
+  <tr><td>基础组件 (ui)</td><td>受控、无业务、可访问、主题令牌化</td><td>零业务依赖</td></tr>
+  <tr><td>composables</td><td>按功能复用有状态逻辑</td><td>可依赖 API 与状态层，不依赖具体组件</td></tr>
+</table>
+
+<h3>3.3 目录结构约定（模块化单体）</h3>
+<pre><code>src/
+├── api/            # 请求封装 + 由 OpenAPI 生成的类型/schema
+├── composables/    # 按功能命名的组合函数
+├── stores/         # Pinia：会话、主题、少量全局状态
+├── components/
+│   ├── ui/         # 基础组件（Button/Modal/Input）
+│   └── business/   # 业务组件（OrderTable/RefundDialog）
+├── views/          # 路由级页面
+├── router/         # 路由与守卫（鉴权、权限）
+├── types/          # 领域与共享类型
+└── styles/         # 令牌、reset、基础排版</code></pre>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：解构 props 后响应式丢失</h4>
+  <p><span class="stage">现象</span>子组件里写 <code>const { order } = defineProps&lt;{ order: Order }&gt;()</code>，父组件更新 <code>order</code> 后子组件视图不动。</p>
+  <p><span class="stage">原因</span>直接解构 <code>defineProps</code> 在 Vue 3.4 之前会断掉响应式连接；<code>reactive</code> 对象解构同样会丢失代理。</p>
+  <p><span class="stage">修复</span>用 <code>const props = defineProps&lt;...&gt;()</code> 访问 <code>props.order</code>；Vue 3.5+ 可用响应式 props 解构；需要解构 <code>reactive</code> 时用 <code>toRefs</code>。在团队 ESLint / 评审清单里固化这条规则。</p>
+</div>
+<div class="debug">
+  <h4>现场二：watch 连环触发，改一个字段引发三次请求</h4>
+  <p><span class="stage">现象</span>切换筛选状态后网络面板出现 3 次列表请求，其中 2 次参数一样。</p>
+  <p><span class="stage">原因</span><code>watch(status, reload)</code> 与 <code>watch([status, keyword], reload)</code> 同时存在，且 <code>watch</code> 未加 <code>immediate</code>/<code>deep</code> 边界控制，多个来源重复触发同一副作用。</p>
+  <p><span class="stage">修复</span>合并成一个 <code>watch([status, keyword], reload)</code>，用 <code>flush: 'post'</code> 与去重/取消机制；更根本的是：筛选条件本来就属于同一次查询，把请求函数设计成「读当前所有条件的快照」，只在一个入口触发，避免多 watch 竞争。</p>
+</div>
+<div class="debug">
+  <h4>现场三：provide/inject 透传导致来源不明</h4>
+  <p><span class="stage">现象</span>深层子组件里一个值偶尔是 undefined，没人知道是谁提供的。</p>
+  <p><span class="stage">原因</span>跨 5 层组件用 <code>provide/inject</code> 传业务数据，没有类型约束与默认值，某条渲染分支上提供链断了。</p>
+  <p><span class="stage">修复</span>provide/inject 只用于「跨层级的基础设施」（主题、布局上下文、表单上下文），并用 <code>InjectionKey&lt;T&gt;</code> 定义类型与必需校验；业务数据一律走 props/emit 或 Pinia 状态层，让来源可追踪。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">Proxy 响应式</span></td><td>新增属性无响应、需要 $set</td><td>理解 Vue3 响应式边界</td><td>以为代理能拦住一切；Map/Set 与解构仍有注意点</td></tr>
+<tr><td><span class="term">ref / reactive / toRefs</span></td><td>解构丢响应、盲目套 reactive</td><td>状态声明与传递</td><td>以为 reactive 解构仍响应</td></tr>
+<tr><td><span class="term">Composable</span></td><td>逻辑按技术类型堆叠，复用困难</td><td>按功能复用有状态逻辑</td><td>把 composable 当「工具函数」滥用，过度抽象</td></tr>
+<tr><td><span class="term">computed / watch</span></td><td>派生状态手写同步，或副作用乱飞</td><td>派生用 computed，副作用用 watch</td><td>用 watch 计算本该 computed 的值</td></tr>
+<tr><td><span class="term">onScopeDispose</span></td><td>composable 的监听/订阅泄漏</td><td>组合函数清理资源</td><td>以为只有组件内 onUnmounted 才需要清理</td></tr>
+<tr><td><span class="term">provide / inject</span></td><td>跨层透传来源不明</td><td>基础设施级上下文</td><td>当成业务数据总线滥用</td></tr>
+<tr><td><span class="term">SSR / Nuxt</span></td><td>首屏慢、SEO 差时无手段</td><td>内容站、首屏/SEO 强需求</td><td>以为 SSR 免费提速；引入服务端成本、水合与缓存复杂度</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：规模化 Vue 应用的治理</h2>
+<ul>
+  <li><strong>组件粒度与边界</strong>：以「变化频率 + 复用范围 + 团队所有权」定边界。业务组件通过 TS props/emits 形成契约，禁止直接 import 页面状态或发请求，保证可测试、可复用。</li>
+  <li><strong>状态归属三层</strong>：组件局部状态（弹窗开关、输入）→ composable 功能状态（列表筛选）→ Pinia 全局状态（会话、主题）。能放低层就不放高层，避免全局 store 变成垃圾桶（详见 06）。</li>
+  <li><strong>SSR 取舍</strong>：内部后台通常不需要 SSR，用 SPA + 骨架屏 + 缓存即可；面向公网的营销/内容页才考虑 Nuxt SSR/SSG，并评估服务端渲染成本、缓存策略与水合问题。</li>
+  <li><strong>版本与迁移</strong>：Vue2→Vue3 用渐进迁移（兼容构建 + 按模块切换），别停业务大爆炸重写；锁定 Vue/构建工具版本，依赖升级有回归测试兜底。</li>
+  <li><strong>反模式</strong>：3000 行上帝组件；把 Axios 直接散落在各组件；<code>deep: true</code> 无差别监听大对象；用 <code>nextTick</code> 堆时序；全局事件总线（mitt）滥用让数据流不可追踪。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜拆分组合函数</strong><p>一个订单页包含：筛选条件同步到 URL、列表请求与分页、权限判断、导出。请说明如何拆成组合函数与组件，并说明各自职责。</p></div>
+<div class="answer"><strong>参考答案：</strong><code>useOrderQuery()</code> 负责筛选条件与 URL query 双向同步（router）；<code>useOrderList(query)</code> 负责请求、分页、竞态取消与服务端状态；<code>usePermission()</code> 从会话状态派生权限点位；导出逻辑可独立为 <code>useOrderExport()</code>（触发异步导出任务并轮询进度）。页面组件只做编排：调用这些 composable，把数据/回调以 props/emit 传给 <code>OrderTable</code>、<code>FilterBar</code>、<code>ExportButton</code> 等业务组件。每个 composable 按关注点内聚、在 scope 销毁时清理资源。</div>
+<div class="exercise"><strong>题 2｜响应式陷阱</strong><p><code>const state = reactive({ a: 1, b: 2 }); const { a } = state;</code> 后修改 <code>state.a</code>，为什么 <code>a</code> 不更新？如何修复？</p></div>
+<div class="answer"><strong>参考答案：</strong>解构原始值会把它从 Proxy 中取出，得到普通 number，不再有依赖追踪。用 <code>const { a } = toRefs(state)</code> 得到 <code>Ref&lt;number&gt;</code>，访问 <code>a.value</code> 保持响应；或整体使用 <code>ref</code> 管理原始值、不要解构 <code>reactive</code> 的原始属性。同样地，<code>defineProps</code> 的解构也需遵守对应版本规则。</div>
+<div class="exercise"><strong>题 3｜SSR 选型</strong><p>内部运营后台和面向公网的官网页，分别该不该用 SSR？为什么？</p></div>
+<div class="answer"><strong>参考答案：</strong>内部后台不需要 SSR：用户已登录、不追求 SEO、首屏可接受骨架屏，SPA + 合理分包 + 接口缓存更简单、总成本更低；上 SSR 只会增加服务端部署、水合与缓存复杂度。公网官网/内容页适合 SSR 或 SSG：利于 SEO 与首屏 LCP，静态内容优先 SSG（构建期生成、CDN 缓存），动态部分再考虑 SSR 或边缘渲染。判断依据是「SEO 与首屏收益 &gt; 服务端与运维复杂度」。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>Proxy 响应式如何做依赖收集与更新触发？为什么解构 reactive 会丢响应？</li>
+  <li>composable 应该按「功能关注点」还是「技术类型」划分？为什么？</li>
+  <li>computed 与 watch 各自适用什么场景？为什么大量 watch 互相触发是坏味道？</li>
+  <li>页面 / 业务组件 / 基础组件 / composable 各自依赖什么？为什么要禁止业务组件直接发请求？</li>
+  <li>provide/inject 适合传什么、不适合传什么？SSR 的收益与代价分别是什么？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>Vue3 是一种框架心智，下一步对照另一种主流模型：<a href="./05-React与Next.js架构.html">05 React 与 Next.js 架构</a>；状态如何分层见 <a href="./06-状态管理与数据流.html">06 状态管理与数据流</a>；工程与构建见 <a href="./07-前端工程化与构建体系.html">07 前端工程化</a>。也可回 <a href="./00-前端架构师技能地图.html">技能地图</a>。</p>
+
+<footer>前端架构师学习手册 · 04/13 · Vue3 架构与工程实践</footer>
+</div>
+</body>
+</html>

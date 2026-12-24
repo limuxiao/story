@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>01 · LangGraph 图编排与状态管理｜智能体架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">AGENT ARCHITECT · 01</span>
+  <h1>LangGraph 图编排与状态管理</h1>
+  <p class="lead">手写 Agent 循环能跑通单步 Demo，但一旦流程有分支（「需要查库就查库、需要人工审核就暂停」）、有并行（同时查三个数据源）、有循环（审核不过重试）、有共享状态要跨节点传递，<code>while True</code> 就变成一团谁也改不动的嵌套代码。LangGraph 把智能体显式建模成<strong>一张有状态、可循环、可断点恢复的有向图</strong>。这一章讲清图编排与状态管理的核心机制，是「必须具备 LangGraph 落地经验」的第一块地基。</p>
+  <div class="pills">
+    <span class="pill pi">前置：Agent-W3 手写循环、W4 框架对照</span>
+    <span class="pill pg">产出：能设计可分支、可并行、可终止的 StateGraph</span>
+    <span class="pill pa">关键词：StateGraph · Reducer · 条件边 · 子图 · 并行 · 防死循环</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>一个写不下去的手写循环</h4>
+  <p>企业知识助手的流程是：理解问题 → 决定要不要检索知识库 → 检索 → 生成答案 → 合规审核 → 不通过则修改重试（最多 3 次）→ 通过则输出。用 <code>while True</code> 写，分支、重试计数、状态累积、异常退出全塞在一个函数里，加一个「并行查两个知识库」就得重写。上线后还出现审核节点与生成节点互相跳转的死循环，一次请求把 token 烧光。LangGraph 用「节点 + 边 + 显式状态」把这张图摊开，让流程可审查、可测试、可限制步数。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>用 StateGraph 定义状态（TypedDict + Reducer）、节点、普通边与条件边。</li>
+  <li>设计并行分支、子图复用与循环上限，避免死循环与状态污染。</li>
+  <li>理解「状态是唯一真相」与 Reducer 合并语义，避免并发写覆盖。</li>
+  <li>为图设计可测试性与可观测性（节点级 trace、步数限制、错误出口）。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：智能体是「有共享白板的流程图」</h2>
+<div class="model">
+  <p>把 LangGraph 想成<strong>一条带共享白板的流水线</strong>：每个节点（函数）从白板读状态、干活、把结果写回白板；边决定下一步走哪个节点，条件边可以按状态分支，也可以形成循环（重试）。<strong>状态是唯一真相</strong>，节点之间不靠全局变量传话。Reducer 规定「多个节点同时往白板同一栏写时怎么合并」——是覆盖，还是追加（如消息列表用 <code>add_messages</code>）。</p>
+  <pre>知识问答图（节点 + 条件边 + 循环上限）
+
+  START ──▶ classify ──条件边──▶ need_rag? ──是──▶ retrieve ──▶ generate
+                                    │                              │
+                                   否                              ▼
+                                    └────────────────────────▶  review
+                                                                 │ 条件边
+                                                     ┌───────────┴───────────┐
+                                                  pass                    fail
+                                                     │                       │
+                                                     ▼                  retries&lt;3?
+                                                   END ──────────────────是──▶ generate
+                                                                              否
+                                                                               ▼
+                                                                          END(降级)
+
+  白板(State)：question, messages(Reducer追加), docs, answer, review_pass, retries, error
+  硬约束：recursion_limit 限制总步数，任何循环必须有明确出口。</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>State 用 TypedDict + Reducer</h4><p>每个字段声明类型与合并规则；消息列表用 <code>add_messages</code> 追加而非覆盖，计数/状态用覆盖。字段设计要最小化且语义清晰。</p></div>
+  <div class="mini"><h4>节点是纯函数式思维</h4><p>节点接收 state、返回「要更新的字段字典」，不直接改全局。这样易单测、易并行、易回放。</p></div>
+  <div class="mini"><h4>条件边决定控制流</h4><p>路由函数读 state 返回下一个节点名（或 <code>END</code>）；把分支逻辑显式化，而不是藏在节点内部的 if/else 里。</p></div>
+  <div class="mini"><h4>循环一定要有出口与上限</h4><p>重试计数写进 state，条件边检查上限；同时设图级 <code>recursion_limit</code> 兜底，防止异常情况下烧光 token。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.1 定义一个带条件边与重试上限的图</h3>
+<pre><code>from typing import TypedDict, Annotated
+from langgraph.graph import StateGraph, START, END
+from langgraph.graph.message import add_messages
+
+class AgentState(TypedDict):
+    question: str
+    messages: Annotated[list, add_messages]   # Reducer：追加，不覆盖
+    docs: list[str]
+    answer: str
+    review_pass: bool
+    retries: int
+
+def classify(state: AgentState):
+    need = "订单" in state["question"] or "政策" in state["question"]
+    return {"route": "retrieve" if need else "generate"}
+
+def retrieve(state: AgentState):
+    docs = knowledge_base.search(state["question"], top_k=5)
+    return {"docs": docs}
+
+def generate(state: AgentState):
+    ctx = "\n".join(state.get("docs", []))
+    ans = llm.invoke(f"依据资料回答，资料：{ctx}\n问题：{state['question']}")
+    return {"answer": ans, "messages": [("assistant", ans)]}
+
+def review(state: AgentState):
+    ok = compliance_check(state["answer"])
+    return {"review_pass": ok, "retries": state.get("retries", 0) + 1}
+
+def after_review(state: AgentState):
+    if state["review_pass"]:
+        return END
+    return "generate" if state["retries"] &lt; 3 else "fallback"
+
+def fallback(state: AgentState):
+    return {"answer": "暂无法给出合规答复，已转人工处理。"}
+
+builder = StateGraph(AgentState)
+builder.add_node("classify", classify)
+builder.add_node("retrieve", retrieve)
+builder.add_node("generate", generate)
+builder.add_node("review", review)
+builder.add_node("fallback", fallback)
+builder.add_edge(START, "classify")
+builder.add_conditional_edges("classify", lambda s: s["route"], {"retrieve": "retrieve", "generate": "generate"})
+builder.add_edge("retrieve", "generate")
+builder.add_edge("generate", "review")
+builder.add_conditional_edges("review", after_review, {"generate": "generate", "fallback": "fallback", END: END})
+builder.add_edge("fallback", END)
+graph = builder.compile()
+
+# 调用时设总步数上限，防止任何意外死循环
+result = graph.invoke(
+    {"question": "订单退款政策是什么？", "messages": [], "docs": [], "retries": 0},
+    config={"recursion_limit": 20},
+)</code></pre>
+<table>
+  <tr><th>设计点</th><th>作用</th><th>不做会怎样</th></tr>
+  <tr><td><code>Annotated[list, add_messages]</code></td><td>多节点写消息时追加而非覆盖</td><td>用普通 list 字段会互相覆盖，对话历史丢失</td></tr>
+  <tr><td>条件边显式路由</td><td>分支在图上可见、可测</td><td>分支藏在节点里，图结构失真难排查</td></tr>
+  <tr><td><code>retries</code> 进 state</td><td>循环出口可判定</td><td>无限重试烧光 token</td></tr>
+  <tr><td><code>recursion_limit</code></td><td>图级兜底上限</td><td>异常状态导致死循环打满账单</td></tr>
+</table>
+
+<h3>3.2 并行分支与子图复用</h3>
+<pre><code># 并行：同一个节点 fan-out 到多个节点，并行结果由 Reducer 合并
+builder.add_edge(START, "fanout")
+builder.add_edge("fanout", "search_knowledge")   # 两节点并行执行
+builder.add_edge("fanout", "search_order_db")
+builder.add_edge("search_knowledge", "merge")
+builder.add_edge("search_order_db", "merge")     # merge 等待两者，docs 用追加型 Reducer 合并
+
+# 子图：把「审核循环」封装成可复用子图，主图当作一个节点引用
+review_subgraph = build_review_subgraph()
+builder.add_node("compliance", review_subgraph)</code></pre>
+<p>并行节点的 key 是「Reducer 必须能正确合并并发写入」：把结果写进不同的 state 字段再在 merge 节点汇总，通常比多个节点同时追加同一列表更可控。子图适合「有独立状态与清晰输入输出」的可复用流程（如审批、退款），但不要为了「看起来模块化」过度拆分。</p>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：条件边没终止，两节点来回死循环</h4>
+  <p><span class="stage">现象</span>一次请求跑了上百步、账单暴涨，日志里 generate 与 review 反复出现。</p>
+  <p><span class="stage">原因</span>条件边只判断「审核是否通过」，没把重试次数纳入 state 与出口条件；审核模型偶发不稳定导致一直不通过。</p>
+  <p><span class="stage">修复</span>把 <code>retries</code> 计数写进 state 并在条件边设「最多 N 次」出口到 fallback；图调用设 <code>recursion_limit</code>；对审核结果加确定性兜底（如连续两次判定不一致转人工）。上线前用「审核永远不通过」的测试用例验证必然终止。</p>
+</div>
+<div class="debug">
+  <h4>现场二：并行节点写同一字段，结果互相覆盖</h4>
+  <p><span class="stage">现象</span>同时查知识库与数据库，最终 docs 只包含其中一个来源。</p>
+  <p><span class="stage">原因</span>两个并行节点都返回 <code>{"docs": [...]}</code>，而 <code>docs</code> 声明为普通覆盖字段，后写的覆盖先写的。</p>
+  <p><span class="stage">修复</span>并行节点分别写 <code>kb_docs</code> 与 <code>db_docs</code>，由 merge 节点合并；或使用追加型 Reducer。用单测模拟两节点并发返回，断言合并结果包含全部来源。</p>
+</div>
+<div class="debug">
+  <h4>现场三：节点内部藏分支，图变得不可观测</h4>
+  <p><span class="stage">现象</span>图上只有一条直线，但某个节点有时调工具、有时直接返回，出问题时 trace 看不出走了哪条逻辑。</p>
+  <p><span class="stage">原因</span>把路由决策塞进节点内部一大段 if/else，没有用条件边表达控制流。</p>
+  <p><span class="stage">修复</span>把「决定下一步」的逻辑提取为条件边函数，让分支显性化；节点只负责单一职责。这样图结构即文档，trace 可逐节点定位，也便于单独测试路由逻辑。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">StateGraph</span></td><td>复杂流程靠手写循环，难维护</td><td>多步骤、有分支/循环的智能体</td><td>以为它只是「画个图」，核心是状态与边的显式化</td></tr>
+<tr><td><span class="term">State / Reducer</span></td><td>节点间状态覆盖、并发写丢失</td><td>共享状态定义</td><td>所有字段都用覆盖；消息类需追加Reducer</td></tr>
+<tr><td><span class="term">条件边</span></td><td>分支藏在节点里，不可观测</td><td>路由、循环出口</td><td>与节点内部 if 混用导致控制流分散</td></tr>
+<tr><td><span class="term">子图</span></td><td>重复流程多次复制</td><td>可复用子流程（审批/审核）</td><td>过度拆分增加调试与状态映射成本</td></tr>
+<tr><td><span class="term">recursion_limit</span></td><td>死循环烧光 token</td><td>所有含循环的图</td><td>以为有业务计数就够了，不需要图级兜底</td></tr>
+<tr><td><span class="term">并行 fan-out</span></td><td>多个独立查询串行拖慢延迟</td><td>无依赖的多数据源查询</td><td>忽略并发写入的状态合并规则</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：把图设计成可治理的资产</h2>
+<ul>
+  <li><strong>状态最小化与类型化</strong>：State 只放流程必需字段，敏感数据不进长期 state；用 TypedDict 明确类型，Reducer 明确合并语义，避免「什么都往 state 塞」。</li>
+  <li><strong>终止性是第一约束</strong>：任何循环必须有业务出口（计数/超时/确定性降级）与图级 <code>recursion_limit</code>；上线前做「永远不通过/工具永远失败」的负向测试。</li>
+  <li><strong>可观测与可测</strong>：节点级 trace（每节点输入输出、耗时、token），路由函数单测，整图用固定 mock 做回放测试（见 06、09）。</li>
+  <li><strong>何时不用 LangGraph</strong>：单步问答、固定两步流程别上框架；手写或简单编排更轻。图的价值在「有状态、分支、循环、恢复」的复杂流程。</li>
+  <li><strong>反模式</strong>：节点做成 500 行上帝函数；分支藏在节点内部；状态用全局可变对象；无循环上限；过度拆子图。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜图设计</strong><p>设计一个「退款申请」图：校验资格 → 并行查订单与风控 → 金额小于等于 100 自动通过、否则人工审核 → 通过则调用退款工具 → 工具失败重试 2 次。请画出节点与条件边，并说明 state 字段与终止性保障。</p></div>
+<div class="answer"><strong>参考答案：</strong>节点：<code>validate</code> → <code>fanout</code> 并行 <code>fetch_order</code>/<code>fetch_risk</code> → <code>merge</code> → 条件边按金额分流：<code>auto_approve</code> 或 <code>human_review</code>(用 interrupt，见 02) → <code>call_refund</code>（带 <code>refund_retries</code> 计数）→ 条件边成功 END / 失败且 retries&lt;2 回 <code>call_refund</code> / 否则 <code>fallback</code>。State：<code>order_id, amount, order_info, risk_result, approved, refund_retries, status, error</code>。并行节点写不同字段再由 merge 汇总；终止性由 <code>refund_retries</code> 上限与 <code>recursion_limit</code> 双重保障；退款工具必须幂等（用退款单号），重试才不会重复退款。</div>
+<div class="exercise"><strong>题 2｜Reducer</strong><p>为什么消息列表必须用 <code>add_messages</code> 之类的追加 Reducer，而不能用普通 list 字段？</p></div>
+<div class="answer"><strong>参考答案：</strong>LangGraph 中每个节点返回的是「状态更新字典」，对普通字段默认是覆盖；多个节点（尤其并行节点）分别写入消息时，普通 list 会互相覆盖导致历史丢失。<code>add_messages</code> 按消息 ID 追加或更新已有消息，保证并发/多轮写入不丢消息且支持按 id 去重。若并行写多个来源，也可各自写独立字段再合并，避免竞态。</div>
+<div class="exercise"><strong>题 3｜终止性</strong><p>如何证明一个含循环的图在生产中不会死循环烧钱？</p></div>
+<div class="answer"><strong>参考答案：</strong>① 业务出口：把重试/轮次计数纳入 state，条件边到达上限即转 fallback/END；② 图级兜底：<code>recursion_limit</code> 限制总步数；③ 单步与总预算：节点级超时、单次与整图 token 上限（见 07）；④ 负向测试：用「审核永远不通过/工具永远失败」的 mock 跑图，断言必然终止且步数、成本在上限内；⑤ 运行时监控步数与成本分布，异常自动熔断告警。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>StateGraph 的「状态、节点、边」分别扮演什么角色？为什么状态是唯一真相？</li>
+  <li>Reducer 解决什么问题？为什么消息列表要追加而非覆盖？</li>
+  <li>条件边与节点内部 if/else 的区别是什么？为什么推荐显式条件边？</li>
+  <li>含循环的图如何保证终止？业务出口与 recursion_limit 各负责哪一层？</li>
+  <li>什么情况下不该用 LangGraph？子图拆分的判断标准是什么？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>图能跑了，接下来解决「断了能恢复、关键动作要人确认」：<a href="./02-LangGraph持久化恢复与人工确认.html">02 LangGraph 持久化恢复与人工确认</a>；再把图做成生产服务见 <a href="./03-Python与FastAPI生产级服务.html">03 FastAPI 生产服务</a>。也可回 <a href="./00-智能体架构师技能地图.html">技能地图</a>。</p>
+
+<footer>智能体架构师学习手册 · 01/09 · LangGraph 图编排与状态管理</footer>
+</div>
+</body>
+</html>

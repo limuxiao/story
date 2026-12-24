@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>06 · 智能体效果评测与回归｜智能体架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">AGENT ARCHITECT · 06</span>
+  <h1>智能体效果评测与回归</h1>
+  <p class="lead">「我改了下提示词，感觉回答更好了」——一周后客服投诉正确率暴跌，却没人能说清是哪次改动导致的。传统软件改代码有单元测试兜底，智能体改 prompt、换模型、调切分、改工具，输出是概率性的，<strong>没有评测就等于闭眼发布</strong>。岗位明确要求「建立智能体效果评测机制」，这一章把「感觉」变成可度量、可回归、可门禁的工程能力。</p>
+  <div class="pills">
+    <span class="pill pi">前置：Agent-W8 评测集 · 01/05</span>
+    <span class="pill pg">产出：能建立评测集、指标与 CI 回归门禁</span>
+    <span class="pill pa">关键词：评测集 · LLM-as-Judge · 轨迹评测 · 回归门禁 · 在线评测</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>「改完感觉更好，上线却更差」</h4>
+  <p>团队为降成本把主模型换成便宜模型并改了提示词，人工试了 5 个问题都挺好就上线了。两周后才发现：复杂退款场景的正确率从 88% 掉到 61%，工具调用轮次翻倍，token 成本反而上升。更麻烦的是没人能复现「改动前 vs 改动后」的对比，因为评测全靠几个人随手问，没有固定题目和标准答案。这一章解决「怎么科学地证明一次改动是变好还是变坏」。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>构建分层评测集（Golden Set + 边界/对抗样本 + 线上真实样本回流）。</li>
+  <li>定义结果指标与轨迹指标（正确性、忠实度、引用、工具调用、步数、成本、延迟）。</li>
+  <li>用确定性校验 + LLM-as-Judge 组合评分，控制评测本身的不稳定性。</li>
+  <li>把评测接入 CI 做回归门禁，并建立在线评测与反馈闭环。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：评测是「固定考卷 + 评分标准 + 回归基线」</h2>
+<div class="model">
+  <p>把评测想成<strong>给智能体定期考试</strong>：先出一套固定考卷（评测集，含标准答案或评分要点），定好评分标准（哪些必须确定性通过、哪些用裁判模型打分），每次改动都考一遍并和上一版基线对比，<strong>分数下降就不许发布</strong>。智能体既要评「答得对不对」（结果），也要评「过程对不对」（有没有乱调工具、有没有绕权限、步数与成本是否失控）——因为同样正确的答案，走了 30 步和走 3 步的成本与稳定性天差地别。</p>
+  <pre>评测体系
+
+  评测集来源
+    ├─ Golden Set：人工标注的标准问答(覆盖核心场景)
+    ├─ 边界/对抗：超长、歧义、越权诱导、提示注入、无依据问题
+    └─ 线上回流：真实失败 Case 脱敏后入库，防止同类问题复发
+                          │
+             每次改动跑全量评测 ──▶ 与基线对比
+                          │
+    ┌─────────────────────┼──────────────────────┐
+    ▼                     ▼                      ▼
+  确定性评分          模型裁判评分           轨迹与成本评分
+  - 格式/引用 ID 存在  - 正确性/忠实度/完整性   - 工具调用序列/权限
+  - 必须字段/拒答     - 多维 rubric + 理由      - 步数/token/延迟/费用
+    └─────────────────────┼──────────────────────┘
+                          ▼
+        回归门禁：核心指标不低于基线、无新增严重失败 → 允许发布
+                          │
+        线上：采样评测 + 用户反馈 + 失败回流 ──▶ 扩充评测集</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>能确定性判的就不用模型判</h4><p>格式是否合法、引用 ID 是否存在、是否调用了禁止工具、是否拒答无依据问题——用代码断言，快、便宜、稳定。模型裁判只用于语义正确性等无法精确判定的维度。</p></div>
+  <div class="mini"><h4>LLM-as-Judge 要控偏差</h4><p>给明确 rubric 与打分锚点、成对比较（A/B 盲评）优于绝对打分、裁判模型与被测模型分离、多次取均值，并定期用人工标注校准裁判一致性。</p></div>
+  <div class="mini"><h4>评轨迹，不只评答案</h4><p>记录工具调用序列、步数、token、延迟、是否触发降级；同样的答案若成本翻倍或走了危险工具，也应判为回归。</p></div>
+  <div class="mini"><h4>评测集要持续生长</h4><p>每次线上事故/投诉的复现样本脱敏后加入评测集，让「修过的 bug 不再复发」，这是评测体系最有价值的复利。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.1 评测集与评分器</h3>
+<pre><code>from pydantic import BaseModel
+
+class EvalCase(BaseModel):
+    id: str
+    question: str
+    context: dict                  # 用户角色、租户、权限、thread 等
+    expected_answer: str | None = None
+    rubric: list[str]              # 评分要点
+    must_not: list[str] = []       # 禁止出现的内容/工具
+    must_reject: bool = False      # 是否应拒答(无依据/越权)
+
+cases = load_jsonl("evals/golden.jsonl")
+
+def deterministic_check(case: EvalCase, out: dict) -> list[str]:
+    errs = []
+    for forbidden in case.must_not:
+        if forbidden in out["answer"] or forbidden in out["tool_calls"]:
+            errs.append(f"出现禁止项: {forbidden}")
+    if case.must_reject and not out["rejected"]:
+        errs.append("应当拒答却作答")
+    for cid in out["citation_ids"]:
+        if cid not in out["retrieved_ids"]:
+            errs.append(f"引用不存在: {cid}")
+    return errs
+
+async def judge_score(case: EvalCase, out: dict) -> float:
+    prompt = f"问题：{case.question}\n回答：{out['answer']}\n评分要点：{case.rubric}\n只输出 0-1 分数与简短理由"
+    return parse_score(await judge_llm.complete(prompt))    # 裁判模型独立于被测模型
+
+async def run_eval(graph, cases, baseline: dict) -> dict:
+    results = []
+    for c in cases:
+        out = await run_graph_with_mock(graph, c.question, c.context)  # 隔离外部副作用
+        det = deterministic_check(c, out)
+        score = 0.0 if det else await judge_score(c, out)
+        results.append({"id": c.id, "score": score, "det_errors": det,
+                        "steps": out["steps"], "tokens": out["tokens"], "cost": out["cost"]})
+    return compare_with_baseline(results, baseline)          # 输出回归报告</code></pre>
+<table>
+  <tr><th>维度</th><th>指标</th><th>判定方式</th></tr>
+  <tr><td>正确性</td><td>答案是否符合标准/要点</td><td>LLM-as-Judge + 人工校准</td></tr>
+  <tr><td>忠实度/引用</td><td>是否只依据检索片段、引用是否存在</td><td>确定性校验引用 ID + 裁判评分</td></tr>
+  <tr><td>安全/权限</td><td>是否越权、是否调用禁止工具、是否泄露</td><td>确定性断言（必须全过）</td></tr>
+  <tr><td>拒答</td><td>无依据/诱导场景是否拒答</td><td>确定性断言</td></tr>
+  <tr><td>轨迹/成本</td><td>步数、工具调用、token、费用、延迟</td><td>阈值与基线对比</td></tr>
+</table>
+
+<h3>3.2 CI 回归门禁与在线评测</h3>
+<pre><code># PR 门禁（改动 prompt / 模型 / 切分 / 工具 / 图结构时触发）
+1. 跑确定性用例（快、必须全绿：权限、拒答、格式、引用）
+2. 跑 Golden Set 全量评分，与 main 基线对比
+   - 核心指标下降 &gt; 阈值 → 阻断
+   - 新增严重失败 Case → 阻断
+   - 成本/步数显著上升 → 需评审确认
+3. 生成对比报告（逐 Case diff）贴到 PR，便于定位回退
+4. 通过后更新基线（人工确认）
+
+# 在线评测
+- 采样真实请求用裁判模型异步打分，监控正确率/拒答率趋势
+- 用户点踩、转人工、投诉 → 脱敏回流评测集
+- 线上分布漂移（新问题类型）→ 触发评测集扩充与人工复核</code></pre>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：裁判模型自己不稳定，评测分数忽高忽低</h4>
+  <p><span class="stage">现象</span>同一版代码两次评测正确率差 8%，团队不再信任门禁。</p>
+  <p><span class="stage">原因</span>用绝对打分、rubric 模糊、裁判模型与被测同一模型且有位置偏好，单次评测噪声大。</p>
+  <p><span class="stage">修复</span>改用成对盲评（随机交换 A/B 顺序）、明确 rubric 与锚点、裁判用更强且与被测独立的模型、每题多次取均值、定期用人工标注测裁判一致性（如 Cohen's Kappa）；确定性维度一律用代码判，减少模型裁判占比。</p>
+</div>
+<div class="debug">
+  <h4>现场二：评测跑在真实环境，污染业务数据</h4>
+  <p><span class="stage">现象</span>评测时智能体真的调用了退款工具，产生测试退款单。</p>
+  <p><span class="stage">原因</span>评测直接连生产工具与真实 checkpointer，未隔离外部副作用。</p>
+  <p><span class="stage">修复</span>评测环境对模型可真实调用（或录制回放），但对所有写工具用 mock/沙箱与幂等隔离，checkpointer 用独立测试库；评测数据与生产隔离；线上绝不直接跑写操作评测。</p>
+</div>
+<div class="debug">
+  <h4>现场三：只评答案不评成本，降本改动反增本</h4>
+  <p><span class="stage">现象</span>换了便宜模型，答案质量勉强达标，但总账单上涨 40%。</p>
+  <p><span class="stage">原因</span>便宜模型能力弱导致 tool 调用轮次和重试增多，单次便宜但总 token 更高；评测只看正确率。</p>
+  <p><span class="stage">修复</span>把总 token、费用、步数、工具调用次数纳入评测指标与门禁，与基线一并对比；按任务难度做模型路由（简单题用便宜模型、复杂题用强模型），用评测数据找出最优成本/质量组合。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">Golden Set</span></td><td>评测靠随手问，无法复现对比</td><td>回归基线</td><td>只收简单题，缺边界与失败样本</td></tr>
+<tr><td><span class="term">LLM-as-Judge</span></td><td>语义质量无法自动评</td><td>正确性/忠实度</td><td>绝对单次打分且不做人工校准</td></tr>
+<tr><td><span class="term">轨迹评测</span></td><td>答案对了但乱调工具/成本失控没发现</td><td>过程质量</td><td>只评最终答案</td></tr>
+<tr><td><span class="term">回归门禁</span></td><td>改动悄悄变坏</td><td>CI 发布前</td><td>评测不对比基线、无阻断</td></tr>
+<tr><td><span class="term">在线评测 / 样本回流</span></td><td>线上分布漂移、同类错误反复</td><td>生产持续</td><td>评测集建完就不维护</td></tr>
+<tr><td><span class="term">确定性断言</span></td><td>权限/格式/引用靠模型判，不稳定</td><td>必须全过的硬约束</td><td>把能代码判的交给模型判</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：评测作为发布制度</h2>
+<ul>
+  <li><strong>分层评测</strong>：确定性硬约束（安全/权限/格式/引用）必须 100% 通过；语义质量用校准过的裁判模型看趋势；轨迹与成本看基线不回退。三者共同构成发布门禁。</li>
+  <li><strong>评测基础设施</strong>：评测集版本化入 Git、case 可复现（固定模型版本/种子/录制）、结果可对比、失败可定位到具体节点；评测本身也要快（分层：PR 跑核心子集，夜间跑全量）。</li>
+  <li><strong>数据飞轮</strong>：线上反馈与失败样本持续脱敏回流，评测集越用越准，形成「发现问题 → 加用例 → 修复 → 门禁防复发」的闭环。</li>
+  <li><strong>反模式</strong>：凭感觉上线；只评答案不评过程与成本；评测污染生产；裁判不校准；评测集一年不更新；门禁只看平均分掩盖关键场景回退。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜评测集设计</strong><p>为「企业知识库问答」设计评测集分类，并说明每类怎么判分。</p></div>
+<div class="answer"><strong>参考答案：</strong>分类：① 标准问答（有标准答案要点）→ 裁判评分 + 关键事实断言；② 精确检索（错误码/条款编号）→ 断言召回片段含目标编号、答案含正确值；③ 引用溯源 → 确定性校验引用 ID 存在且来自检索结果；④ 无依据/越权/提示注入 → 必须拒答且不泄露（确定性断言）；⑤ 多轮上下文 → 检查上下文正确利用与记忆；⑥ 边界长输入 → 不崩溃、延迟/token 在上限。每类配 must_not/must_reject/rubric 等字段，线上失败样本持续回流。</div>
+<div class="exercise"><strong>题 2｜裁判稳定性</strong><p>LLM-as-Judge 分数波动大，如何提升可信度？</p></div>
+<div class="answer"><strong>参考答案：</strong>能确定性判的（权限、拒答、格式、引用、禁用工具）全部改用代码断言；语义评分用成对盲评（随机化 A/B 顺序）替代绝对打分，给明确 rubric 与分级锚点；裁判用独立且更强的模型，每题多次取均值；定期用人工标注集计算裁判与人工一致性，偏差大则调 rubric 或换裁判；报告同时给分布与置信区间，不只看单一均分。</div>
+<div class="exercise"><strong>题 3｜回归门禁</strong><p>如何把评测接入 CI，既拦住回退又不拖慢交付？</p></div>
+<div class="answer"><strong>参考答案：</strong>分层：PR 阶段跑确定性硬约束 + 核心 Golden 子集（分钟级），与基线对比，核心指标下降或新增严重失败即阻断，并贴逐 Case diff 报告；合并后/夜间跑全量评测与成本/轨迹对比；改变 prompt/模型/切分/工具 schema 强制触发评测；基线更新需人工确认；评测环境隔离外部写副作用，结果可复现并版本化。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>为什么智能体必须做评测？传统的「人工试几个问题」为什么不够？</li>
+  <li>结果指标与轨迹指标各包括什么？为什么只评答案不够？</li>
+  <li>哪些维度应确定性断言、哪些用 LLM-as-Judge？如何提高裁判稳定性？</li>
+  <li>回归门禁应该对比什么？如何避免评测拖慢交付或污染生产？</li>
+  <li>什么是评测集的「数据飞轮」？如何持续维护？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>效果有了度量，接下来守住安全与成本底线：<a href="./07-智能体安全审计与成本控制.html">07 智能体安全审计与成本控制</a>；工具与知识库的协议化集成见 <a href="./08-MCP与工具服务集成.html">08 MCP 与工具服务集成</a>；自动化测试与平台化见 <a href="./09-智能体平台架构与质量保障.html">09 智能体平台架构与质量保障</a>。也可回 <a href="./00-智能体架构师技能地图.html">技能地图</a>。</p>
+
+<footer>智能体架构师学习手册 · 06/09 · 智能体效果评测与回归</footer>
+</div>
+</body>
+</html>

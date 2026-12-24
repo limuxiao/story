@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>07 · 前端工程化与构建体系｜前端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">FRONTEND ARCHITECT · 07</span>
+  <h1>前端工程化与构建体系</h1>
+  <p class="lead">一次 <code>npm install</code> 在别人电脑上装出了不同版本，本地正常、CI 构建失败；打包从 20 秒涨到 8 分钟，发布一次要等半天；6 个业务仓库各自复制一份 eslint/tsconfig/vite 配置，改一条规则要提 6 个 PR；构建产物里打进了整份 lodash 和一份忘了删的密钥。前端架构师要把<strong>依赖、构建、Monorepo 与 CI 变成可复现、可缓存、可治理的工程系统</strong>。</p>
+  <div class="pills">
+    <span class="pill pi">前置：01 JS/TS · 后端 14 CI/CD</span>
+    <span class="pill pg">产出：能设计 Monorepo、构建优化与依赖治理</span>
+    <span class="pill pa">关键词：Vite/Rollup · Monorepo · lockfile · 分包 · 构建缓存</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>「为什么在我机器上是好的」</h4>
+  <p>团队没有提交 lockfile，<code>^</code> 号依赖各自装到不同小版本，CI 上某次拉到有破坏性变更的依赖直接挂；构建配置散在 6 个仓库，有人升级 Vite 忘了升插件，产物 sourcemap 把源码全暴露到公网；每次发版全量构建 6 个应用，明明只改了一个按钮，CI 却跑 8 分钟。工程化的目标只有一个：<strong>让「同一份代码在任何环境产出一致、快速、安全的产物」</strong>。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>用 lockfile、版本锁定与锁文件校验保证依赖可复现，理解语义化版本与锁依赖风险。</li>
+  <li>配置 Vite/Rollup 的分包、tree-shaking、产物分析与环境变量隔离。</li>
+  <li>用 Monorepo（pnpm workspace / Turborepo）管理多包共享与增量构建缓存。</li>
+  <li>把类型检查、Lint、测试、构建缓存、产物扫描接入 CI 门禁。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：构建是「确定性工厂」，Monorepo 是「共享供应链」</h2>
+<div class="model">
+  <p>把构建想成<strong>确定性工厂</strong>：输入是「源码 + lockfile + 环境变量 + 工具版本」，输出是产物；同样输入必须产出同样结果，否则就是「不可复现」事故。把 Monorepo 想成<strong>共享供应链的工业园区</strong>：多个应用（订单后台、运营后台）共享基础包（UI 组件库、请求层、类型契约），一次提交能原子地改「组件库 + 所有消费方」，并用任务缓存只重跑受影响的包。</p>
+  <pre>Monorepo 结构与依赖方向（pnpm + Turborepo 示意）
+
+  repo/
+  ├── package.json               # 根脚本与工具链版本
+  ├── pnpm-workspace.yaml        # packages: ['apps/*','packages/*']
+  ├── turbo.json                 # 任务依赖与缓存：build dependsOn ^build
+  ├── apps/
+  │   ├── admin/                 # 应用 A（不互相 import）
+  │   └── portal/                # 应用 B
+  └── packages/
+      ├── ui/                    # 基础组件库
+      ├── api-client/            # 由 OpenAPI 生成的请求与类型
+      └── eslint-config/         # 共享规范
+
+  依赖方向：apps ──▶ packages，packages 内部由底层到上层，禁止反向与环。
+  构建缓存键 = 源码哈希 + 依赖包哈希 + 环境变量 + 工具版本 → 未变的包直接命中缓存。</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>lockfile 是构建可复现的地基</h4><p>提交 <code>pnpm-lock.yaml</code> / <code>package-lock.json</code>，CI 用 <code>frozen-lockfile</code> 安装；任何人、任何机器得到完全一致的依赖树。</p></div>
+  <div class="mini"><h4>tree-shaking 要 ESM</h4><p>只有 ES Module 能被静态分析摇掉未用代码；CommonJS 包（如老版 lodash）难以摇树，改用 <code>lodash-es</code> 或按路径引入。</p></div>
+  <div class="mini"><h4>环境变量有构建期与运行期之分</h4><p>Vite 的 <code>VITE_*</code> 会打进客户端 bundle，<strong>绝不能放密钥</strong>；运行期配置应通过接口或服务端注入。</p></div>
+  <div class="mini"><h4>缓存要正确声明输入</h4><p>Turborepo 的 <code>inputs/outputs</code> 与 <code>env</code> 必须写全，否则改了环境变量却命中旧缓存，构建出错误产物。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.1 Vite 分包与构建分析</h3>
+<pre><code>// vite.config.ts
+import { defineConfig } from 'vite';
+import { visualizer } from 'rollup-plugin-visualizer';
+
+export default defineConfig({
+  build: {
+    target: 'es2020',
+    sourcemap: 'hidden',        // 生成 sourcemap 供错误平台解析，但不公开引用
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (id.includes('react') || id.includes('vue')) return 'framework';
+            if (id.includes('echarts')) return 'charts';     // 大依赖单独包，按需加载
+          }
+        },
+      },
+    },
+    chunkSizeWarningLimit: 500, // 超过 500KB 告警，配合 CI 预算
+  },
+  plugins: [visualizer({ filename: 'dist/stats.html' })],  // 产物体积可视化
+});</code></pre>
+<table>
+  <tr><th>配置</th><th>作用</th><th>注意</th></tr>
+  <tr><td><code>manualChunks</code></td><td>把框架与大依赖拆包，改善缓存命中与并行加载</td><td>拆太碎会增加请求数与模块间循环依赖风险</td></tr>
+  <tr><td><code>sourcemap: 'hidden'</code></td><td>线上错误可映射到源码，浏览器不直接引用 .map</td><td>.map 文件仍要上传错误平台后从静态站点删除，避免源码泄露</td></tr>
+  <tr><td>按需/懒加载</td><td>路由级 <code>() =&gt; import('./Page')</code> 减少入口体积</td><td>首屏必需模块不要懒加载，否则多一次往返</td></tr>
+  <tr><td>体积预算门禁</td><td>CI 中校验 gzip 后入口与总包上限</td><td>超限阻断合并，防止体积悄悄膨胀</td></tr>
+</table>
+
+<h3>3.2 pnpm workspace 与 Turborepo 任务缓存</h3>
+<pre><code># pnpm-workspace.yaml
+packages:
+  - 'apps/*'
+  - 'packages/*'
+
+# turbo.json
+{
+  "$schema": "https://turbo.build/schema.json",
+  "tasks": {
+    "build": { "dependsOn": ["^build"], "outputs": ["dist/**"] },
+    "lint":  { "outputs": [] },
+    "test":  { "dependsOn": ["^build"], "outputs": ["coverage/**"] },
+    "dev":   { "cache": false, "persistent": true }
+  }
+}
+
+# 常用命令
+pnpm install --frozen-lockfile        # CI 严格按锁文件安装
+pnpm --filter @acme/admin build       # 只构建单个应用
+pnpm turbo run build --filter=admin... # 只构建 admin 及其依赖包，命中缓存则秒级返回</code></pre>
+<table>
+  <tr><th>机制</th><th>收益</th><th>治理要点</th></tr>
+  <tr><td>workspace 协议 <code>workspace:*</code></td><td>本地包改动即时生效，发布时替换为真实版本</td><td>禁止用 <code>file:</code> 或相对路径互相依赖</td></tr>
+  <tr><td><code>dependsOn: ["^build"]</code></td><td>先构建依赖包再构建应用，顺序自动推导</td><td>任务图要无环</td></tr>
+  <tr><td>远程缓存</td><td>CI 与本地共享构建缓存，缩短等待</td><td>缓存输入必须含环境变量，避免脏缓存</td></tr>
+  <tr><td>shared config 包</td><td>eslint/tsconfig/prettier 一处维护</td><td>版本升级原子影响所有应用</td></tr>
+</table>
+
+<h3>3.3 CI 门禁流水线</h3>
+<pre><code># 伪代码：PR 门禁顺序（快的在前，贵在后）
+1. pnpm install --frozen-lockfile
+2. pnpm turbo run lint typecheck        # 类型与规范，秒级失败
+3. pnpm turbo run test --affected        # 只跑受影响包测试
+4. pnpm turbo run build --affected       # 增量构建 + 体积预算检查
+5. 依赖漏洞扫描 / 密钥泄露扫描 / SBOM
+6. 产物上传 CDN（带内容哈希）+ 快照部署，供评审验收</code></pre>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：CI 构建失败，本地却正常</h4>
+  <p><span class="stage">现象</span>开发者本地构建通过，CI 报找不到某依赖方法或类型不匹配。</p>
+  <p><span class="stage">原因</span>未提交 lockfile 或 lockfile 与 package.json 不一致，CI 装到了不同版本；Node 版本与本地不同；依赖中有 postinstall 脚本依赖本机环境。</p>
+  <p><span class="stage">修复</span>提交 lockfile 并在 CI 用 <code>--frozen-lockfile</code>；用 <code>.nvmrc</code>/<code>engines.node</code> 锁定 Node 版本；用 corepack 锁定包管理器版本；把环境差异写入 Dockerfile 保证本地与 CI 同镜像。</p>
+</div>
+<div class="debug">
+  <h4>现场二：改了环境变量，CI 却命中旧缓存</h4>
+  <p><span class="stage">现象</span>把 API 地址从 staging 改成 prod 后重新构建，产物里仍是旧地址。</p>
+  <p><span class="stage">原因</span>Turborepo 的 <code>build</code> 任务未把 <code>VITE_API_BASE</code> 声明进 <code>env</code>，缓存键没包含它，命中了旧缓存。</p>
+  <p><span class="stage">修复</span>在 <code>turbo.json</code> 的 build 任务里显式声明 <code>"env": ["VITE_API_BASE", ...]</code>；更好的做法是把环境配置从构建期移到运行期（如运行时注入 <code>window.__CONFIG__</code> 或读取部署环境），一套产物多环境部署，减少「每环境打一次包」。</p>
+</div>
+<div class="debug">
+  <h4>现场三：生产 sourcemap 泄露全部源码</h4>
+  <p><span class="stage">现象</span>安全扫描发现公网可直接下载 <code>/assets/app.js.map</code>，源码、注释与内部地址全暴露。</p>
+  <p><span class="stage">原因</span>构建设了 <code>sourcemap: true</code>，且 .map 文件随静态资源一起部署到 CDN。</p>
+  <p><span class="stage">修复</span>改用 <code>sourcemap: 'hidden'</code> 或仅上传 sourcemap 到私有错误监控平台；部署流水线在上传静态站点前剔除 <code>**/*.map</code>；加强 CDN 访问策略禁止 <code>.map</code> 直连；密钥泄露扫描接入 CI。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">lockfile</span></td><td>依赖版本漂移、构建不可复现</td><td>所有项目</td><td>只提交 package.json；或用 <code>^</code> 又不管锁文件</td></tr>
+<tr><td><span class="term">Tree-shaking</span></td><td>未用代码进包，体积膨胀</td><td>基于 ESM 的构建</td><td>以为 CommonJS 包也能摇干净</td></tr>
+<tr><td><span class="term">Code Splitting</span></td><td>入口单包巨大、首屏慢</td><td>路由与大依赖</td><td>把所有东西都拆开，请求数反而爆炸</td></tr>
+<tr><td><span class="term">Monorepo / Workspace</span></td><td>多仓库复制配置、跨包改动难原子化</td><td>多应用共享组件/类型/工具</td><td>Monorepo 等于单应用；或任何规模都上 Monorepo</td></tr>
+<tr><td><span class="term">增量构建缓存</span></td><td>每次全量构建，CI 慢且贵</td><td>Monorepo 与 CI</td><td>缓存输入漏声明环境变量导致脏缓存</td></tr>
+<tr><td><span class="term">内容哈希</span></td><td>发版缓存不生效或命中旧文件</td><td>静态产物命名</td><td>文件名不带哈希却设长缓存</td></tr>
+<tr><td><span class="term">构建期 vs 运行期配置</span></td><td>密钥打进前端、每环境重复打包</td><td>多环境部署与密钥隔离</td><td>把后端密钥塞进 <code>VITE_*</code> 变量</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：工程体系的取舍</h2>
+<ul>
+  <li><strong>何时上 Monorepo</strong>：多个应用共享组件库/类型契约、需要原子改动与统一规范时收益明显；单应用小团队用普通仓库 + 共享 npm 包更简单，别为「看起来规范」提前引入复杂度。</li>
+  <li><strong>一套产物多环境</strong>：把配置从构建期移到运行期，CI 只构建一次、按环境注入配置并做一次冒烟，减少「构建产物与环境错配」事故。</li>
+  <li><strong>依赖治理</strong>：定期审计依赖（license、漏洞、维护状态），锁定包管理器与 Node，禁止随意 <code>npm install</code> 新包（引入评审与 SBOM）；对巨型依赖（如完整图表库）评估按需引入或替换。</li>
+  <li><strong>反模式</strong>：不提交 lockfile；<code>VITE_</code> 前缀塞密钥；sourcemap 公开部署；构建缓存不声明 env；每次全量构建所有应用；为了「统一」把互不相关的项目塞进一个巨型 Monorepo。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜可复现构建</strong><p>列出导致「本地能构建、CI 失败」的常见原因，并给出一套可复现构建的最小规范。</p></div>
+<div class="answer"><strong>参考答案：</strong>原因：lockfile 缺失/不一致、Node 与包管理器版本不同、构建期环境变量不同、依赖 postinstall 依赖本机、大小写敏感文件系统差异。规范：提交 lockfile 并用 <code>--frozen-lockfile</code>；<code>.nvmrc</code>+corepack 锁定 Node/包管理器；用 Docker 统一构建环境；显式声明并校验必需环境变量（缺失即失败）；CI 与本地执行同一套脚本；构建产物带内容哈希并可追溯提交 SHA。</div>
+<div class="exercise"><strong>题 2｜Monorepo 缓存</strong><p>3 个应用共享 UI 组件库，改一个应用按钮后 CI 仍构建全部 3 个应用耗时很久。如何优化？</p></div>
+<div class="answer"><strong>参考答案：</strong>用 pnpm workspace + Turborepo：<code>dependsOn: ["^build"]</code> 保证先构建依赖包；用 <code>--filter=admin...</code> 只构建改动应用及其依赖链，或 <code>--affected</code> 基于 Git 变更计算受影响包；配置远程缓存，未变化的包直接命中缓存。这样只重建 UI 库（若改动）与 admin，其余应用秒级命中缓存。注意 <code>env/inputs/outputs</code> 声明完整以免脏缓存。</div>
+<div class="exercise"><strong>题 3｜产物安全</strong><p>如何在保留线上错误定位能力的同时，不泄露前端源码与密钥？</p></div>
+<div class="answer"><strong>参考答案：</strong><code>sourcemap: 'hidden'</code> 生成映射但不生成 <code>sourceMappingURL</code> 注释；部署前把 <code>*.map</code> 单独上传到私有错误监控平台，静态站点剔除 <code>.map</code>，CDN 禁止 <code>.map</code> 直连；前端不存放任何服务端密钥，运行期配置只含非敏感信息；CI 加密钥泄露扫描与依赖漏洞扫描，发现即阻断发布。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>为什么 lockfile 是构建可复现的地基？<code>--frozen-lockfile</code> 在 CI 中起什么作用？</li>
+  <li>tree-shaking 为什么依赖 ESM？CommonJS 包会带来什么问题？</li>
+  <li>Monorepo 的增量构建缓存键应该包含哪些输入？漏了环境变量会怎样？</li>
+  <li>构建期配置与运行期配置的区别是什么？为什么密钥绝不能进 <code>VITE_*</code>？</li>
+  <li>如何在不泄露源码的前提下保留 sourcemap 的错误定位能力？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>工程体系建好后，用质量和观测守住它：<a href="./12-前端测试与质量门禁.html">12 前端测试与质量门禁</a> 把检查固化进 CI；<a href="./11-前端可观测性与错误追踪.html">11 前端可观测性与错误追踪</a> 管住线上；<a href="./08-前端性能优化与Core-Web-Vitals.html">08 性能优化</a> 用体积与指标预算约束产物。部署与运维配合见 <code>../运维部署安全等保其他/</code>。也可回 <a href="./00-前端架构师技能地图.html">技能地图</a>。</p>
+
+<footer>前端架构师学习手册 · 07/13 · 前端工程化与构建体系</footer>
+</div>
+</body>
+</html>

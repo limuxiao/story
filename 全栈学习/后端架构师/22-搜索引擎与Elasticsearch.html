@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>22 · 搜索引擎与 Elasticsearch｜后端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">BACKEND ARCHITECT · 22</span>
+  <h1>搜索引擎与 Elasticsearch</h1>
+  <p class="lead">商品只有 300 万条，MySQL 却因为 <code>LIKE '%降噪耳机%'</code> 把 CPU 打满；运营还要按类目、价格区间、品牌筛选，按销量和价格排序，做聚合统计，并高亮关键词。你给 <code>title</code> 加了索引，但前导 <code>%</code> 让 B+ 树完全失效。搜索不是“给数据库加个索引”，而是一套<strong>倒排索引、分词、相关性排序、近实时同步与分片集群</strong>组成的独立数据系统。架构师要能决定：什么时候该引入搜索引擎，怎么保证它和数据库最终一致，以及怎么不让一次深分页或一次错误 mapping 拖垮集群。</p>
+  <div class="pills">
+    <span class="pill pi">前置：05 数据库 / 08 消息队列 / 07 Redis</span>
+    <span class="pill pg">产出：能设计搜索索引、同步链路、分片容量与降级</span>
+    <span class="pill pa">关键词：倒排索引 · Mapping · BM25 · search_after · 近实时</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a>
+    <a href="#model">心智模型</a>
+    <a href="#walk">从零跑通</a>
+    <a href="#debug">失败现场</a>
+    <a href="#terms">名词对照</a>
+    <a href="#architect">架构师视角</a>
+    <a href="#exercise">练习</a>
+    <a href="#check">自检</a>
+    <a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>从「加个索引」到搜索集群</h4>
+  <p>商品搜索最初直接查 MySQL：<code>WHERE title LIKE '%手机%' AND status = 1 AND price BETWEEN 1000 AND 5000 ORDER BY sales DESC LIMIT 20</code>。商品 300 万条时，每次查询扫全表，数据库 CPU 居高不下，列表页 P99 超过 4 秒。团队第一反应是“给 title 加索引”，但 B+ 树索引对前导通配符 <code>%手机%</code> 无效；又尝试用 MySQL 全文索引，勉强能做英文分词，却满足不了中文同义词、拼音纠错、字段权重、聚合筛选、高亮和相关性排序。</p>
+  <p>于是引入 Elasticsearch。第一次上线又踩了新坑：没有显式 mapping，系统根据第一条商品数据自动把 <code>price</code> 映射成 text（后来改价格字符串排序，按字典序把 99 排在 1000 前面）；用同步双写更新 MySQL 和 ES，一次 MQ 超时导致价格长期不一致；运营导出报表调用 <code>from=100000</code> 触发深分页，coordinator 节点内存飙高；索引默认 5 分片 1 副本，结果 30GB 数据被切成 5 个过小分片，查询要广播到所有分片。</p>
+  <p>这些问题说明：搜索引擎有自己的数据模型、一致性语义和容量规律。架构师要理解它<strong>不是事务数据库，也不是实时数据库</strong>：它擅长全文检索、过滤、排序与聚合，但写入后默认约 1 秒才可搜，跨文档没有事务，数据需要从真相源（数据库）可靠同步过来。选型、建模、同步、分页与容量，一个都不能少。</p>
+</div>
+<div class="card">
+  <h4>学完这一章，你能做到什么</h4>
+  <ul>
+    <li>解释倒排索引、分词、Mapping、doc_values 与分段机制，知道 ES 为什么快、在哪些地方不可靠。</li>
+    <li>为一个商品搜索设计显式 Mapping、查询 DSL、过滤/聚合/高亮与排序，避开动态映射与深分页陷阱。</li>
+    <li>设计数据库到 ES 的可靠同步（Outbox/CDC + 幂等消费 + 对账 + 全量重建别名切换），并定义可接受的一致性窗口。</li>
+    <li>按数据量、副本、分片、JVM/页缓存估算集群容量，并能给出 ES、MySQL、Redis 之间的边界与降级方案。</li>
+  </ul>
+</div>
+
+<h2 id="model">二、心智模型：倒排索引是「按词找文档」</h2>
+<div class="model">
+  <p>传统数据库索引更像<strong>书店按书号/书名排列</strong>，你要找某本书很方便，但要找“所有讲分布式一致性的书”，只能一本本翻。倒排索引则像一本书后面的<strong>术语索引表</strong>：先通过分词器把文档切成词，再记录“每个词出现在哪些文档、什么位置、出现几次”。查“降噪 耳机”时，引擎直接拿到两个词的文档列表求交集，再按相关性打分排序，不需要扫描全表。</p>
+  <p>把 ES 的一个索引想成一本书，<strong>分片（shard）</strong>是把这本书拆成几册，每册都是一个独立 Lucene 索引；<strong>副本（replica）</strong>是同一册的拷贝，既能扛读，也能在节点故障时顶上。写入先到主分片，再复制到副本；查询时协调节点把请求广播到每个分片，合并结果。所以<strong>分片数不是越多越好</strong>：每个分片都有固定开销，查询要等最慢的分片，集群状态与恢复也会变慢。</p>
+  <pre>写入路径（近实时，不是实时）
+
+  MySQL 订单/商品库（真相源，强事务）
+       │  ① 同一事务写业务表 + outbox 事件
+       ▼
+  Outbox Relay / CDC(Debezium 读 binlog)
+       │  ② 至少一次投递，按文档 ID 保序
+       ▼
+  Kafka topic: product-changed（key = productId）
+       │
+       ▼
+  ES Sync Consumer（幂等，批量 bulk，失败重试/死信）
+       │  ③ index / update / delete（按 version 防旧覆盖）
+       ▼
+  ES 主分片 ───复制──▶ 副本分片
+       │  ④ 默认每 1s refresh 生成新 segment，写入后此时才可搜
+       ▼
+  查询：协调节点 → 各分片本地搜索 → 归并 TopN 排序/聚合
+     页缓存（OS page cache）加速 segment 读取；JVM heap 管对象与聚合，不缓存所有数据
+
+查询路径（按词找文档）
+
+  query: "降噪 耳机" ──分词──▶ [降噪, 耳机] ──▶ 倒排表
+  降噪: [doc1(pos0), doc7(pos3), ...]
+  耳机: [doc1(pos2), doc7(pos5), doc9(pos0), ...]
+  求交/打分(BM25) ──▶ 过滤(term/range, filter cache) ──▶ 排序/聚合 ──▶ Top20 + 高亮</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>文本 vs 精确值：text 与 keyword</h4><p><code>text</code> 会被分词，用于全文检索（title、description）；<code>keyword</code> 不分词，用于精确过滤、排序、聚合（status、category_id、品牌）。一个字段可以同时是两者（多字段 <code>title.keyword</code>），但不要所有字段都双份，浪费索引与磁盘。</p></div>
+  <div class="mini"><h4>query 与 filter：算不算相关性</h4><p><code>must</code>/<code>match</code> 参与相关性打分；<code>filter</code>（term、range）只判断真假、不算分，可以被缓存，适合状态、价格、类目、时间等结构化条件。过滤条件放进 filter，能显著降低打分开销。</p></div>
+  <div class="mini"><h4>近实时：refresh 与持久化是两件事</h4><p>写入先写 translog 并进内存 buffer；refresh 把 buffer 生成可搜索的 segment（默认 1s）；flush 才落盘并清理 translog。ES 默认是“近实时”，不是“写后立即可查”；对一致性要求强的写后读，回到数据库或明确使用 <code>refresh=wait_for</code>（代价高，不适合高写入）。</p></div>
+  <div class="mini"><h4>不是真相源：ES 可以重建</h4><p>ES 不做跨文档事务，副本复制是异步的，节点故障可能丢最近写入（取决于 translog 配置）。交易、库存等权威状态必须留在强一致数据库；ES 存的是可重建的检索视图，丢了可以从源头重放/重建。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<p>下面以“商品搜索”为例：显式 Mapping → 写入与查询 DSL → 深分页 → MySQL 可靠同步与别名重建 → 中文检索与同义词。命令用 Elasticsearch 8.x REST 风格，生产请加认证与 TLS。</p>
+
+<h3>3.1 先设计 Mapping：类型错了，后面全部返工</h3>
+<pre><code>PUT /products_v1
+{
+  "settings": {
+    "number_of_shards": 3,
+    "number_of_replicas": 1,
+    "refresh_interval": "1s"
+  },
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "id":          { "type": "long" },
+      "title":       { "type": "text", "analyzer": "ik_max_word", "search_analyzer": "ik_smart",
+                       "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } } },
+      "brand":       { "type": "keyword" },
+      "category_id": { "type": "keyword" },
+      "price":       { "type": "scaled_float", "scaling_factor": 100 },
+      "stock":       { "type": "integer" },
+      "status":      { "type": "keyword" },
+      "sales":       { "type": "long" },
+      "created_at":  { "type": "date", "format": "strict_date_optional_time||epoch_millis" }
+    }
+  }
+}</code></pre>
+<table>
+  <tr><th>字段 / 配置</th><th>这样设计的原因</th><th>错误设计的后果</th></tr>
+  <tr><td><code>"dynamic": "strict"</code></td><td>新字段必须显式加入 mapping，防止脏数据/临时字段造成 mapping 爆炸</td><td>动态映射把 <code>specs.color</code>、<code>attrs.xxx</code> 展开成数百字段，集群状态膨胀、写入报错难查</td></tr>
+  <tr><td><code>title</code> text + <code>ik_max_word</code> / 查询 <code>ik_smart</code></td><td>写入时细粒度切词提高召回，查询时少切提高精度（需安装 IK 分词插件；没有插件可用 smartcn 或标准分词 + 自定义词典）</td><td>用 standard 分词中文会按单字切，相关性差、召回怪；用 text 做精确过滤匹配不到或打分干扰</td></tr>
+  <tr><td><code>brand</code> / <code>category_id</code> / <code>status</code> 用 keyword</td><td>用于 term 过滤、排序、聚合，要求整体精确匹配</td><td>用 text 后聚合会按词拆开；<code>term</code> 查询大小写/分词不一致导致查不到</td></tr>
+  <tr><td><code>price</code> 用 scaled_float（或 integer 分）</td><td>金额用定点缩放，避免浮点误差；更适合范围过滤与排序</td><td>字符串类型按字典序排序（“99” &gt; “1000”）；float 出现 19.99 变 19.989999</td></tr>
+  <tr><td>3 主分片 1 副本</td><td>小索引不要照搬默认 5 分片；分片大小通常控制在 10~30GB 量级，结合实际压测</td><td>数据 20GB 却 5 分片每片 4GB，查询广播到 5 个分片，固定开销大；分片过大又恢复慢</td></tr>
+</table>
+
+<h3>3.2 写入与查询：把过滤、全文、排序、聚合写对</h3>
+<pre><code># 写入一条商品（生产用 _bulk 批量，避免逐条 HTTP 往返；_id 用业务主键保证幂等）
+PUT /products_v1/_doc/10086?refresh=wait_for
+{
+  "id": 10086,
+  "title": "主动降噪无线蓝牙耳机 长续航",
+  "brand": "ACME",
+  "category_id": "audio",
+  "price": 499.00,
+  "stock": 120,
+  "status": "ON_SALE",
+  "sales": 8732,
+  "created_at": "2026-03-01T10:00:00Z"
+}
+
+# 查询：全文 must 打分 + 结构化 filter 不算分 + 排序 + 高亮 + 聚合
+POST /products_v1/_search
+{
+  "track_total_hits": true,
+  "query": {
+    "bool": {
+      "must": [
+        { "multi_match": {
+            "query": "降噪 耳机",
+            "fields": ["title^3", "brand^2"],
+            "type": "best_fields",
+            "operator": "and"
+        } }
+      ],
+      "filter": [
+        { "term":  { "status": "ON_SALE" } },
+        { "term":  { "category_id": "audio" } },
+        { "range": { "price": { "gte": 100, "lte": 1000 } } },
+        { "range": { "stock": { "gt": 0 } } }
+      ]
+    }
+  },
+  "sort": [
+    { "_score": "desc" },
+    { "sales": "desc" },
+    { "id": "asc" }
+  ],
+  "from": 0,
+  "size": 20,
+  "highlight": { "fields": { "title": {} } },
+  "aggs": {
+    "by_brand": { "terms": { "field": "brand", "size": 20 } },
+    "price_stats": { "stats": { "field": "price" } }
+  }
+}</code></pre>
+<table>
+  <tr><th>片段</th><th>作用</th><th>注意点</th></tr>
+  <tr><td><code>multi_match</code> + <code>title^3</code></td><td>在多个字段上检索，标题权重更高；<code>operator: and</code> 要求所有词都出现，减少无关结果</td><td>权重、分词器与 <code>minimum_should_match</code> 要用真实搜索日志调参；不要只凭感觉设 boost</td></tr>
+  <tr><td><code>filter</code></td><td>状态/类目/价格/库存过滤，不算分且可缓存，性能好</td><td>把结构化条件放 must 会参与打分且难缓存；对 keyword 字段用 term，不要用 match</td></tr>
+  <tr><td><code>sort</code> 带 <code>id</code></td><td>分页排序必须有唯一 tie-breaker，否则同销量商品翻页可能重复或漏掉</td><td>排序字段需要 doc_values（keyword/numeric/date 默认开启），text 不能直接排序</td></tr>
+  <tr><td><code>track_total_hits: true</code></td><td>精确返回总命中数</td><td>高基数查询精确计数有开销；若只需“约 1 万+”，可设阈值或默认 10000</td></tr>
+  <tr><td><code>aggs</code></td><td>品牌 facet、价格统计，用于筛选栏</td><td>text 字段无法直接 terms 聚合，必须用 keyword；高基数字段聚合会占内存/CPU</td></tr>
+</table>
+
+<h3>3.3 深分页：为什么不能一直 <code>from + size</code></h3>
+<p>搜索引擎的 <code>from=100000&amp;size=20</code> 不是“从第 10 万条开始取 20 条”，而是每个分片都要找出前 100020 条，由协调节点归并后丢掉前 100000 条。翻页越深，CPU、内存与网络开销线性增长，ES 默认 <code>index.max_result_window=10000</code> 正是为了防止这种查询拖垮节点。正确做法：</p>
+<pre><code># 推荐：PIT（时间点快照）+ search_after，适合无限下拉/翻页，排序必须稳定唯一
+POST /products_v1/_pit?keep_alive=1m
+# 返回 { "id": "46ToAwMDaWR..." }
+
+POST /_search
+{
+  "size": 20,
+  "pit": { "id": "46ToAwMDaWR...", "keep_alive": "1m" },
+  "sort": [ { "sales": "desc" }, { "id": "asc" } ],
+  "search_after": [ 8732, 10086 ],
+  "query": { "term": { "category_id": "audio" } }
+}
+
+# 导出/离线任务：scroll 适合大批量快照导出，不适合实时翻页；结束后要清理
+POST /products_v1/_search?scroll=2m
+{ "size": 1000, "sort": [ "_doc" ] }</code></pre>
+<table>
+  <tr><th>方式</th><th>适用</th><th>代价</th><th>不要用在</th></tr>
+  <tr><td><code>from + size</code></td><td>前几页、结果集小</td><td>翻页越深开销越大；受 max_result_window 限制</td><td>任意深度翻页、导出全量</td></tr>
+  <tr><td>PIT + <code>search_after</code></td><td>用户翻页/无限滚动，需要相对一致快照</td><td>不能跳到任意页；需要维护 PIT 与上一页 sort 值</td><td>需要“跳到第 500 页”的场景（产品上应改为筛选/导出）</td></tr>
+  <tr><td>scroll</td><td>后台批量导出/重建/对账</td><td>占用搜索上下文与资源，快照非实时，需超时关闭</td><td>在线用户每次翻页</td></tr>
+</table>
+
+<h3>3.4 可靠同步：MySQL 是真相源，ES 是可重建视图</h3>
+<p>最危险的做法是业务代码里“先写 MySQL 再写 ES”或双向双写：网络超时、进程崩溃、重试顺序错乱都会让两边长期不一致。可靠方案与手册 10 的 Outbox 一致：</p>
+<pre><code>-- 1) MySQL 业务事务内同时写商品与 outbox（同一本地事务）
+UPDATE t_product SET price = #{price}, status = #{status}, version = version + 1
+ WHERE id = #{id};
+INSERT INTO t_outbox(biz_key, event_type, payload, status, next_retry_at)
+VALUES (CONCAT('product:', #{id}, ':v', #{newVersion}), 'PRODUCT_CHANGED', #{payloadJson}, 0, NOW());
+
+-- 2) Relay 扫描 outbox 投递 Kafka（key = productId，保证同一商品变更分区内有序）
+-- 3) ES 消费者幂等 upsert，按外部版本号拒绝旧事件，批量 bulk，失败重试与死信
+-- 4) 定时对账：按更新时间增量比对 / 定期全量重建，发现差异自动补偿</code></pre>
+<pre><code># 别名切换：重建期间不影响线上查询
+# 1) 新建 products_v2（新 mapping/新分片），全量灌入并追平增量（双写/回放 outbox 区间）
+# 2) 校验文档数、抽样字段与查询结果一致
+# 3) 原子切换别名，旧索引保留一段时间用于快速回滚
+POST /_aliases
+{
+  "actions": [
+    { "remove": { "index": "products_v1", "alias": "products" } },
+    { "add":    { "index": "products_v2", "alias": "products" } }
+  ]
+}
+
+# 生产批量写入：不使用逐条 refresh=wait_for；失败项逐条检查并重试/进死信
+POST /_bulk?refresh=false
+{"index":{"_index":"products_v1","_id":"10086"}}
+{"id":10086,"title":"主动降噪无线蓝牙耳机 长续航","brand":"ACME","category_id":"audio","price":499.00,"stock":120,"status":"ON_SALE","sales":8732,"created_at":"2026-03-01T10:00:00Z"}
+{"delete":{"_index":"products_v1","_id":"10087"}}</code></pre>
+<table>
+  <tr><th>同步方式</th><th>可靠性</th><th>延迟</th><th>适用</th><th>主要风险</th></tr>
+  <tr><td>业务代码双写</td><td>低：任一步失败就不一致</td><td>低</td><td>不建议用于价格/库存等关键字段</td><td>无法原子提交、重试乱序、漏同步</td></tr>
+  <tr><td>定时扫表全量/增量</td><td>中：实现简单，但扫描与延迟难控</td><td>分钟~小时级</td><td>小表、低频变更、兜底对账</td><td>扫大表影响业务库；无法捕获删除；时间字段漏变更</td></tr>
+  <tr><td>Outbox + MQ</td><td>高：与业务事务一致，可重放</td><td>秒级</td><td>大多数 Java/MySQL 业务系统</td><td>需要维护 Relay、消息版本与消费幂等</td></tr>
+  <tr><td>CDC（binlog → Kafka）</td><td>高：侵入业务少，能捕获删除</td><td>秒级</td><td>多语言、多下游、已有数据平台</td><td>DDL/schema 演进、binlog 权限、消息顺序与 exactly-once 处理</td></tr>
+</table>
+<p>一致性窗口要在产品上明确：商品改价后 1~3 秒搜索列表才更新是否可接受？如果用户下单必须看到最新价，<strong>下单校验回 MySQL 读权威价格与库存</strong>，不要信任 ES 里的价格快照；ES 只负责发现和展示。删除商品要发送删除事件，不要只依赖“按状态过滤”导致索引无限增长。更新消费者的幂等键可以用 <code>productId + version</code>，或使用 ES 的 <code>external_gte</code> 版本类型，防止旧消息覆盖新值；但不要假设 Kafka 全局严格有序，分区 key 才能保证同一文档变更顺序。</p>
+
+<h3>3.5 中文检索与相关性：召回、精度、体验的平衡</h3>
+<table>
+  <tr><th>问题</th><th>做法</th><th>权衡</th></tr>
+  <tr><td>中文分词不一致</td><td>写入 <code>ik_max_word</code>（细粒度、提高召回），搜索 <code>ik_smart</code>（粗粒度、提高精度）；自定义业务词典（品牌、型号）</td><td>词典需持续维护；分词插件版本要与 ES 严格匹配</td></tr>
+  <tr><td>同义词/错别字</td><td>同义词文件（“蓝牙耳机, 无线耳机, TWS”）；拼写纠错用 suggest/term suggester，配合业务词表</td><td>同义词膨胀会增加召回噪声和索引大小；同义词更新可能需要重建索引</td></tr>
+  <tr><td>相关性排序</td><td>BM25 + 字段 boost + 业务加权（销量/评分/库存）用 <code>function_score</code>；A/B 测试</td><td>权重拍脑袋会破坏搜索质量；不要把业务字段全塞进文本打分</td></tr>
+  <tr><td>筛选与排序</td><td>结构化条件用 filter；排序字段用 keyword/numeric，带唯一 tie-breaker</td><td>高基数排序会占用内存；深度排序/分页仍要限制</td></tr>
+  <tr><td>多租户</td><td>小租户共享索引 + 强制 <code>tenant_id</code> filter；超大租户独立索引或 routing；服务端注入租户条件</td><td>共享索引可能相互影响查询性能；独立索引分片过多；必须测试跨租户数据隔离</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：mapping 自动把价格变成字符串，排序结果全乱</h4>
+  <p><span class="stage">现象</span>搜索页按“价格从低到高”排序，结果 199 元排在 1999 元后面，10000 元排在最前；部分商品批量同步报 <code>mapper_parsing_exception</code>，同步任务卡住。</p>
+  <p><span class="stage">原因</span>建索引时没有显式 Mapping，第一条样例数据里 <code>price</code> 是字符串 <code>"499.00"</code>，ES 动态映射成了 text + keyword；后来另一批数据把 <code>price</code> 写成数字 <code>499.0</code>，类型冲突解析失败；而字符串排序按字典序比较，出现“199 &lt; 1999 &lt; 20”的混乱。还有临时字段 <code>attrs_xxx</code> 被动态映射成上百个字段，导致索引膨胀。</p>
+  <p><span class="stage">修复</span>停用动态映射，显式定义 <code>dynamic: strict</code> 与字段类型（价格用 <code>scaled_float</code>/整数分）；新建 <code>products_v2</code> 索引并全量重灌，通过别名原子切换，校验排序与聚合结果；同步任务记录失败文档并告警，修复后重放。以后所有 mapping 变更必须走评审 + 新索引 + 别名切换，不能在生产直接改字段类型（Lucene 不支持原地改类型）。</p>
+</div>
+
+<div class="debug">
+  <h4>现场二：数据库价格改了 3 天，搜索页还是旧价</h4>
+  <p><span class="stage">现象</span>运营在后台批量调价后，用户搜索页仍显示旧价，部分用户按旧价加购后结算价变高而投诉。排查发现 MySQL 已是新价，ES 中大量商品仍停留在三天前的文档。</p>
+  <p><span class="stage">原因</span>同步服务在写 MySQL 后调用 ES 双写，一次 ES 集群重启期间批量更新失败，代码 catch 异常只打了日志没有重试；后续也没有对账任务。另有一个直接改库的运营脚本不走同步服务，永远无法同步到 ES。</p>
+  <p><span class="stage">修复</span>改为 Outbox/CDC 驱动同步，消息持久化 + 消费幂等 + 失败重试与死信；增加增量对账与定时全量校验（比对更新时间、版本号与文档数），发现差异自动重放；禁止业务绕过服务直接改核心库（权限与审计）；搜索展示加“价格以结算页为准”，下单时回源校验；对同步延迟（Lag）和失败堆积设告警。若需要快速修正，可触发部分/全量重建并切别名。</p>
+</div>
+
+<div class="debug">
+  <h4>现场三：一个导出请求触发深分页，搜索集群内存告警</h4>
+  <p><span class="stage">现象</span>运营需要导出“全部在售商品”，前端列表支持直接跳到最后一页；某次运营把 <code>size</code> 设成 1000、<code>from</code> 翻到 10 万，接口报错；开发临时把 <code>index.max_result_window</code> 调到 100 万，结果整个搜索集群 GC 升高、搜索 P99 从 80ms 涨到 2s，其他业务受影响。</p>
+  <p><span class="stage">原因</span>深分页会让每个分片构造 <code>from+size</code> 条候选并传给协调节点归并，内存随深度增长；把窗口调大只是绕开保护，没有改变算法复杂度。导出需求本来不应走实时分页。</p>
+  <p><span class="stage">修复</span>恢复 <code>max_result_window</code> 默认限制（产品上限制最大可翻页数，引导用户用筛选缩小范围）；前台翻页改用 PIT + <code>search_after</code>；全量导出改为异步任务，使用 scroll 或快照/PIT 批量拉取写文件，加限流与资源隔离（独立导出队列/只读副本或离线数据平台），完成后通知下载。对高成本查询设置超时与监控，避免个别请求拖垮共享集群。</p>
+</div>
+
+<h2 id="terms">五、名词对照：它到底解决什么问题</h2>
+<table>
+  <tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+  <tr><td><span class="term">倒排索引</span></td><td>全文模糊查询全表扫描，数据量大就慢到不可用</td><td>按词语/关键词检索文档并排序</td><td>以为它等于 B+ 树索引；它按词到文档，不擅长事务与频繁更新</td></tr>
+  <tr><td><span class="term">分词器 Analyzer</span></td><td>中文被按单字切或整句当一个词，查不到或乱召回</td><td>写入细切、查询粗切，业务词典与同义词</td><td>写入与查询用不同词典却不验证；以为改分词器不用重建索引</td></tr>
+  <tr><td><span class="term">Mapping</span></td><td>字段类型靠猜，排序/聚合/写入随时翻车</td><td>每个索引创建前显式定义并严格限制动态字段</td><td>生产直接改已有字段类型；用 text 做过滤聚合</td></tr>
+  <tr><td><span class="term">BM25</span></td><td>只按“出现次数”排序，短标题被长文本淹没，结果质量差</td><td>全文相关性打分，再叠加业务权重</td><td>以为分数可跨查询比较；把 boost 当业务排序万能药</td></tr>
+  <tr><td><span class="term">query / filter</span></td><td>所有条件都打分，性能差且缓存失效</td><td>全文 relevance 用 query，结构化筛选放 filter</td><td>对 keyword 用 match 做精确查询；把 range 放 must</td></tr>
+  <tr><td><span class="term">doc_values</span></td><td>排序、聚合时临时反查文档，慢且吃内存</td><td>keyword/numeric/date 默认开启，用于排序聚合</td><td>以为 text 能排序/聚合；所有字段都开 doc_values 浪费磁盘</td></tr>
+  <tr><td><span class="term">refresh / flush / translog</span></td><td>以为写完立刻可查，或担心数据只存在内存</td><td>理解近实时可见性与持久化机制</td><td>把 refresh 当落盘；生产逐条 refresh 导致 segment 过多、性能骤降</td></tr>
+  <tr><td><span class="term">segment merge</span></td><td>只关注写入不关注合并，磁盘/CPU 在后台突然飙升</td><td>批量导入时关闭 refresh/副本，导入后恢复；监控 merge</td><td>把写入慢都归咎于 JVM；忽略 merge 的 I/O 与 CPU 开销</td></tr>
+  <tr><td><span class="term">分片 / 副本</span></td><td>分片过多导致查询广播与集群状态膨胀；副本不足导致节点故障丢服务</td><td>按数据量与节点数规划主分片与副本，副本提供读扩展与高可用</td><td>分片数建好后不能随意改，只能 split/shrink/reindex；以为分片越多越快</td></tr>
+  <tr><td><span class="term">别名 Alias</span></td><td>重建索引或改 mapping 时必须停服改代码</td><td>所有读写走别名，重建完成后原子切换并可快速回滚</td><td>以为别名能改字段类型；写入需要指向单索引或配置 is_write_index</td></tr>
+  <tr><td><span class="term">search_after / PIT / scroll</span></td><td>深分页拖垮协调节点，或翻页重复/漏数据</td><td>PIT+search_after 在线翻页；scroll 离线导出</td><td>用 search_after 跳页；忘记 PIT 续期/scroll 清理</td></tr>
+  <tr><td><span class="term">近实时同步</span></td><td>把 ES 当强一致事务库，出现资金/库存错误</td><td>数据库为准，ES 做可重建搜索视图，定义延迟 SLA 与对账</td><td>以为 MQ 消费成功就永远一致；忽略删除与全量重建</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：什么时候需要 ES，怎么算容量</h2>
+<h3>6.1 存储/检索选型：不是所有查询都交给 ES</h3>
+<table>
+  <tr><th>需求</th><th>优先选择</th><th>原因</th></tr>
+  <tr><td>按主键/精确条件查单条或少量记录、事务写入</td><td>MySQL/PostgreSQL 等关系库</td><td>强一致、事务、成熟生态；B+ 树对等值与范围很快</td></tr>
+  <tr><td>高并发热点字段读取、计数、简单排行榜、分布式锁</td><td>Redis</td><td>内存 O(1)/ZSET 等，低延迟；但容量与持久化不是主存储</td></tr>
+  <tr><td>全文检索、中文分词、模糊匹配、多维筛选、相关性、聚合 facet</td><td>Elasticsearch / OpenSearch 等</td><td>倒排索引与分布式聚合是专长；能接受近实时与最终一致</td></tr>
+  <tr><td>亿级明细分析、实时大屏、多维 OLAP</td><td>ClickHouse / Doris / StarRocks / 数据仓库</td><td>列式存储 + 向量化，适合大批量聚合扫描；ES 聚合不是万能 OLAP</td></tr>
+  <tr><td>语义相似/向量检索</td><td>向量数据库或 ES/OpenSearch 的向量字段</td><td>视规模与过滤需求选择；不一定要独立系统</td></tr>
+</table>
+<p>如果数据只有几万条、查询是简单等值/前缀、更新实时性要求强，给 MySQL 建合适索引或使用前缀匹配/全文索引往往比引入 ES 集群更省成本。若搜索是核心体验（电商、内容、知识库）且查询模式复杂，ES 才值得成为独立组件，并配套同步、监控、重建与降级。</p>
+
+<h3>6.2 容量估算：分片、磁盘、堆与页缓存</h3>
+<pre>假设：
+  商品文档 1,000 万条，原始 JSON 平均 1.5KB → 原始约 15GB
+  ES 存储（倒排索引 + doc_values + _source + segment 余量）按原始 1.6 倍 ≈ 24GB（主分片合计）
+  1 副本 → 总磁盘 ≈ 48GB；按 70% 水位预留 → 需要 ≥ 69GB 磁盘
+  分片：3 主分片（每片约 8GB）+ 1 副本；每节点可放多分片，但同一分片主副不共节点
+  节点：3 个数据节点（跨 3 个可用区，每节点 16GB RAM / 200GB SSD）
+    JVM heap ≤ 50% 内存且不超过约 31GB（压缩指针）→ 8GB heap，剩余给 OS page cache
+    page cache 用于读 segment，heap 用于聚合/查询对象/集群管理；不要把全部内存都给 JVM
+  查询：假设峰值 500 QPS，P99 目标 150ms；用真实数据压测调分片与缓存
+  写入：每日变更 200 万次，每次约 2KB → 4GB/天；bulk 批量 + 副本同步
+  日志/监控/快照另留磁盘；快照存对象存储（snapshot repository），不要只靠副本当备份</pre>
+<table>
+  <tr><th>决策点</th><th>原则</th><th>说明</th></tr>
+  <tr><td>主分片数</td><td>按“单分片 10~30GB、节点数与增长”估算，宁少勿多；创建后不能原地改</td><td>单分片过大恢复慢、查询靠单分片；过小则固定开销与广播成本高。可用 split/shrink/reindex 调整</td></tr>
+  <tr><td>副本数</td><td>生产至少 1 副本且跨可用区/节点；副本能扛读与故障切换</td><td>副本不是备份：误删/错误 mapping 会同步复制；备份用 snapshot 到独立对象存储</td></tr>
+  <tr><td>JVM 与内存</td><td>heap 不超过物理内存一半、不超过约 31GB；留足 page cache</td><td>heap 越大 GC 停顿越不可控；大聚合/深分页容易 OOM，需限制与监控</td></tr>
+  <tr><td>批量导入</td><td>大批量重建时临时调大 refresh_interval 或关闭 refresh、副本设为 0，完成后恢复并校验</td><td>减少 segment 与复制开销；切换前务必恢复副本与 refresh，避免线上无冗余</td></tr>
+  <tr><td>冷热/生命周期</td><td>热数据 SSD 高配节点，温/冷数据降配，过期日志/历史数据用 ILM 删除或归档</td><td>成本大头是内存与 SSD；保留策略要符合合规与业务查询需求</td></tr>
+  <tr><td>快照与恢复</td><td>定期 snapshot 到对象存储并做恢复演练；跨集群容灾需评估</td><td>快照是索引级恢复手段，RPO 取决于快照频率与 translog；核心数据以 MySQL 为准重建</td></tr>
+</table>
+
+<h3>6.3 一致性与降级：搜索挂了，业务怎么办</h3>
+<ul>
+  <li><strong>一致性契约写清楚</strong>：允许搜索延迟 1~3 秒；下单/支付/库存扣减必须查数据库或 Redis 权威数据，不能直接用 ES 结果。写后读场景（商家改完价立刻预览）可查数据库或使用 <code>refresh=wait_for</code>/版本过滤，但只用于低流量场景。</li>
+  <li><strong>搜索降级</strong>：ES 不可用时，列表页降级到数据库按类目/前缀精确查询或缓存的热门商品；搜索框提示“搜索暂不可用，请浏览分类”。要有降级开关与告警，避免把数据库也一起拖垮。</li>
+  <li><strong>多租户与权限</strong>：租户过滤字段由服务端强制注入，防止客户端传参越权；敏感字段不进索引或只存脱敏值；开启认证、TLS、角色最小权限；审计高风险查询与导出。</li>
+  <li><strong>索引生命周期</strong>：按时间/业务滚动索引并用别名切换；删除数据要有删除事件与定期清理；监控未分配分片、JVM、GC、磁盘水位、查询拒绝、写入拒绝、集群颜色与快照状态。</li>
+</ul>
+
+<h3>6.4 四个反模式</h3>
+<ul>
+  <li><strong>把 ES 当主数据库</strong>：用它做库存扣减、资金事务或唯一约束，最终因近实时、无跨文档事务、版本冲突出现超卖与脏数据。</li>
+  <li><strong>双写不做补偿</strong>：在业务代码里同时写 MySQL 与 ES，还认为“加个 try-catch 就够了”；一旦失败就长期不一致。</li>
+  <li><strong>动态映射 + 任意字段入库</strong>：URL 参数、扩展 JSON 直接写入，字段数爆炸、类型冲突、磁盘与集群状态失控。</li>
+  <li><strong>无限深分页与全量聚合</strong>：<code>from</code> 很大或在高基数字段上做巨量 terms 聚合，拖慢甚至打挂共享集群；应限制、异步化或迁到 OLAP。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise">
+  <strong>题 1｜为内容平台设计搜索</strong>
+  <p>一个知识社区有 2,000 万篇文章，需要支持标题/正文全文检索、按作者/标签/发布时间筛选、按热度或时间排序、按标签聚合、关键词高亮。请给出 Mapping 关键设计、查询思路和深分页方案。</p>
+</div>
+<div class="answer">
+  <strong>参考答案：</strong>
+  <p>Mapping：<code>title</code> text（ik_max_word 写入/ik_smart 查询，带 keyword 子字段用于精确匹配）、<code>content</code> text（可只索引不存储原文，<code>_source</code> 按需关闭或存摘要以省空间）、<code>author_id</code>/<code>tags</code>/<code>status</code>/<code>tenant_id</code> 用 keyword（tags 可 multi-value）、<code>publish_time</code> date、<code>heat</code> long、<code>id</code> long；设置 <code>dynamic: strict</code>。查询：bool.must 里对 title^3/content 做 multi_match，filter 里放 status/tenant_id/author_id/tags/时间范围，排序按 heat 或 publish_time 加 <code>id</code> 作为 tie-breaker；高亮 title/content；标签聚合用 terms on tags（注意高基数/大结果集限制 size）。深分页用 PIT + search_after；后台导出用 scroll 或离线任务，限制单次结果窗口。发布/编辑通过 Outbox/CDC 同步，权限过滤字段服务端强制注入租户/可见性条件，防止越权检索。</p>
+</div>
+
+<div class="exercise">
+  <strong>题 2｜同步延迟与一致性</strong>
+  <p>商品改价后搜索页需要 3 秒内更新；下单必须按最新价格结算。现有方案是业务代码更新 MySQL 后同步调用 ES。请指出风险并设计替代方案，说明失败恢复与如何验证一致性。</p>
+</div>
+<div class="answer">
+  <strong>参考答案：</strong>
+  <p>风险：双写非原子，ES 超时/重启/网络抖动会造成价格不同步；重试可能乱序，旧价格覆盖新价格；业务代码耦合搜索可用性；直接改库绕过同步。替代：MySQL 事务内写业务 + outbox（或 CDC 捕获 binlog）→ Kafka（key=productId 保证分区内有序）→ 幂等消费者 bulk 写入 ES（带版本号/external_gte 防旧覆盖）→ 失败重试 + 死信 + 告警。下单时从 MySQL/缓存读取权威价格与库存，绝不以 ES 价格为准。失败恢复：消费 Lag 监控、死信重放、按更新时间增量对账、定期全量比对/重建并通过别名切换。验证：对账任务比较 MySQL 与 ES 的文档数、版本号、抽样价格；合成监控检查改价到可搜的端到端延迟（目标 ≤3s）；故障演练（停 ES、消费者重启、重复消息、乱序消息）验证不丢不乱。</p>
+</div>
+
+<div class="exercise">
+  <strong>题 3｜容量规划</strong>
+  <p>订单日志需要支持按订单号/用户/错误关键词检索，保留 30 天，原始 JSON 约 2KB/条，峰值 2,000 条/秒，平均 1,000 条/秒。请估算 ES 数据量与分片规模，并说明是否需要 ES。</p>
+</div>
+<div class="answer">
+  <strong>参考答案：</strong>
+  <p>数据量：日均 1,000×86,400 ≈ 8,640 万条，原始约 172.8GB/天；ES 索引与 _source 合计按原始 1.5~1.8 倍估约 260~310GB/天；30 天保留约 7.8~9.3TB 主数据；1 副本约 16~19TB，加 70% 水位需约 23~27TB 磁盘。分片按 10~30GB/片：每天一个按时间滚动索引（如 300GB/天需约 12~20 主分片/天，或每个索引 6~10 主分片 + 2 副本按需），配合 ILM 冷热分层与 30 天删除；节点数与内存按总量和查询并发压测确定，heap ≤ 31GB、留 page cache，日志场景可关闭不需要的 doc_values/_source 字段（按检索需求取舍）。是否需要 ES：若需求是全文检索 + 按订单/用户过滤 + 关键词高亮，ES 合理；若只是按订单号精确查询或简单 SQL 统计，用 MySQL 分表/ClickHouse 更合适。日志量巨大且查询以精确过滤为主时，也可评估 ClickHouse/对象存储方案，并用 ILM/分片控制成本。</p>
+</div>
+
+<h2 id="check">八、自检：你能用自己的话解释吗</h2>
+<ul>
+  <li>倒排索引和 B+ 树索引分别适合什么查询？为什么 <code>LIKE '%xx%'</code> 用不上 B+ 树索引？</li>
+  <li>ES 的写入什么时候可搜？refresh、flush、translog 分别做什么？为什么不能把 ES 当成强一致主库？</li>
+  <li><code>text</code> 与 <code>keyword</code> 的区别是什么？为什么排序、聚合、过滤常用 keyword，而全文检索用 text？</li>
+  <li>为什么深分页 <code>from=100000</code> 会拖垮集群？PIT + search_after 和 scroll 各用在什么场景？</li>
+  <li>如何从 MySQL 可靠同步到 ES？如果 MQ 重复投递、乱序或消费者挂了，怎么保证最终一致并验证？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>搜索索引只是数据链路的一种下游。接下来读 <a href="./23-数据工程与实时计算.html">23 数据工程与实时计算</a>，看更大规模的 CDC、Flink、数仓分层与口径治理；读 <a href="./05-数据库与SQL优化.html">05 数据库与 SQL 优化</a> 对比 B+ 树与事务模型；读 <a href="./08-消息队列.html">08 消息队列</a> 和 <a href="./10-分布式系统与一致性.html">10 分布式系统与一致性</a> 补可靠同步与幂等；读 <a href="./16-可观测性与性能调优.html">16 可观测性与性能调优</a> 把搜索延迟、同步 Lag 与集群指标纳入监控。最后回 <a href="./00-后端架构师技能地图.html">技能地图</a> 对照学习路线。</p>
+
+<footer>后端架构师学习手册 · 22/25 · 搜索引擎与 Elasticsearch</footer>
+</div>
+</body>
+</html>

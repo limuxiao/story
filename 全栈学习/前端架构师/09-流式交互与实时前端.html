@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>09 · 流式交互与实时前端｜前端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">FRONTEND ARCHITECT · 09</span>
+  <h1>流式交互与实时前端</h1>
+  <p class="lead">AI 问答要一个字一个字往外蹦，进度条要实时推进，多人协作要看到别人光标，行情要秒级刷新。选错协议（用轮询扛流式、用 WebSocket 做单向推送）、流式渲染每 token 重渲染整页、断线后消息重复或丢失、用户点了「停止」服务端还在烧钱——这些都不是「调个 API」能解决的。这一章把<strong>协议选型、增量渲染、重连去重、取消与多实例</strong>讲清楚，并与后端 <code>11-SSE与WebSocket</code> 对齐。</p>
+  <div class="pills">
+    <span class="pill pi">前置：01 JS/TS · 04/05 框架 · 后端 11 SSE/WebSocket</span>
+    <span class="pill pg">产出：能设计可靠、高性能的流式与实时前端</span>
+    <span class="pill pa">关键词：SSE · WebSocket · 增量渲染 · 重连去重 · Abort</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>一个「能跑但很脆弱」的 AI 问答</h4>
+  <p>团队用 <code>setInterval</code> 每 500ms 轮询一次接口拿完整回答，用户等 20 秒才看到结果；改成 SSE 后，每来一个 token 就 <code>setMessages([...messages, token])</code>，20 条对话时打字明显卡顿；用户点「停止生成」只是前端不再显示，服务端仍在消耗模型额度；Nginx 默认 60s 断开空闲连接，长回答到一半断掉，重连后又从头生成一遍，内容重复；多实例部署下刷新一次落到了另一台机器，进度就没了。</p>
+  <p>这一章给出一套从协议到渲染到可靠性的完整设计。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>按数据方向与频率在 SSE、WebSocket、短轮询、长轮询之间做正确选型。</li>
+  <li>用增量渲染与 rAF 批处理实现流畅的流式输出，避免每 token 全树重渲染。</li>
+  <li>设计断线重连、事件 ID 去重、心跳、可恢复游标（Last-Event-ID）与幂等。</li>
+  <li>正确实现用户取消（AbortController + 服务端协作），并与多实例广播、网关超时配合。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：SSE 是「单向广播电台」，WebSocket 是「对讲机」</h2>
+<div class="model">
+  <p>把 SSE 想成<strong>单向广播电台</strong>：服务端持续播，客户端只听，天然走 HTTP、自带断线重连与事件 ID，最适合 AI 流式输出、进度推送、通知、行情（服务端→客户端）。把 WebSocket 想成<strong>双向对讲机</strong>：双方随时说，适合 IM、协同编辑、实时游戏（双向高频）。轮询则是「每隔一会儿打电话问一句」，简单但延迟与请求浪费大。选型的第一个问题是：<strong>数据主要往哪个方向流、要不要双向、允许多大延迟</strong>。</p>
+  <pre>流式问答端到端链路（SSE）
+
+  用户提问 ──POST /api/chat (带 sessionId, messageId, AbortSignal)──▶ 后端
+                                                                      │
+                                                         启动模型流式生成
+                                                                      │
+  客户端 EventSource / fetch-stream ◀── SSE: event: delta / done ────┘
+        │  text/event-stream，逐块到达
+        ├─ 增量拼接到当前消息缓冲(ref)
+        ├─ requestAnimationFrame 合并刷新（每帧最多一次 setState）
+        ├─ 记录最后 event id / 序号，断线重连带 Last-Event-ID 续传
+        └─ 用户点停止 → AbortController.abort() → 服务端感知断开停止生成
+
+  多实例：Redis Pub/Sub 或消息总线广播流片段，保证刷新落到任一实例都能续上；
+  网关：禁用响应缓冲(proxy_buffering off)，设置足够读超时，定期心跳注释行保活。</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>选型速记</h4><p>服务端单向推 → SSE；双向高频 → WebSocket；低频且能容忍延迟 → 短轮询；兼容老环境或简单进度 → 长轮询。AI 流式输出默认 SSE。</p></div>
+  <div class="mini"><h4>流式 ≠ 一次性 setMessages</h4><p>把高频 token 累积在 ref，用 rAF/throttle 合并更新，且只让「当前这条消息」的叶子组件重渲染（配合 08 的性能手段）。</p></div>
+  <div class="mini"><h4>重连要能续，不能从头</h4><p>每个事件带自增 id 或序号，客户端重连带 <code>Last-Event-ID</code>；服务端按 sessionId+序号恢复或从检查点续发，配合幂等避免重复展示。</p></div>
+  <div class="mini"><h4>取消要前后端协作</h4><p>前端 abort 只断开连接；服务端必须监听连接关闭或取消信号，主动停止模型调用，否则照样烧 token。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.1 用 fetch 读 SSE 流（可中止、可带鉴权头）</h3>
+<pre><code>// 原生 EventSource 不能自定义请求头；需要 Bearer/POST 时用 fetch + ReadableStream
+async function streamChat(
+  body: { sessionId: string; messageId: string; question: string },
+  onDelta: (text: string) =&gt; void,
+  signal?: AbortSignal,
+) {
+  const res = await fetch('/api/chat/stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok || !res.body) throw new Error(`stream failed: ${res.status}`);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    // SSE 以空行分隔事件，需处理跨 chunk 的半包
+    const parts = buffer.split('\n\n');
+    buffer = parts.pop() ?? '';
+    for (const part of parts) {
+      const dataLine = part.split('\n').find(l =&gt; l.startsWith('data: '));
+      if (!dataLine) continue;                       // 心跳注释行 (:ping) 忽略
+      const evt = JSON.parse(dataLine.slice(6));
+      if (evt.type === 'delta') onDelta(evt.text);
+      if (evt.type === 'done') return;
+    }
+  }
+}</code></pre>
+<table>
+  <tr><th>要点</th><th>为什么</th><th>不做会怎样</th></tr>
+  <tr><td>缓冲 <code>buffer.split('\n\n')</code></td><td>TCP 分片会拆断事件，必须按 SSE 帧边界重组</td><td>JSON 解析偶发失败、丢字</td></tr>
+  <tr><td><code>TextDecoder({stream:true})</code></td><td>多字节中文可能跨 chunk 截断</td><td>中文乱码</td></tr>
+  <tr><td>忽略 <code>:ping</code> 注释行</td><td>服务端用注释心跳保活</td><td>把心跳当数据解析报错</td></tr>
+  <tr><td>传 <code>AbortSignal</code></td><td>用户停止/切换会话时中止请求</td><td>旧回答继续往新会话里写</td></tr>
+</table>
+
+<h3>3.2 增量渲染 + 每帧刷新</h3>
+<pre><code>function ChatMessage({ text, streaming }: { text: string; streaming?: boolean }) {
+  // 仅当前流式消息重渲染，历史消息用 memo 隔离（见 05）
+  return &lt;div className="msg"&gt;{text}{streaming &amp;&amp; &lt;span className="cursor" /&gt;}&lt;/div&gt;;
+}
+
+function useStreamingAnswer() {
+  const [text, setText] = useState('');
+  const buf = useRef('');
+  const raf = useRef(0);
+  const ctrl = useRef&lt;AbortController | null&gt;(null);
+  const flush = () =&gt; { setText(buf.current); raf.current = 0; };
+
+  const start = async (body) =&gt; {
+    stop();
+    buf.current = ''; setText('');
+    const c = new AbortController(); ctrl.current = c;
+    try {
+      await streamChat(body, (delta) =&gt; {
+        buf.current += delta;
+        if (!raf.current) raf.current = requestAnimationFrame(flush);
+      }, c.signal);
+      flush();
+    } catch (e) {
+      if (!(e instanceof DOMException &amp;&amp; e.name === 'AbortError')) reportError(e);
+    }
+  };
+  const stop = () =&gt; {
+    ctrl.current?.abort();
+    if (raf.current) cancelAnimationFrame(raf.current);
+  };
+  useEffect(() =&gt; stop, []);
+  return { text, start, stop };
+}</code></pre>
+
+<h3>3.3 断线重连与去重</h3>
+<pre><code>// 带 Last-Event-ID 的自动重连（指数退避 + 抖动）
+let lastEventId = 0;
+async function connectWithRetry(sessionId: string) {
+  let attempt = 0;
+  while (true) {
+    try {
+      await fetch(`/api/chat/stream?sessionId=${sessionId}&amp;after=${lastEventId}`, {
+        signal: reconnectSignal, headers: { 'Last-Event-ID': String(lastEventId) },
+        // ... 读取流，每个事件更新 lastEventId = Math.max(lastEventId, evt.id)
+      });
+      return;                                   // 正常结束
+    } catch (e) {
+      if (reconnectSignal.aborted) return;
+      const backoff = Math.min(8000, 500 * 2 ** attempt) * (0.5 + Math.random() * 0.5);
+      attempt++;
+      await new Promise(r =&gt; setTimeout(r, backoff));
+    }
+  }
+}</code></pre>
+<p>去重的双层保险：客户端按事件 id 丢弃 <code>id &lt;= lastEventId</code> 的重复片段；服务端按 <code>sessionId + messageId + 序号</code> 保证重放幂等。二者缺一，弱网下就会出现「同一段文字出现两遍」。</p>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：Nginx 缓冲导致「流式」变成一次性返回</h4>
+  <p><span class="stage">现象</span>本地 SSE 一个字一个字出，上线后等全部生成完才一次性显示，还常常 60 秒断流。</p>
+  <p><span class="stage">原因</span>反向代理默认开启响应缓冲并设 60s 读超时，把 SSE 小块攒起来、空闲超时断开。</p>
+  <p><span class="stage">修复</span>对 SSE 路径配置 <code>proxy_buffering off;</code>、<code>proxy_read_timeout 300s;</code>、<code>X-Accel-Buffering: no</code> 响应头；服务端定期发注释心跳 <code>: ping\n\n</code> 保活；网关层不要对 <code>text/event-stream</code> 做 gzip 缓冲。</p>
+</div>
+<div class="debug">
+  <h4>现场二：断线重连后内容重复</h4>
+  <p><span class="stage">现象</span>网络切换后回答里出现两段相同文字。</p>
+  <p><span class="stage">原因</span>重连时服务端从头重发，客户端又从头拼接，没有事件序号与去重。</p>
+  <p><span class="stage">修复</span>每个 delta 带单调递增 id，客户端记录 <code>lastEventId</code> 并丢弃重复；重连请求携带 <code>Last-Event-ID</code>/<code>after</code>，服务端从检查点续发；写入会话记录时按序号幂等。</p>
+</div>
+<div class="debug">
+  <h4>现场三：点「停止」后服务端仍在烧 token</h4>
+  <p><span class="stage">现象</span>用户频繁点停止，模型账单却居高不下。</p>
+  <p><span class="stage">原因</span>前端只 abort 了 HTTP 连接，服务端未监听连接关闭/取消信号，模型生成协程继续跑完并把结果丢弃。</p>
+  <p><span class="stage">修复</span>服务端把连接关闭事件映射为 cancellation token，透传给模型 SDK 中止生成；前端点停止时调用 <code>AbortController.abort()</code>；加超时与单次生成 token 上限，按会话记录生成成本与取消率。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">SSE</span></td><td>单向流式只能靠轮询，延迟高</td><td>AI 输出、通知、进度、行情</td><td>以为 SSE 不能带鉴权头或只能 GET；用 fetch-stream 可 POST+自定义头</td></tr>
+<tr><td><span class="term">WebSocket</span></td><td>双向高频交互用 HTTP 轮询扛不住</td><td>IM、协同、实时游戏</td><td>单向推送也上 WS，增加状态与扩容复杂度</td></tr>
+<tr><td><span class="term">Last-Event-ID</span></td><td>断线重连从头收，内容重复或丢失</td><td>SSE 可恢复流</td><td>以为浏览器自动续传就能保证业务幂等</td></tr>
+<tr><td><span class="term">增量渲染 / rAF 批处理</span></td><td>每 token 重渲染整页，打字卡顿</td><td>高频流式更新</td><td>直接每次 <code>setState</code> 拼完整字符串</td></tr>
+<tr><td><span class="term">心跳 / 保活</span></td><td>空闲连接被网关 60s 断开</td><td>长连接</td><td>只靠前端重连，不修网关超时与缓冲</td></tr>
+<tr><td><span class="term">取消传播</span></td><td>前端停了服务端还烧钱</td><td>用户可中止的长任务</td><td>以为 abort 连接等于终止服务端计算</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：实时前端的系统设计</h2>
+<ul>
+  <li><strong>协议与网关一并设计</strong>：选 SSE 就要同步定 Nginx/网关的缓冲、超时、心跳与连接数上限；选 WebSocket 就要定 Sticky Session 或多实例广播（Redis Pub/Sub）、连接数与心跳。前端方案离不开后端与部署配合（详见 <code>../后端架构师/11-SSE与WebSocket.html</code>）。</li>
+  <li><strong>可靠性分层</strong>：事件序号 + 客户端去重 + 服务端幂等 = 不重不漏；重连退避 + 抖动 = 不冲击服务端；取消传播 + 生成上限 = 成本可控。</li>
+  <li><strong>体验与成本</strong>：rAF 批处理与虚拟列表保流畅；对长回答设 token 上限与超时；对多实例广播评估消息总线成本。</li>
+  <li><strong>反模式</strong>：高频轮询替代流式；每 token 全树 setState；无事件 ID 的重连；忽略网关缓冲与超时；前端「假停止」而服务端继续生成。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜协议选型</strong><p>为「AI 流式问答」「多人协同文档」「订单状态通知」「股票行情」分别选协议并说明理由。</p></div>
+<div class="answer"><strong>参考答案：</strong>AI 流式问答 → SSE（服务端单向增量、自带重连、走 HTTP、易过网关）；多人协同文档 → WebSocket（双向高频、低延迟，配 OT/CRDT 冲突解决）；订单状态通知 → SSE 或 WebSocket（单向、可离线转推送，若只需少量状态变化 SSE 更轻）；股票行情 → SSE（高频单向广播，客户端只读，配节流与聚合）。共同点是都要处理网关缓冲、心跳、重连与去重。</div>
+<div class="exercise"><strong>题 2｜半包与去重</strong><p>为什么读 SSE 必须自己维护 buffer 并按空行分帧？为什么还要记录事件 id？</p></div>
+<div class="answer"><strong>参考答案：</strong>TCP 是字节流，一次 <code>reader.read()</code> 可能返回半条事件或同时包含多条事件，直接按行解析会在边界处失败；用 buffer 累积、按 <code>\n\n</code> 切帧、保留最后一段 unfinished 片段，并用 <code>TextDecoder({stream:true})</code> 处理跨块中文。事件 id 用于断线重连时带 <code>Last-Event-ID</code> 续传并在客户端丢弃已处理的重复 id，配合服务端幂等实现不重不漏。</div>
+<div class="exercise"><strong>题 3｜停止生成</strong><p>用户点「停止」后，前端与服务端分别要做什么？</p></div>
+<div class="answer"><strong>参考答案：</strong>前端：调用 <code>AbortController.abort()</code> 断开流，取消 rAF 刷新，把当前消息标记为「已停止」并保留已生成部分；服务端：监听请求连接关闭或取消信号， propagating cancellation 到模型 SDK 中止生成，停止后续 SSE 写入并落库「已取消」状态，释放资源；同时设单次生成超时与 token 上限兜底。两边配合才真正省下 token 成本。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>SSE 与 WebSocket 的本质区别是什么？为什么 AI 流式输出默认选 SSE？</li>
+  <li>读 SSE 流时为什么必须处理半包、分帧与多字节解码？</li>
+  <li>为什么流式渲染要用 ref 累积 + rAF 批处理，而不是每次 setState 拼完整文本？</li>
+  <li>断线重连如何做到不重不漏？前端与服务端各承担什么责任？</li>
+  <li>为什么「前端 abort」不等于「服务端停止生成」？如何打通取消传播？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>实时能力要跑在安全与可观测的底座上：<a href="./10-前端安全与权限控制.html">10 前端安全与权限控制</a>；<a href="./11-前端可观测性与错误追踪.html">11 前端可观测性与错误追踪</a>；后端配合见 <code>../后端架构师/11-SSE与WebSocket.html</code>；智能体流式问答的后端编排见 <code>../智能体架构师/</code>。也可回 <a href="./00-前端架构师技能地图.html">技能地图</a>。</p>
+
+<footer>前端架构师学习手册 · 09/13 · 流式交互与实时前端</footer>
+</div>
+</body>
+</html>

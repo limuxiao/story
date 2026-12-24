@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>RPC 学习手册：tRPC 与 gRPC 原理、区别与选型</title>
+<style>
+:root{--paper:#f7f8fb;--card:#fff;--ink:#1f2430;--ink2:#4a5263;--muted:#8a92a3;--line:#e4e8f0;--accent:#4f46e5;--accent-soft:#eef2ff;--green:#15803d;--green-soft:#ecfdf5;--amber:#b45309;--amber-soft:#fffbeb;--red:#b91c1c;--red-soft:#fef2f2;--blue:#0369a1;--blue-soft:#f0f9ff;--code-bg:#1e1e2e;--code-ink:#e0e0e6;--shadow:0 10px 30px rgba(31,36,48,.07)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:15px;line-height:1.8}a{color:#3730a3;text-decoration:none}a:hover{text-decoration:underline}code,pre{font-family:"SFMono-Regular",Menlo,Consolas,monospace}
+.wrap{max-width:1120px;margin:0 auto;padding:32px 24px 80px}
+header{padding:34px 38px;border:1px solid var(--line);border-radius:18px;background:radial-gradient(circle at 88% 12%,rgba(79,70,229,.14),transparent 32%),linear-gradient(135deg,#fff,#f5f6ff);box-shadow:var(--shadow)}
+.tag{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.14em;color:#3730a3;background:var(--accent-soft);border:1px solid #dcd8ff;border-radius:999px;padding:4px 12px;margin-bottom:12px}
+h1{font-size:30px;margin:0 0 10px;line-height:1.3}.lead{color:#6b7280;margin:0}
+.pills{margin-top:14px}.pill{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;margin:2px 4px 2px 0}.pi{background:var(--accent-soft);color:#3730a3}.pg{background:var(--green-soft);color:var(--green)}.pa{background:var(--amber-soft);color:var(--amber)}.pb{background:var(--blue-soft);color:var(--blue)}
+h2{font-size:22px;margin:44px 0 14px;padding-bottom:8px;border-bottom:2px solid var(--line)}h3{font-size:17px;margin:24px 0 8px}h4{font-size:15px;margin:16px 0 6px;color:#3730a3}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 22px;margin:14px 0;box-shadow:var(--shadow)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}.grid .card{margin:0}
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}th,td{border:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top}th{background:#f3f5fa}tr:nth-child(even) td{background:#fafbfe}
+pre{background:var(--code-bg);color:var(--code-ink);border-radius:12px;padding:14px 16px;overflow:auto;font-size:13px;line-height:1.6}:not(pre)>code{background:#eef0f6;color:#b91c1c;padding:1px 6px;border-radius:5px;font-size:13px}
+.fname{display:block;font-size:11.5px;letter-spacing:.04em;color:#9ba3b4;margin-bottom:6px}
+.note{border-left:4px solid var(--accent);background:#f8f9ff;padding:11px 16px;border-radius:0 10px 10px 0;margin:14px 0}.warn{border-left-color:#f59e0b;background:#fffbeb}.ok{border-left-color:#22c55e;background:#f0fdf4}.danger{border-left-color:#dc2626;background:#fef2f2}
+ul,ol{padding-left:22px;color:var(--ink2)}li{margin:5px 0}.check li{list-style:none;padding-left:24px;position:relative}.check li::before{content:"☐";position:absolute;left:0;color:var(--accent);font-size:16px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 0}nav a{font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 10px}
+.badge{display:inline-block;font-size:11.5px;font-weight:800;padding:2px 8px;border-radius:6px;margin-right:6px}.b-trpc{background:var(--accent-soft);color:#3730a3}.b-grpc{background:var(--blue-soft);color:#075985}.b-rest{background:#f1f5f9;color:#475569}
+footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;padding-top:18px;border-top:1px solid var(--line)}
+@media(max-width:760px){.wrap{padding:18px 14px 60px}h1{font-size:25px}header{padding:24px}table{font-size:12px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">FULL-STACK · RPC / API CONTRACTS</span>
+  <h1>RPC 学习手册：tRPC 与 gRPC 原理、区别与选型</h1>
+  <p class="lead">先建立「远程过程调用」的整体心智，再分别看清 tRPC（TypeScript 端到端类型安全）与 gRPC（跨语言高性能契约）的工作方式，最后用对比表与两个可运行 Demo 做出项目选型。</p>
+  <div class="pills"><span class="pill pi">适合：全栈 / 后端开发者</span><span class="pill pg">产出：能说清「何时用谁」并跑通两个 Demo</span><span class="pill pa">配套：<code>trpc-demo/</code> 与 <code>grpc-demo/</code></span></div>
+  <nav>
+    <a href="#rpc">一、RPC 是什么</a><a href="#vs-rest">二、RPC vs REST</a><a href="#trpc">三、tRPC</a>
+    <a href="#trpc-core">四、tRPC 核心机制</a><a href="#grpc">五、gRPC</a><a href="#grpc-core">六、gRPC 核心机制</a>
+    <a href="#compare">七、核心区别总表</a><a href="#deep">八、差异深入拆解</a><a href="#choose">九、如何选型</a>
+    <a href="#demos">十、两个 Demo 实战</a><a href="#myth">十一、常见误区</a><a href="#check">十二、自检清单</a>
+  </nav>
+</header>
+
+<h2 id="rpc">一、RPC 是什么：像调本地函数一样调远程服务</h2>
+<div class="card">
+<p><strong>RPC（Remote Procedure Call，远程过程调用）</strong>是一种调用范式：让客户端以「调用一个函数」的形式请求另一台机器上的服务，屏蔽底层的网络细节。它早于 REST 出现（1980 年代即有雏形），CORBA、Java RMI、XML-RPC、JSON-RPC、Thrift、gRPC、tRPC 都属于这个大家族。</p>
+<h3>一次 RPC 调用发生了什么</h3>
+<ol>
+<li><strong>定义契约</strong>：约定有哪些方法、入参和返回值是什么（IDL、Schema 或 TypeScript 类型）。</li>
+<li><strong>序列化（marshal）</strong>：客户端把参数编码成可传输的字节（JSON / Protobuf / MessagePack）。</li>
+<li><strong>网络传输</strong>：通过 HTTP/1.1、HTTP/2 或 TCP 发送到服务端。</li>
+<li><strong>反序列化 + 分发</strong>：服务端解出参数，找到对应函数并执行。</li>
+<li><strong>回传结果</strong>：把返回值或错误状态码编码后返回，客户端还原成本地结果或异常。</li>
+</ol>
+<div class="note"><strong>关键认知：</strong>RPC 不是某一种协议或框架，而是「以过程/方法为中心」的接口风格。tRPC 和 gRPC 名字里都带 RPC，但一个是「TypeScript 生态的类型安全工具」，一个是「跨语言的高性能 RPC 框架」，出发点完全不同。</div>
+</div>
+
+<h2 id="vs-rest">二、RPC 与 REST 的差别在哪</h2>
+<div class="card">
+<table>
+<tr><th>维度</th><th>RPC（tRPC / gRPC）</th><th>REST</th></tr>
+<tr><td>抽象中心</td><td>方法 / 过程：<code>user.create(...)</code>、<code>GetTask(...)</code></td><td>资源 + HTTP 动词：<code>POST /users</code>、<code>GET /tasks/1</code></td></tr>
+<tr><td>契约形式</td><td>显式契约：TypeScript 类型或 <code>.proto</code> 文件，可生成/推导客户端</td><td>传统上靠文档（OpenAPI 可选），客户端多手写请求</td></tr>
+<tr><td>传输与编码</td><td>gRPC 用 HTTP/2 + Protobuf；tRPC 多用 HTTP + JSON</td><td>通常 HTTP/1.1 + JSON，文本可读</td></tr>
+<tr><td>典型优势</td><td>类型安全、调用像本地函数、 streaming / 批处理等能力内建</td><td>通用、易调试（curl 即可）、对外部开放友好、缓存天然契合 HTTP</td></tr>
+<tr><td>典型场景</td><td>内部服务通信、前后端一体应用、实时流</td><td>开放 API、公开平台、需要 CDN/HTTP 缓存的资源型接口</td></tr>
+</table>
+<p>三者不是替代关系：现实中常见「对外开放用 REST，内部微服务用 gRPC，TS 全栈内部用 tRPC」混搭。</p>
+</div>
+
+<h2 id="trpc">三、tRPC 是什么：零代码生成的 TypeScript 端到端类型安全</h2>
+<div class="card">
+<p><span class="badge b-trpc">tRPC</span><strong>tRPC（TypeScript Remote Procedure Call）</strong>是面向 TypeScript 全栈应用的 RPC 框架，核心口号是 <em>Move Fast and Break Nothing</em>：让前端调用后端函数时获得与本地函数完全一样的编译期类型检查、自动补全和重构联动，而<strong>不需要任何 IDL 文件、代码生成或构建步骤</strong>。</p>
+<h3>它的核心思想只有一句话</h3>
+<p>后端 router 的 TypeScript 类型本身就是 API 契约；前端用 <code>import type { AppRouter }</code> 拿到这份类型，TypeScript 编译器就能推导出每个方法的入参和返回值。<code>import type</code> 在编译后会被完全擦除，服务端代码不会进入浏览器包。</p>
+<pre><code><span class="fname">src/router.ts（服务端，节选）</span>
+const t = initTRPC.create();
+export const appRouter = t.router({
+  greeting: t.procedure
+    .input(z.object({ name: z.string() }))
+    .query(({ input }) =&gt; `Hello, ${input.name}!`),
+});
+export type AppRouter = typeof appRouter;   // ← 契约 = 类型
+
+<span class="fname">src/client.ts（客户端，节选）</span>
+import type { AppRouter } from './router';  // ← 仅类型导入，零运行时代码
+const trpc = createTRPCClient&lt;AppRouter&gt;({
+  links: [httpBatchLink({ url: 'http://localhost:3000/trpc' })],
+});
+const hi = await trpc.greeting.query({ name: 'tRPC' }); // hi 被推导为 string</code></pre>
+<div class="note ok"><strong>擅长什么：</strong>Next.js / Astro / Remix / Vite + Node 这类前后端同仓的 TS 项目，快速迭代、多人协作、不想维护一套 OpenAPI 或 <code>.proto</code> 时，开发体验几乎没有对手。</div>
+</div>
+
+<h2 id="trpc-core">四、tRPC 的核心机制</h2>
+<div class="card">
+<h3>1. Procedure 的三种类型</h3>
+<table>
+<tr><th>类型</th><th>语义</th><th>默认 HTTP 方法</th><th>典型用途</th></tr>
+<tr><td><code>query</code></td><td>只读查询</td><td>GET</td><td>获取列表、详情、统计</td></tr>
+<tr><td><code>mutation</code></td><td>写操作</td><td>POST</td><td>创建、更新、删除</td></tr>
+<tr><td><code>subscription</code></td><td>订阅推送</td><td>SSE / WebSocket</td><td>实时通知（需相应 link 与 adapter）</td></tr>
+</table>
+<h3>2. 关键组件</h3>
+<ul>
+<li><strong>Context</strong>：每个请求注入的上下文（数据库连接、登录用户、requestId），由适配器的 <code>createContext()</code> 提供。</li>
+<li><strong>Middleware</strong>：<code>t.procedure.use(...)</code> 串联鉴权、日志、限流等横切逻辑，可改写 <code>ctx</code> 与 <code>input</code>。</li>
+<li><strong>Validator（zod 等）</strong>：运行时校验入参，同时作为编译期类型来源；tRPC 11 也支持 Standard Schema / Valibot 等。</li>
+<li><strong>Adapter</strong>：把 router 挂到任意运行环境——standalone、Next.js、Express、Fastify、Fetch API（Cloudflare Workers / Astro / Remix）、AWS Lambda 等。</li>
+<li><strong>Links（客户端）</strong>：可组合的中间件链，如 <code>httpBatchLink</code>（请求批处理）、<code>wsLink</code>（订阅）、<code>retryLink</code>、<code>loggerLink</code>。</li>
+<li><strong>React / Next.js 集成</strong>：<code>@trpc/react-query</code> 基于 TanStack Query，自带缓存、失效刷新、乐观更新。</li>
+</ul>
+<h3>3. 请求批处理（Batching）</h3>
+<p><code>httpBatchLink</code> 会把同一事件循环内的多个调用合并成一个 HTTP 请求，服务端仍逐个执行对应的 procedure。这对 N+1 请求场景非常有效——详见 Demo 中 <code>Promise.all</code> 的三连调用，服务端日志显示它们共享同一个 <code>requestId</code>。</p>
+<div class="note warn"><strong>前提条件：</strong>前后端都用 TypeScript 且能共享类型（通常同一 Monorepo）。它无法为 Go / Java / Python 服务生成客户端，因此不是通用的跨语言 RPC 方案。</div>
+</div>
+
+<h2 id="grpc">五、gRPC 是什么：跨语言、高性能的通用 RPC 框架</h2>
+<div class="card">
+<p><span class="badge b-grpc">gRPC</span><strong>gRPC</strong> 是 Google 开源的高性能、开源、通用 RPC 框架，基于 <strong>HTTP/2</strong> 传输与 <strong>Protocol Buffers（Protobuf）</strong> 序列化，由 CNCF 托管。它从设计之初就瞄准「跨语言微服务通信」：一份 <code>.proto</code> 契约可以生成 Go、Java、Python、C++、C#、Node.js、Rust 等十几种语言的客户端与服务端代码。</p>
+<h3>为什么它快</h3>
+<ul>
+<li><strong>Protobuf 二进制编码</strong>：比 JSON 更紧凑、序列化/反序列化更快，字段用编号而非字段名传输。</li>
+<li><strong>HTTP/2 多路复用</strong>：一条 TCP 连接上并发多个请求流，避免 HTTP/1.1 队头阻塞，长连接复用降低握手开销。</li>
+<li><strong>头部压缩（HPACK）</strong>：减少重复元数据传输。</li>
+<li><strong>原生流式</strong>：HTTP/2 的流直接支撑四种通信模式，无需轮询或 WebSocket 补丁。</li>
+</ul>
+<h3>契约即 IDL（proto3）</h3>
+<pre><code><span class="fname">protos/task.proto</span>
+syntax = "proto3";
+package demo.task;
+
+service TaskService {
+  rpc GetTask (GetTaskRequest) returns (Task);
+  rpc ListTasks (ListTasksRequest) returns (stream Task);
+}
+message Task {
+  int32 id = 1;      // 字段编号用于二进制编码，上线后不要随意改动
+  string title = 2;
+  bool done = 3;
+}</code></pre>
+<div class="note"><strong>字段编号是契约的一部分：</strong>新增字段用新编号，删除字段应保留编号并标记 <code>reserved</code>，否则会造成新老服务解析错位。Protobuf 的前向/后向兼容能力正是建立在这套规则之上。</div>
+</div>
+
+<h2 id="grpc-core">六、gRPC 的核心机制</h2>
+<div class="card">
+<h3>1. 四种调用模式</h3>
+<table>
+<tr><th>模式</th><th>proto 声明</th><th>数据流方向</th><th>典型场景</th></tr>
+<tr><td>一元 RPC</td><td><code>returns (Res)</code></td><td>1 请求 → 1 响应</td><td>常规 CRUD、内部查询</td></tr>
+<tr><td>服务端流式</td><td><code>returns (stream Res)</code></td><td>1 请求 → N 响应</td><td>实时推送、批量下载、日志/行情订阅</td></tr>
+<tr><td>客户端流式</td><td><code>rpc X(stream Req)</code></td><td>N 请求 → 1 响应</td><td>批量上报、大文件分片上传后汇总</td></tr>
+<tr><td>双向流式</td><td><code>stream Req → stream Res</code></td><td>双方独立收发</td><td>实时聊天、音视频流、长连接同步</td></tr>
+</table>
+<h3>2. 状态码与错误处理</h3>
+<p>gRPC 不依赖 HTTP 状态码表达业务结果，而是定义了标准 <code>grpc.status</code>：<code>OK</code>、<code>NOT_FOUND</code>、<code>INVALID_ARGUMENT</code>、<code>UNAUTHENTICATED</code>、<code>PERMISSION_DENIED</code>、<code>DEADLINE_EXCEEDED</code>、<code>UNAVAILABLE</code> 等。调用方可设置 deadline（超时）与 cancellation（取消）。</p>
+<h3>3. 生产级能力</h3>
+<ul>
+<li><strong>代码生成</strong>：生产项目通常用 <code>protoc</code> + 语言插件预生成强类型桩代码；Node.js 学习阶段可用 <code>@grpc/proto-loader</code> 动态加载。</li>
+<li><strong>拦截器（Interceptors）</strong>：客户端/服务端统一做认证、日志、指标、重试。</li>
+<li><strong>TLS / mTLS</strong>：<code>ServerCredentials.createSsl</code> 与 <code>credentials.createSsl</code>，服务间双向认证。</li>
+<li><strong>负载均衡与服务发现</strong>：内置 name resolution 与 xDS 支持，常与 Kubernetes、Envoy/Linkerd 服务网格配合。</li>
+<li><strong>健康检查与反射</strong>：<code>grpc-health-check</code>、<code>@grpc/reflection</code>（便于 grpcurl 调试）。</li>
+</ul>
+<div class="note warn"><strong>浏览器限制：</strong>浏览器无法直接控制 HTTP/2 帧，因此原生 gRPC 不能直接运行在前端。需要 <strong>gRPC-Web</strong> + 代理（Envoy、gRPC-Gateway 等）转译；想直接给浏览器用通常还会额外提供 REST 网关（<code>grpc-gateway</code>）。</div>
+</div>
+
+<h2 id="compare">七、tRPC 与 gRPC 核心区别总表</h2>
+<div class="card">
+<table>
+<tr><th style="width:16%">维度</th><th style="width:42%"><span class="badge b-trpc">tRPC</span></th><th style="width:42%"><span class="badge b-grpc">gRPC</span></th></tr>
+<tr><td>本质定位</td><td>TS 全栈的端到端类型安全 API 工具</td><td>跨语言、高性能的通用 RPC 框架</td></tr>
+<tr><td>契约来源</td><td>TypeScript 类型（<code>typeof appRouter</code>），无独立 IDL</td><td><code>.proto</code> 文件（IDL），与语言无关</td></tr>
+<tr><td>类型安全</td><td>编译期自动推导，改服务端前端立刻报错；零代码生成</td><td>由 <code>protoc</code> 生成各语言强类型代码，编译期检查</td></tr>
+<tr><td>语言限制</td><td>只能 TypeScript / JavaScript 生态</td><td>Go / Java / Python / C++ / Rust / Node 等十余种语言</td></tr>
+<tr><td>传输协议</td><td>默认 HTTP/1.1（也有 Fetch / HTTP/2 适配器）</td><td>HTTP/2（多路复用、头部压缩、长连接）</td></tr>
+<tr><td>序列化</td><td>默认 JSON（可配 superjson 等 transformer）</td><td>Protobuf 二进制（紧凑、快），也支持 JSON 编解码</td></tr>
+<tr><td>流式能力</td><td>以 query/mutation 为主，subscription 靠 SSE/WS 适配器</td><td>四种模式原生支持，双向流是一等公民</td></tr>
+<tr><td>浏览器直连</td><td>支持，前端直接调用（天然适合 BFF / 全栈）</td><td>不支持原生调用，需 gRPC-Web + 代理或 REST 网关</td></tr>
+<tr><td>批处理</td><td><code>httpBatchLink</code> 内建请求合并</td><td>靠 HTTP/2 多路复用并发，无业务层批处理 link</td></tr>
+<tr><td>性能</td><td>足够快；瓶颈多在数据库与业务，JSON 略大</td><td>更低延迟、更小带宽，适合内部高吞吐服务间通信</td></tr>
+<tr><td>错误处理</td><td><code>TRPCError</code> + JSON 错误体，前端类型可感知</td><td>标准 <code>grpc.status</code> 状态码 + metadata + deadline</td></tr>
+<tr><td>契约演进</td><td>共享类型天然同步，但破坏性改动会直接编译失败（强约束）</td><td>字段编号 + 兼容规则，支持新老版本灰度共存</td></tr>
+<tr><td>调试体验</td><td>JSON 可读，浏览器 DevTools 直接看请求</td><td>二进制需 <code>grpcurl</code> / Postman / reflection 等工具</td></tr>
+<tr><td>生态与运维</td><td>与 Next.js / TanStack Query 融合极好，部署就是普通 Web 服务</td><td>K8s / Service Mesh / 多语言微服务生态成熟，需管理 proto 版本与网关</td></tr>
+<tr><td>典型场景</td><td>TS 单仓全栈应用、内部 BFF、创业项目快速迭代</td><td>多语言微服务、内部高吞吐链路、实时流、云原生基础设施</td></tr>
+</table>
+</div>
+
+<h2 id="deep">八、几个最容易混淆的差异，深入看一眼</h2>
+<div class="card">
+<h3>1. 「类型安全」不是一回事</h3>
+<p>tRPC 的类型安全是<strong>同一份代码库里的类型推导</strong>：编译器直接读服务端 router 的类型，不经过中间语言，重构函数名/字段时前端同步报错。gRPC 的类型安全是<strong>跨语言的代码生成</strong>：<code>.proto</code> 是唯一真相源，各语言各自生成 stub，因此契约一致但类型系统之间不互通。</p>
+<h3>2. 「性能差距」要放在正确语境里看</h3>
+<p>Protobuf + HTTP/2 在同等条件下确实比 JSON + HTTP/1.1 更快、更省带宽，但<strong>对外网浏览器应用而言，瓶颈通常不在 RPC 序列化</strong>，而在数据库查询、网络 RTT 和前端渲染。为了几毫秒性能引入整套 proto 工具链与网关，对不少 TS 全栈项目并不划算。</p>
+<h3>3. 「流式」的代价</h3>
+<p>gRPC 的双向流适合长连接实时双向数据，但会带来背压、重连、超时、负载均衡等复杂运维问题；tRPC 的 subscription 在常见 Web 场景下配合 SSE 往往足够简单。不要因为「gRPC 支持双向流」就默认选它。</p>
+<h3>4. 契约演进的方向相反</h3>
+<ul>
+<li>tRPC：服务端改了返回结构 → 客户端<strong>编译期立刻失败</strong>，逼你同步改完，适合高频迭代的同一团队。</li>
+<li>gRPC：通过「只增不删、保留字段编号、新增 optional」实现前后向兼容，允许服务与不同版本客户端长期共存，适合独立发布的多团队微服务。</li>
+</ul>
+</div>
+
+<h2 id="choose">九、如何选型：先看约束，再看性能</h2>
+<div class="card">
+<table>
+<tr><th>你的情况</th><th>推荐</th><th>理由</th></tr>
+<tr><td>前后端都是 TypeScript，同一仓库 / Monorepo，追求迭代速度</td><td><span class="badge b-trpc">tRPC</span></td><td>零 codegen、零契约同步成本、端到端类型推导与 IDE 补全</td></tr>
+<tr><td>Next.js / T3 Stack / Astro 全栈项目</td><td><span class="badge b-trpc">tRPC</span></td><td>官方适配成熟，与 TanStack Query 缓存无缝集成</td></tr>
+<tr><td>服务涉及 Go / Java / Python / Rust 多语言</td><td><span class="badge b-grpc">gRPC</span></td><td>tRPC 无法跨语言，<code>.proto</code> 是唯一的通用契约</td></tr>
+<tr><td>内部微服务间高频调用、低延迟/高吞吐、带宽敏感</td><td><span class="badge b-grpc">gRPC</span></td><td>HTTP/2 长连接 + Protobuf 二进制 + 流式</td></tr>
+<tr><td>需要服务端推送、实时双向流、长连接同步</td><td><span class="badge b-grpc">gRPC</span></td><td>四种流模式原生支持，配合 deadline / 取消语义</td></tr>
+<tr><td>面向第三方开放 API、需要 HTTP 缓存 / CDN</td><td><span class="badge b-rest">REST</span></td><td>通用性、可读性与 HTTP 生态最佳；可由 gRPC-Gateway 从 proto 生成</td></tr>
+<tr><td>TS 全栈，但也需要公开 API 给外部</td><td><span class="badge b-trpc">tRPC</span> + <span class="badge b-rest">REST/OpenAPI</span></td><td>内部走 tRPC 提效，边界层单独暴露稳定 REST 契约</td></tr>
+<tr><td>已有 K8s + Service Mesh，多团队独立发布</td><td><span class="badge b-grpc">gRPC</span></td><td>健康检查、xDS 负载均衡、proto 版本兼容体系完善</td></tr>
+</table>
+<div class="note"><strong>一句话决策：</strong>「同一个 TS 仓库里前后端互调」→ tRPC；「跨语言 / 微服务 / 要流式和高吞吐」→ gRPC；「给外部系统或浏览器公开」→ REST（或 gRPC-Web / 网关）。</div>
+</div>
+
+<h2 id="demos">十、动手跑通两个 Demo</h2>
+<div class="grid">
+<div class="card">
+<h3><span class="badge b-trpc">Demo A</span> <code>trpc-demo/</code></h3>
+<p>TypeScript 全栈：router + standalone server + vanilla client，覆盖 <code>query</code>、<code>mutation</code>、zod 校验、context、middleware、批处理与 <code>TRPCError</code>。</p>
+<pre><code>cd 全栈学习/trpc-demo
+npm install
+npm run typecheck
+npm run server   # 终端 1，3000 端口
+npm run client   # 终端 2</code></pre>
+<p><strong>观察点：</strong>客户端只 <code>import type { AppRouter }</code>；<code>Promise.all</code> 里的三个调用在服务端日志中共用一个 <code>requestId</code>，说明被合并为一次 HTTP 请求。试着改 <code>router.ts</code> 的返回类型，再跑 <code>npm run typecheck</code> 看类型如何联动。</p>
+</div>
+<div class="card">
+<h3><span class="badge b-grpc">Demo B</span> <code>grpc-demo/</code></h3>
+<p>Node.js gRPC：<code>protos/task.proto</code> 定义契约，<code>@grpc/proto-loader</code> 动态加载，完整演示一元、服务端流、客户端流、双向流四种模式与 <code>NOT_FOUND</code> 状态码。</p>
+<pre><code>cd 全栈学习/grpc-demo
+npm install
+npm run server   # 终端 1，50051 端口
+npm run client   # 终端 2</code></pre>
+<p><strong>观察点：</strong>装了 <code>grpcurl</code> 的话，可用 <code>grpcurl -plaintext -import-path protos -proto protos/task.proto list demo.task.TaskService</code> 体会「契约驱动」的调用（本 Demo 未开启 reflection，需显式指定 proto 文件）；再对照 <code>protos/task.proto</code> 中的 <code>stream</code> 关键字与 <code>server.js</code> 的 <code>call.write / call.end</code>，理解流是如何收发的。</p>
+</div>
+</div>
+<div class="note ok"><strong>建议学习顺序：</strong>先跑 <code>trpc-demo</code> 建立「RPC 就是调远程函数」的直觉与类型推导体感，再跑 <code>grpc-demo</code> 对比「先写 IDL、再生成/加载 stub、二进制 + HTTP/2」的另一套范式，最后回看第七节对比表。</div>
+
+<h2 id="myth">十一、常见误区</h2>
+<div class="card">
+<ul>
+<li><strong>「tRPC 和 gRPC 只是名字像，差不多」</strong>——定位完全不同：tRPC 是 TS 类型推导工具，gRPC 是跨语言传输框架，解决的约束不一样。</li>
+<li><strong>「gRPC 一定比 REST / tRPC 快，所以都应该用 gRPC」</strong>——性能优势主要体现在内部服务间通信；增加 proto 管理、网关与调试成本后，对简单全栈应用未必划算。</li>
+<li><strong>「tRPC 需要写 schema / 生成代码」</strong>——不需要，类型即契约；zod 只用于运行时校验，不生成客户端代码。</li>
+<li><strong>「浏览器可以直接调 gRPC」</strong>——不行，需要 gRPC-Web 与代理转译；这是选型时的硬约束。</li>
+<li><strong>「tRPC 前端 import 了服务端 router，会把服务端代码打进浏览器」</strong>——用 <code>import type</code> 只导入类型，编译后完全擦除；误用值导入才会把服务端代码带进去。</li>
+<li><strong>「gRPC 的 proto 字段编号可以随意调整」</strong>——绝对不行，编号是二进制编码的标识；改动会导致新老版本数据解析错乱。</li>
+<li><strong>「用了 RPC 就不用考虑 HTTP 语义了」</strong>——tRPC 仍建立在 HTTP 之上（GET/POST、状态码、缓存策略依然相关），gRPC 的错误码、deadline、背压同样需要认真设计。</li>
+</ul>
+</div>
+
+<h2 id="check">十二、自检清单</h2>
+<div class="card">
+<ul class="check">
+<li>能用自己的话说清 RPC 的一次完整调用流程（契约 → 序列化 → 传输 → 分发 → 回传）。</li>
+<li>能解释 tRPC 为什么「零代码生成」：<code>typeof appRouter</code> + <code>import type</code>。</li>
+<li>能说出 tRPC 的 query / mutation / subscription 以及 context、middleware、links 各做什么。</li>
+<li>能解释 gRPC 依赖 HTTP/2 与 Protobuf 带来的具体收益（多路复用、头部压缩、二进制编码、原生流）。</li>
+<li>能默写 gRPC 的四种调用模式，并各举一个业务场景。</li>
+<li>能说清两者「类型安全」的区别：同仓类型推导 vs 跨语言 IDL 代码生成。</li>
+<li>知道浏览器不能直连原生 gRPC，需要 gRPC-Web / 网关。</li>
+<li>知道 proto 字段编号不能随意改动，以及 gRPC 标准状态码与 deadline 的作用。</li>
+<li>已跑通 <code>trpc-demo</code> 与 <code>grpc-demo</code>，并验证批处理与四种流模式。</li>
+<li>面对「TS 全栈」和「多语言微服务」两个场景，能给出有依据的选型结论。</li>
+</ul>
+</div>
+
+<h2 id="links">十三、官方资料与延伸阅读</h2>
+<div class="card">
+<ul>
+<li><a href="https://trpc.io/docs" target="_blank">tRPC 官方文档</a>：Quickstart、Adapters、Links、React Query 集成</li>
+<li><a href="https://trpc.io/docs/client/links/httpBatchLink" target="_blank">tRPC httpBatchLink（请求批处理）</a></li>
+<li><a href="https://grpc.io/docs/" target="_blank">gRPC 官方文档</a>：核心概念、四种流模式、负载均衡、认证</li>
+<li><a href="https://protobuf.dev/programming-guides/proto3/" target="_blank">Protocol Buffers v3 语言指南</a>：字段编号与兼容演进规则</li>
+<li><a href="https://github.com/grpc/grpc-node" target="_blank">gRPC Node.js 实现</a>：<code>@grpc/grpc-js</code> 与 <code>@grpc/proto-loader</code></li>
+<li><a href="https://grpc.io/docs/platforms/web/" target="_blank">gRPC-Web 文档</a>：浏览器接入方式与代理配置</li>
+</ul>
+</div>
+
+<footer>RPC 学习手册：tRPC 与 gRPC · 配套 Demo：<code>trpc-demo/</code>（端到端类型安全）与 <code>grpc-demo/</code>（四种流模式）</footer>
+</div>
+</body>
+</html>

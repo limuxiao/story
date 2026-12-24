@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>前端架构师技能地图｜前端能力体系与学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">FRONTEND ARCHITECT · SKILL MAP</span>
+  <h1>前端架构师技能地图</h1>
+  <p class="lead">前端工程师把页面做出来，前端架构师要回答的是：几十人协作时代码会不会互相踩踏、页面在弱网和老设备上能不能秒开、流式 AI 输出怎么不卡顿、权限和 XSS 怎么在系统层面挡住、半年后框架升级或拆微前端能不能平滑演进。这份地图用 8 个能力域、13 本独立手册，整理出一条从语言基础到架构判断的完整路径。</p>
+  <div class="pills">
+    <span class="pill pi">8 大能力域</span>
+    <span class="pill pg">13 本实战手册</span>
+    <span class="pill pa">附 WebGL / Three.js 图形专题</span>
+    <span class="pill pi">每本：场景 → 原理 → 实操 → 故障 → 取舍</span>
+  </div>
+  <nav>
+    <a href="#role">角色校准</a>
+    <a href="#arch">技能架构图</a>
+    <a href="#map">完整技能体系</a>
+    <a href="#level">能力分级</a>
+    <a href="#order">学习顺序</a>
+    <a href="#list">手册索引</a>
+  </nav>
+</header>
+
+<h2 id="role">一、前端架构师和高级前端差在哪</h2>
+<div class="scene">
+  <h4>一个真实的分水岭</h4>
+  <p>产品说：「给运营后台加一个 AI 问答和实时数据看板，先上线。」初级前端直接把接口返回拼到页面上，本地千条数据很流畅。上线后问题全来了：流式输出每次 append 都触发整页重渲染、卡顿；50 个运营同时打开长连接把浏览器和网关拖慢；不同团队各自封装 request，鉴权、错误码、埋点全不一致； components 没有边界，改一个按钮样式导致三个页面回归。</p>
+  <p>前端架构师会先定：状态放哪、组件与模块边界怎么划、接口契约与类型怎么统一、流式渲染怎么增量更新、性能预算与监控怎么设、权限与安全怎么在系统层而非页面层落实、未来要拆微前端时现在该留什么接口。前端架构师交付的不是「页面」，而是<strong>团队能长期高效、安全、稳定交付页面的系统</strong>。</p>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>关注「实现」</h4><p>把设计稿还原出来，组件能跑、接口能调、本地没报错。</p></div>
+  <div class="mini"><h4>关注「系统」</h4><p>模块边界、依赖方向、状态流、构建与部署、跨团队契约与复用。</p></div>
+  <div class="mini"><h4>关注「体验」</h4><p>性能预算、首屏与交互延迟、弱网与低端设备、流式与实时体验。</p></div>
+  <div class="mini"><h4>关注「底线与演进」</h4><p>安全与权限、可观测与排查、测试门禁、技术选型与升级路径。</p></div>
+</div>
+
+<h2 id="arch">二、前端架构师技能架构图</h2>
+<p>纵向是能力依赖与「浏览器加载 → 数据流入 → 交互呈现 → 工程交付」的生命周期；右侧三项横切能力（安全权限、可观测性、性能）必须在每一层被回答。点击任意技能块可进入对应手册。</p>
+<figure class="arch-figure">
+  <div class="arch-scroll">
+    <svg class="arch-svg" viewBox="0 0 1060 760" role="img" aria-labelledby="feTitle feDesc" xmlns="http://www.w3.org/2000/svg">
+      <title id="feTitle">前端架构师技能架构图</title>
+      <desc id="feDesc">顶部为架构判断与前端设计，中间为框架交互层、语言平台层、工程交付层，右侧为安全权限、可观测性、性能三项横切能力。</desc>
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="#94a3b8" />
+        </marker>
+      </defs>
+      <rect x="1" y="1" width="1058" height="758" rx="16" fill="#ffffff" stroke="#e4e8f0" />
+
+      <!-- L1 -->
+      <rect x="28" y="24" width="1004" height="96" rx="14" fill="#eef2ff" stroke="#c7d2fe" />
+      <text x="46" y="47" font-size="14" font-weight="800" fill="#3730a3">L1 · 架构判断与前端设计</text>
+      <text x="1014" y="46" font-size="10.5" fill="#4f46e5" text-anchor="end">对交付结果负责：边界 → 契约 → 复用 → 演进</text>
+      <rect x="44" y="60" width="972" height="46" rx="9" fill="#ffffff" stroke="#dcd8ff" />
+      <text x="58" y="88" font-size="12.5" font-weight="700" fill="#1f2430">13 · 微前端、组件库与设计系统、前端架构设计与技术选型</text>
+      <text x="998" y="88" font-size="10.8" fill="#6366f1" text-anchor="end">模块边界 · 跨团队契约 · 设计系统 · 升级与迁移</text>
+      <line x1="454" y1="121" x2="454" y2="135" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow)" />
+
+      <!-- L2 框架与交互 -->
+      <rect x="28" y="138" width="764" height="126" rx="12" fill="#eff6ff" stroke="#bfdbfe" />
+      <text x="42" y="160" font-size="11" font-weight="800" fill="#1d4ed8">L2</text>
+      <text x="42" y="178" font-size="12.2" font-weight="800" fill="#1d4ed8">框架与交互</text>
+      <a href="./04-Vue3架构与工程实践.html"><title>04 Vue3 架构与工程实践</title>
+        <rect class="node-box" x="134" y="186" width="151" height="68" rx="9" fill="#ffffff" stroke="#c7dcf8" />
+        <rect x="247" y="196" width="27" height="18" rx="5" fill="#2563eb" /><text x="260.5" y="209" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">04</text>
+        <text x="146" y="208" font-size="11" font-weight="700" fill="#1f2430">Vue3 架构</text>
+        <text x="146" y="228" font-size="10" fill="#64748b">组合式 API · 响应式原理</text>
+        <text x="146" y="244" font-size="10" fill="#64748b">组件边界 · 插件与 SSR</text>
+      </a>
+      <a href="./05-React与Next.js架构.html"><title>05 React 与 Next.js 架构</title>
+        <rect class="node-box" x="297" y="186" width="151" height="68" rx="9" fill="#ffffff" stroke="#c7dcf8" />
+        <rect x="410" y="196" width="27" height="18" rx="5" fill="#2563eb" /><text x="423.5" y="209" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">05</text>
+        <text x="309" y="208" font-size="11" font-weight="700" fill="#1f2430">React 与 Next.js</text>
+        <text x="309" y="228" font-size="10" fill="#64748b">渲染模型 · Hooks</text>
+        <text x="309" y="244" font-size="10" fill="#64748b">RSC · 路由与缓存</text>
+      </a>
+      <a href="./06-状态管理与数据流.html"><title>06 状态管理与数据流</title>
+        <rect class="node-box" x="460" y="186" width="151" height="68" rx="9" fill="#ffffff" stroke="#c7dcf8" />
+        <rect x="573" y="196" width="27" height="18" rx="5" fill="#2563eb" /><text x="586.5" y="209" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">06</text>
+        <text x="472" y="208" font-size="11" font-weight="700" fill="#1f2430">状态管理与数据流</text>
+        <text x="472" y="228" font-size="10" fill="#64748b">服务端/客户端状态分离</text>
+        <text x="472" y="244" font-size="10" fill="#64748b">Pinia · Zustand · 缓存</text>
+      </a>
+      <a href="./09-流式交互与实时前端.html"><title>09 流式交互与实时前端</title>
+        <rect class="node-box" x="623" y="186" width="151" height="68" rx="9" fill="#ffffff" stroke="#c7dcf8" />
+        <rect x="736" y="196" width="27" height="18" rx="5" fill="#2563eb" /><text x="749.5" y="209" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">09</text>
+        <text x="635" y="208" font-size="11" font-weight="700" fill="#1f2430">流式与实时前端</text>
+        <text x="635" y="228" font-size="10" fill="#64748b">SSE · WebSocket · 增量</text>
+        <text x="635" y="244" font-size="10" fill="#64748b">重连 · 中断 · 流式渲染</text>
+      </a>
+
+      <line x1="454" y1="265" x2="454" y2="277" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow)" />
+
+      <!-- L3 语言与平台 -->
+      <rect x="28" y="280" width="764" height="126" rx="12" fill="#f5f3ff" stroke="#ddd6fe" />
+      <text x="42" y="302" font-size="11" font-weight="800" fill="#5b21b6">L3</text>
+      <text x="42" y="320" font-size="12.2" font-weight="800" fill="#5b21b6">语言与平台</text>
+      <a href="./01-现代JavaScript与TypeScript.html"><title>01 现代 JavaScript 与 TypeScript</title>
+        <rect class="node-box" x="134" y="328" width="239" height="68" rx="9" fill="#ffffff" stroke="#ded8fb" />
+        <rect x="335" y="338" width="27" height="18" rx="5" fill="#7c3aed" /><text x="348.5" y="351" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">01</text>
+        <text x="146" y="350" font-size="11.5" font-weight="700" fill="#1f2430">现代 JavaScript 与 TypeScript</text>
+        <text x="146" y="370" font-size="10" fill="#64748b">异步模型 · 类型系统 · 泛型收窄</text>
+        <text x="146" y="386" font-size="10" fill="#64748b">工程级类型契约 · 模块化</text>
+      </a>
+      <a href="./02-浏览器原理与前端网络.html"><title>02 浏览器原理与前端网络</title>
+        <rect class="node-box" x="385" y="328" width="186" height="68" rx="9" fill="#ffffff" stroke="#ded8fb" />
+        <rect x="536" y="338" width="27" height="18" rx="5" fill="#7c3aed" /><text x="549.5" y="351" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">02</text>
+        <text x="397" y="350" font-size="11" font-weight="700" fill="#1f2430">浏览器与前端网络</text>
+        <text x="397" y="370" font-size="10" fill="#64748b">渲染管线 · 事件循环</text>
+        <text x="397" y="386" font-size="10" fill="#64748b">缓存 · CORS · 预加载</text>
+      </a>
+      <a href="./03-HTML-CSS与现代布局.html"><title>03 HTML/CSS 与现代布局</title>
+        <rect class="node-box" x="583" y="328" width="191" height="68" rx="9" fill="#ffffff" stroke="#ded8fb" />
+        <rect x="737" y="338" width="27" height="18" rx="5" fill="#7c3aed" /><text x="750.5" y="351" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">03</text>
+        <text x="595" y="350" font-size="11" font-weight="700" fill="#1f2430">HTML/CSS 与现代布局</text>
+        <text x="595" y="370" font-size="10" fill="#64748b">语义化 · Grid/Flex</text>
+        <text x="595" y="386" font-size="10" fill="#64748b">响应式 · 设计令牌</text>
+      </a>
+
+      <line x1="454" y1="407" x2="454" y2="419" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow)" />
+
+      <!-- L4 工程与交付 -->
+      <rect x="28" y="422" width="764" height="126" rx="12" fill="#ecfdf5" stroke="#a7f3d0" />
+      <text x="42" y="444" font-size="11" font-weight="800" fill="#047857">L4</text>
+      <text x="42" y="462" font-size="12.2" font-weight="800" fill="#047857">工程与交付</text>
+      <a href="./07-前端工程化与构建体系.html"><title>07 前端工程化与构建体系</title>
+        <rect class="node-box" x="134" y="470" width="314" height="68" rx="9" fill="#ffffff" stroke="#bdebd7" />
+        <rect x="410" y="480" width="27" height="18" rx="5" fill="#059669" /><text x="423.5" y="493" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">07</text>
+        <text x="146" y="492" font-size="11.5" font-weight="700" fill="#1f2430">前端工程化与构建体系</text>
+        <text x="146" y="512" font-size="10" fill="#64748b">Vite/Rollup · Monorepo · 依赖与包管理</text>
+        <text x="146" y="528" font-size="10" fill="#64748b">环境变量 · 分包 · CI 构建缓存</text>
+      </a>
+      <a href="./12-前端测试与质量门禁.html"><title>12 前端测试与质量门禁</title>
+        <rect class="node-box" x="460" y="470" width="314" height="68" rx="9" fill="#ffffff" stroke="#bdebd7" />
+        <rect x="736" y="480" width="27" height="18" rx="5" fill="#059669" /><text x="749.5" y="493" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">12</text>
+        <text x="472" y="492" font-size="11.5" font-weight="700" fill="#1f2430">前端测试与质量门禁</text>
+        <text x="472" y="512" font-size="10" fill="#64748b">单元/组件/E2E · Mock · 视觉回归</text>
+        <text x="472" y="528" font-size="10" fill="#64748b">类型检查 · Lint · 提交与发布门禁</text>
+      </a>
+
+      <!-- 右侧横切 -->
+      <rect x="808" y="138" width="224" height="410" rx="14" fill="#f8fafc" stroke="#cbd5e1" />
+      <text x="826" y="164" font-size="13" font-weight="800" fill="#1e293b">横切能力 · 贯穿每一层</text>
+      <text x="826" y="181" font-size="10.2" fill="#64748b">每个方案都要回答的验收项</text>
+
+      <rect x="822" y="194" width="196" height="108" rx="10" fill="#fff5f5" stroke="#fecaca" />
+      <rect x="836" y="206" width="27" height="18" rx="5" fill="#dc2626" /><text x="849.5" y="219" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">10</text>
+      <text x="871" y="220" font-size="12.5" font-weight="800" fill="#991b1b">安全与权限</text>
+      <text x="836" y="242" font-size="10.3" fill="#475569">· XSS / CSRF / CSP</text>
+      <text x="836" y="260" font-size="10.3" fill="#475569">· 前端鉴权与按钮级权限</text>
+      <text x="836" y="278" font-size="10.3" fill="#475569">· 敏感数据与依赖安全</text>
+
+      <rect x="822" y="312" width="196" height="108" rx="10" fill="#f5f3ff" stroke="#ddd6fe" />
+      <rect x="836" y="324" width="27" height="18" rx="5" fill="#7c3aed" /><text x="849.5" y="337" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">11</text>
+      <text x="871" y="338" font-size="12.5" font-weight="800" fill="#5b21b6">可观测与追踪</text>
+      <text x="836" y="360" font-size="10.3" fill="#475569">· 错误追踪与 SourceMap</text>
+      <text x="836" y="378" font-size="10.3" fill="#475569">· RUM 性能与用户行为</text>
+      <text x="836" y="396" font-size="10.3" fill="#475569">· 告警、埋点与排障</text>
+
+      <rect x="822" y="430" width="196" height="108" rx="10" fill="#fffbeb" stroke="#fde68a" />
+      <rect x="836" y="442" width="27" height="18" rx="5" fill="#d97706" /><text x="849.5" y="455" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">08</text>
+      <text x="871" y="456" font-size="12.5" font-weight="800" fill="#92400e">性能与体验</text>
+      <text x="836" y="478" font-size="10.3" fill="#475569">· Core Web Vitals 预算</text>
+      <text x="836" y="496" font-size="10.3" fill="#475569">· 首屏/交互/长列表</text>
+      <text x="836" y="514" font-size="10.3" fill="#475569">· 弱网与低端设备降级</text>
+
+      <text x="530" y="588" font-size="10.8" fill="#64748b" text-anchor="middle">读图：L3 语言与平台支撑 L2 框架交互与 L4 工程交付，L1 把能力组织成可演进的前端架构；右侧三项横切能力贯穿全部层级。</text>
+      <text x="530" y="616" font-size="10.5" fill="#94a3b8" text-anchor="middle">归档专题（WebGL / Three.js 图形）见本目录，按需查阅。</text>
+    </svg>
+  </div>
+  <figcaption><strong>图 1 · 前端架构师技能架构图。</strong>纵向是能力依赖，右侧是安全、可观测、性能三项横切验收项；编号对应 13 本手册，模块可点击跳转。</figcaption>
+</figure>
+
+<h2 id="map">三、完整技能体系：8 大能力域、13 项技能</h2>
+<p>每项说明「学什么」和「为什么架构师必须会」，并链接到对应手册。</p>
+
+<h3>A. 语言与平台基础</h3>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./01-现代JavaScript与TypeScript.html"><span class="idx">01</span><span><span class="ttl">现代 JavaScript 与 TypeScript</span><span class="desc">异步与事件循环、模块化、类型系统、泛型与类型收窄、接口契约。为什么必须会：类型是跨团队契约，后端字段一改前端全量报错比上线后白屏便宜得多。</span></span></a></li>
+  <li><a class="toc-item" href="./02-浏览器原理与前端网络.html"><span class="idx">02</span><span><span class="ttl">浏览器原理与前端网络</span><span class="desc">渲染管线、重排重绘、事件循环、HTTP 缓存、CORS、预加载与资源优先级。为什么必须会：首屏慢、白屏、跨域、内存泄漏的最后一层真相都在浏览器里。</span></span></a></li>
+  <li><a class="toc-item" href="./03-HTML-CSS与现代布局.html"><span class="idx">03</span><span><span class="ttl">HTML/CSS 与现代布局</span><span class="desc">语义化与可访问性、Flex/Grid、响应式、层叠与作用域、设计令牌。为什么必须会：结构是样式与交互的地基，也是无障碍和 SEO 的底线。</span></span></a></li>
+</ul>
+
+<h3>B. 框架与应用架构</h3>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./04-Vue3架构与工程实践.html"><span class="idx">04</span><span><span class="ttl">Vue3 架构与工程实践</span><span class="desc">响应式原理、组合式 API、组件边界与通信、插件、路由与 SSR 基础。为什么必须会：Vue3 是国内企业后台主流，组件与状态边界错了，规模一大就互相污染。</span></span></a></li>
+  <li><a class="toc-item" href="./05-React与Next.js架构.html"><span class="idx">05</span><span><span class="ttl">React 与 Next.js 架构</span><span class="desc">渲染与协调模型、Hooks 规则、Server Components、路由与缓存、流式 SSR。为什么必须会：React/Next.js 是国际化与 AI 应用主流，渲染边界决定性能与交付形态。</span></span></a></li>
+  <li><a class="toc-item" href="./06-状态管理与数据流.html"><span class="idx">06</span><span><span class="ttl">状态管理与数据流架构</span><span class="desc">服务端状态与客户端状态分离、Pinia/Zustand/Redux、缓存失效与乐观更新、单向数据流。为什么必须会：状态放错地方会导致全页重渲染、数据不同步和难以复现的竞态 Bug。</span></span></a></li>
+</ul>
+
+<h3>C. 工程与构建</h3>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./07-前端工程化与构建体系.html"><span class="idx">07</span><span><span class="ttl">前端工程化与构建体系</span><span class="desc">Vite/Rollup、Monorepo、包管理与依赖治理、环境变量、分包与产物优化、CI 构建缓存。为什么必须会：构建与依赖决定了几十个项目的交付速度、可复现性和安全面。</span></span></a></li>
+  <li><a class="toc-item" href="./12-前端测试与质量门禁.html"><span class="idx">12</span><span><span class="ttl">前端测试与质量门禁</span><span class="desc">单元/组件/E2E 分层、Mock 与契约、视觉回归、类型/Lint/CI 门禁。为什么必须会：没有门禁的重构等于赌博，前端回归往往比后端更隐蔽。</span></span></a></li>
+</ul>
+
+<h3>D. 体验与性能</h3>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./08-前端性能优化与Core-Web-Vitals.html"><span class="idx">08</span><span><span class="ttl">前端性能优化与 Core Web Vitals</span><span class="desc">LCP/INP/CLS、性能预算、首屏与长列表、图片与字体、弱网与低端设备降级。为什么必须会：性能是用户体验与转化率，也是架构取舍的硬指标，不是上线前再「优化一下」。</span></span></a></li>
+</ul>
+
+<h3>E. 实时与流式</h3>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./09-流式交互与实时前端.html"><span class="idx">09</span><span><span class="ttl">流式交互与实时前端</span><span class="desc">SSE 与 WebSocket 选型、AI 流式输出增量渲染、断线重连与去重、中断与取消、多实例广播配合。为什么必须会：智能体问答、进度回传、实时看板是当下最常见需求，处理不好会卡死浏览器并打满连接。</span></span></a></li>
+</ul>
+
+<h3>F. 安全与权限</h3>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./10-前端安全与权限控制.html"><span class="idx">10</span><span><span class="ttl">前端安全与权限控制</span><span class="desc">XSS/CSRF/CSP、令牌存储与刷新、路由与按钮级权限、越权与 IDOR、依赖与供应链安全。为什么必须会：前端是攻击入口和用户数据展示面，权限只藏按钮等于没有权限。</span></span></a></li>
+</ul>
+
+<h3>G. 可观测性</h3>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./11-前端可观测性与错误追踪.html"><span class="idx">11</span><span><span class="ttl">前端可观测性与错误追踪</span><span class="desc">错误采集与 SourceMap、RUM 性能指标、用户行为与漏斗、traceId 串联后端、告警与发布门禁。为什么必须会：前端问题发生在用户设备上，没有观测就只能靠用户截图猜。</span></span></a></li>
+</ul>
+
+<h3>H. 架构与演进</h3>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./13-微前端组件库与前端架构设计.html"><span class="idx">13</span><span><span class="ttl">微前端、组件库与前端架构设计</span><span class="desc">模块化单体与微前端选型、Module Federation / 沙箱隔离、设计系统与组件库治理、技术选型与 ADR、渐进升级。为什么必须会：这是把前 12 项组织成能支撑多团队多年演进方案的总纲。</span></span></a></li>
+</ul>
+
+<h2 id="level">四、能力分级</h2>
+<div class="table-scroll">
+<table class="compact">
+<tr><th>维度</th><th>L1 能实现</th><th>L2 能负责</th><th>L3 能设计</th><th>L4 能定方向</th></tr>
+<tr><td><strong>代码与类型</strong></td><td>按设计稿实现页面，能调接口</td><td>熟练 TS，能抽象可复用组件与类型契约</td><td>定工程级类型/API 契约与代码规范</td><td>建立跨团队类型与组件标准体系</td></tr>
+<tr><td><strong>架构与边界</strong></td><td>在既有结构内写页面</td><td>独立负责一个模块的状态与组件边界</td><td>设计应用架构、状态流与跨团队集成</td><td>决定单体/微前端与平台化演进路线</td></tr>
+<tr><td><strong>体验与性能</strong></td><td>关注基本流畅度</td><td>能定位并修复常见卡顿与首屏慢</td><td>定义性能预算、监控与优化体系</td><td>对整体体验指标与端侧成本负责</td></tr>
+<tr><td><strong>安全与质量</strong></td><td>遵守安全与测试规范</td><td>处理 XSS/权限、补关键测试</td><td>设计权限体系、CI 门禁与可观测性</td><td>建设组织级安全、质量与发布治理</td></tr>
+<tr><td><strong>影响力</strong></td><td>同步任务，写清楚说明</td><td>带小需求、做代码评审</td><td>推动跨团队方案落地、写 ADR</td><td>影响技术战略、建设计系统与梯队</td></tr>
+</table>
+</div>
+
+<h2 id="order">五、推荐学习顺序</h2>
+<div class="grid2">
+  <div class="mini"><h4>阶段一 · 地基：能写、能懂</h4><p><strong>01 → 02 → 03 → 04</strong>（或 05 二选一深入）。目标：类型、浏览器、布局与一个主框架都扎实，能独立负责业务模块。</p></div>
+  <div class="mini"><h4>阶段二 · 工程：能协作、能交付</h4><p><strong>06 → 07 → 12</strong>。目标：掌握状态流、Monorepo/构建、测试门禁，能参与多人协作与 CI 交付。</p></div>
+  <div class="mini"><h4>阶段三 · 体验与底线：能扛、能守</h4><p><strong>08 → 09 → 10 → 11</strong>。目标：性能预算、流式实时、安全权限、可观测与线上排障。</p></div>
+  <div class="mini"><h4>阶段四 · 架构：能取舍、能带人</h4><p><strong>13</strong>，并回读 <code>../后端架构师/25-架构师软技能与技术领导力.html</code>。目标：技术选型、微前端与组件库治理、ADR 与跨团队推动。</p></div>
+</div>
+<div class="note ok"><strong>与另外两条主线的衔接：</strong>流式交互（09）配合 <code>../后端架构师/11-SSE与WebSocket.html</code>，智能体问答前端配合 <code>../智能体架构师/</code>，安全与权限配合 <code>../后端架构师/19-安全架构与认证授权.html</code>，交付与部署配合 <code>../运维部署安全等保其他/</code>。</div>
+
+<h2 id="list">六、手册索引</h2>
+<div class="table-scroll">
+<table class="compact">
+<tr><th>编号</th><th>手册</th><th>能力域</th><th>核心产出</th></tr>
+<tr><td>01</td><td><a href="./01-现代JavaScript与TypeScript.html">现代 JavaScript 与 TypeScript</a></td><td>语言与平台基础</td><td>工程级类型契约与异步模型</td></tr>
+<tr><td>02</td><td><a href="./02-浏览器原理与前端网络.html">浏览器原理与前端网络</a></td><td>语言与平台基础</td><td>渲染/缓存/跨域问题的定位能力</td></tr>
+<tr><td>03</td><td><a href="./03-HTML-CSS与现代布局.html">HTML/CSS 与现代布局</a></td><td>语言与平台基础</td><td>语义化、响应式与设计令牌落地</td></tr>
+<tr><td>04</td><td><a href="./04-Vue3架构与工程实践.html">Vue3 架构与工程实践</a></td><td>框架与应用架构</td><td>响应式心智与组件边界设计</td></tr>
+<tr><td>05</td><td><a href="./05-React与Next.js架构.html">React 与 Next.js 架构</a></td><td>框架与应用架构</td><td>渲染边界与全栈 React 方案</td></tr>
+<tr><td>06</td><td><a href="./06-状态管理与数据流.html">状态管理与数据流架构</a></td><td>框架与应用架构</td><td>服务端/客户端状态分层与缓存策略</td></tr>
+<tr><td>07</td><td><a href="./07-前端工程化与构建体系.html">前端工程化与构建体系</a></td><td>工程与构建</td><td>Monorepo、构建优化与依赖治理</td></tr>
+<tr><td>08</td><td><a href="./08-前端性能优化与Core-Web-Vitals.html">前端性能优化与 Core Web Vitals</a></td><td>体验与性能</td><td>性能预算、诊断与优化闭环</td></tr>
+<tr><td>09</td><td><a href="./09-流式交互与实时前端.html">流式交互与实时前端</a></td><td>实时与流式</td><td>SSE/WebSocket 流式渲染与重连</td></tr>
+<tr><td>10</td><td><a href="./10-前端安全与权限控制.html">前端安全与权限控制</a></td><td>安全与权限</td><td>XSS/CSRF 防线与权限模型</td></tr>
+<tr><td>11</td><td><a href="./11-前端可观测性与错误追踪.html">前端可观测性与错误追踪</a></td><td>可观测性</td><td>错误/RUM/链路与告警</td></tr>
+<tr><td>12</td><td><a href="./12-前端测试与质量门禁.html">前端测试与质量门禁</a></td><td>工程与构建</td><td>测试分层与 CI 门禁</td></tr>
+<tr><td>13</td><td><a href="./13-微前端组件库与前端架构设计.html">微前端、组件库与前端架构设计</a></td><td>架构与演进</td><td>边界、设计系统与演进路线</td></tr>
+</table>
+</div>
+<div class="note"><strong>归档专题：</strong><a href="./WebGL-ThreeJS快速学习手册.html">WebGL-ThreeJS 快速学习手册</a>、<a href="./WebGL-最小代码骨架-demo.html">WebGL 最小代码骨架 Demo</a>、<a href="./webgl.html">WebGL 核心概念笔记</a>（图形与 3D 方向，按需查阅）。<a href="../00-全栈学习总导航.html">← 返回总导航</a></div>
+
+<footer>前端架构师学习手册 · 技能地图 · 8 大能力域 · 13 本专题手册</footer>
+</div>
+</body>
+</html>

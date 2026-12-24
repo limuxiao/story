@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>06 · 状态管理与数据流架构｜前端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">FRONTEND ARCHITECT · 06</span>
+  <h1>状态管理与数据流架构</h1>
+  <p class="lead">「登录后用户信息放哪？」——有人塞进 Pinia，有人塞 localStorage，有人每个页面各请求一次；「订单列表刷新后筛选条件丢了」——因为筛选状态放错了层；「把接口数据全放全局 store，结果缓存永远不会失效，改了订单详情返回列表还是旧数据」。前端状态管理的核心不是选哪个库，而是<strong>先分清状态的种类与归属，再选合适的载体</strong>。</p>
+  <div class="pills">
+    <span class="pill pi">前置：01 JS/TS · 04 Vue3 / 05 React</span>
+    <span class="pill pg">产出：能设计分层状态与缓存失效策略</span>
+    <span class="pill pa">关键词：服务端状态 · 客户端状态 · Pinia/Zustand · 缓存失效 · 乐观更新</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>一个「全局 store 垃圾桶」的演化史</h4>
+  <p>项目初期为了省事，所有接口数据都 <code>store.orders = await getOrders()</code> 塞进全局 store。半年后：列表页、详情页、报表页各维护一份订单数据，改了详情返回列表不更新；用户退出登录，store 没清干净，下一个登录用户短暂看到前一个人的数据；store 文件 2000 行，没人敢删任何字段。与此同时，筛选条件只在组件内存里，浏览器后退就丢。</p>
+  <p>根因是没有区分<strong>「服务端拥有的状态」和「客户端拥有的状态」</strong>，把前者当后者手动同步。这一章给出可落地的分层模型。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>按来源与生命周期把状态分成 4 类，并为每类选对载体。</li>
+  <li>用服务端状态库（TanStack Query / SWR）管理缓存、失效与乐观更新，而非手写全局同步。</li>
+  <li>设计 URL 状态、会话状态、局部状态的归属规则，避免状态漂移与串号。</li>
+  <li>能诊断缓存陈旧、退出登录数据残留、并发写覆盖等典型故障。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：状态有「主人」，别把别人的账记在自己本上</h2>
+<div class="model">
+  <p>把状态想成<strong>账本</strong>：订单数据是<strong>数据库（服务端）的账</strong>，前端只是「抄了一份近期副本（缓存）」，副本迟早要向正本核对或作废；筛选条件、当前 Tab、滚动位置是<strong>用户本次浏览的状态</strong>，最适合记在 URL 里（可分享、可后退）；登录会话是<strong>身份状态</strong>，短期放内存、刷新用安全 Cookie 恢复；弹窗开合、输入框草稿是<strong>组件局部状态</strong>，用完即弃。把「服务端的账」硬抄进全局 store 自己维护，等于替数据库干了它不放心交给你的活。</p>
+  <pre>状态四象限与归属
+
+                    生命周期长 ──────────────────────────▶
+    ┌─────────────────────────┬──────────────────────────────┐
+    │ 会话/身份状态            │ 服务端状态（缓存）            │
+    │ Pinia/Zustand + 内存     │ TanStack Query / SWR         │
+    │ 登出必须整体清除          │ key 失效/重取，不手动同步     │
+    ├─────────────────────────┼──────────────────────────────┤
+    │ 局部 UI 状态             │ URL 状态                     │
+    │ useState/ref            │ query string / router        │
+    │ 弹窗、输入、hover        │ 筛选、分页、排序、Tab         │
+    └─────────────────────────┴──────────────────────────────┘
+                    生命周期短 ──────────────────────────▶
+
+  数据流：URL/用户操作 ──▶ 触发查询(key 变化) ──▶ 服务端状态缓存
+          写操作 ──▶ API ──▶ 失效相关 key / 乐观更新 ──▶ 自动重取
+          登出 ──▶ 清会话 store + clear(queryClient) + 清本地敏感缓存</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>服务端状态 ≠ 全局状态</h4><p>服务端状态有「陈旧、失效、重取、后台刷新」等特有语义，交给专用库；Pinia/Zustand 只放真正的客户端全局状态（会话、主题、权限）。</p></div>
+  <div class="mini"><h4>URL 是最好的共享状态</h4><p>筛选、分页、排序、Tab 放 URL：可分享、可后退、刷新不丢、多标签页互不干扰，还天然可缓存对应的查询结果。</p></div>
+  <div class="mini"><h4>缓存失效比缓存写入重要</h4><p>写操作后不要手动改各处缓存副本，而是「失效（invalidate）相关 key」，让订阅该 key 的视图自动重取，单一真相源。</p></div>
+  <div class="mini"><h4>登出要「清零」</h4><p>登出必须清空会话 store、query 缓存、localStorage 中用户数据，并重置未完成的请求，防止串号与隐私泄露。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.1 用 TanStack Query 管理服务端状态</h3>
+<pre><code>import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+
+// 查询键分层：越具体越靠后，便于按前缀批量失效
+const orderKeys = {
+  all: ['orders'] as const,
+  list: (params: OrderQuery) =&gt; ['orders', 'list', params] as const,
+  detail: (id: string) =&gt; ['orders', 'detail', id] as const,
+};
+
+function useOrders(params: OrderQuery) {
+  return useQuery({
+    queryKey: orderKeys.list(params),
+    queryFn: () =&gt; listOrders(params),
+    staleTime: 30_000,          // 30s 内视为新鲜，避免重复请求
+    retry: (count, err) =&gt; count &lt; 2 &amp;&amp; !(err instanceof ApiError &amp;&amp; err.status &lt; 500),
+  });
+}
+
+function useRefund() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (cmd: RefundCmd) =&gt; refund(cmd),
+    onSuccess: (_data, cmd) =&gt; {
+      qc.invalidateQueries({ queryKey: orderKeys.all });   // 失效所有订单缓存，自动重取
+      // 或精细失效：qc.invalidateQueries({ queryKey: orderKeys.detail(cmd.orderId) });
+    },
+  });
+}</code></pre>
+<table>
+  <tr><th>配置/机制</th><th>解决什么</th><th>注意</th></tr>
+  <tr><td>分层 queryKey</td><td>写操作后按前缀精确或批量失效</td><td>key 必须包含所有影响结果的参数（筛选/分页/用户）</td></tr>
+  <tr><td><code>staleTime</code></td><td>避免每次挂载重复请求</td><td>与业务可接受陈旧窗口匹配，别一律设 0 或 Infinity</td></tr>
+  <tr><td>条件 <code>retry</code></td><td>网络抖动重试，4xx 不重试</td><td>非幂等写操作不要盲目重试，需幂等键</td></tr>
+  <tr><td>窗口聚焦重取</td><td>用户切回标签页自动刷新</td><td>高敏感页面按需关闭，避免无谓请求</td></tr>
+</table>
+
+<h3>3.2 乐观更新：让交互即时，失败可回滚</h3>
+<pre><code>function useToggleStar() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =&gt; setStar(id),
+    onMutate: async (id) =&gt; {
+      await qc.cancelQueries({ queryKey: orderKeys.all });
+      const prev = qc.getQueryData&lt;Order[]&gt;(orderKeys.all);
+      qc.setQueryData&lt;Order[]&gt;(orderKeys.all, old =&gt;
+        old?.map(o =&gt; o.id === id ? { ...o, starred: !o.starred } : o));
+      return { prev };                       // 保存快照用于回滚
+    },
+    onError: (_e, _id, ctx) =&gt; {
+      if (ctx?.prev) qc.setQueryData(orderKeys.all, ctx.prev);   // 失败回滚
+    },
+    onSettled: () =&gt; qc.invalidateQueries({ queryKey: orderKeys.all }),
+  });
+}</code></pre>
+<p>乐观更新的前提是「失败可回滚、冲突可处理」：保存旧快照、失败还原并最终以服务端为准。资金、库存等强一致写操作不要用乐观更新假装成功。</p>
+
+<h3>3.3 URL 状态与会话状态</h3>
+<pre><code>// 筛选与分页放 URL：可分享、可后退、刷新不丢
+const [params, setParams] = useSearchParams();
+const query: OrderQuery = {
+  status: params.get('status') ?? 'ALL',
+  page: Number(params.get('page') ?? 1),
+  keyword: params.get('q') ?? '',
+};
+function updateQuery(patch: Partial&lt;OrderQuery&gt;) {
+  const next = new URLSearchParams(params);
+  Object.entries(patch).forEach(([k, v]) =&gt; v != null &amp;&amp; v !== '' &amp;&amp; next.set(k, String(v)));
+  next.delete('page');                        // 改筛选条件时重置分页
+  setParams(next);
+}
+
+// 会话状态：只放身份与权限，登出整体清空
+// stores/session.ts (Pinia 示例)
+// logout() { this.user = null; this.token = null; queryClient.clear(); localStorage.removeItem('...'); }</code></pre>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：改完订单详情，返回列表还是旧数据</h4>
+  <p><span class="stage">现象</span>详情页修改金额并保存成功，返回列表页金额未变，刷新才对。</p>
+  <p><span class="stage">原因</span>列表数据被手写存进全局 store，详情页写成功后只更新了详情，没有失效列表那份副本；两个副本各活各的。</p>
+  <p><span class="stage">修复</span>列表与详情都改为服务端状态查询，写成功后 <code>invalidateQueries({ queryKey: orderKeys.all })</code> 统一失效；若必须保留全局 store，则建立「写操作 → 失效/更新相关副本」的集中约定并加测试，但更推荐消除手工副本。</p>
+</div>
+<div class="debug">
+  <h4>现场二：用户 A 退出，用户 B 短暂看到 A 的数据</h4>
+  <p><span class="stage">现象</span>同一浏览器切换账号后，新账号首页闪现旧账号的订单与头像。</p>
+  <p><span class="stage">原因</span>登出只清了 token，没有清 Pinia 用户数据、Query 缓存与 localStorage；新登录瞬间缓存命中，先渲染了旧数据再被新请求覆盖。</p>
+  <p><span class="stage">修复</span>登出流程统一编排：清会话 store → <code>queryClient.clear()</code> → 清理本地存储与未完成请求 → 跳转登录页；queryKey 中包含用户 ID 作为额外隔离；敏感数据不落 localStorage。把「登出清零」做成自动化用例。</p>
+</div>
+<div class="debug">
+  <h4>现场三：queryKey 漏参数，两页数据串了</h4>
+  <p><span class="stage">现象</span>切换筛选条件后列表偶尔显示上一组条件的结果。</p>
+  <p><span class="stage">原因</span><code>queryKey: ['orders', status]</code> 漏了 <code>keyword</code> 与 <code>page</code>，两个不同查询命中同一缓存键；或时间范围参数没进 key。</p>
+  <p><span class="stage">修复</span>queryKey 必须包含所有影响响应结果的参数（含筛选、分页、排序、租户/用户），统一用 <code>orderKeys.list(params)</code> 生成，禁止手写零散 key；用 TypeScript 约束 queryFn 参数与 key 同源。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">服务端状态</span></td><td>手写全局副本，缓存陈旧与重复请求</td><td>所有来自 API 的数据</td><td>当成普通全局状态手动同步</td></tr>
+<tr><td><span class="term">客户端状态</span></td><td>与服务端状态混用，职责不清</td><td>会话、主题、局部 UI</td><td>把接口数据也塞进全局 store</td></tr>
+<tr><td><span class="term">queryKey</span></td><td>缓存串数据或命中错误</td><td>TanStack Query / SWR</td><td>漏放影响结果的参数</td></tr>
+<tr><td><span class="term">缓存失效 Invalidation</span></td><td>写后手动改多处副本，漏改就脏</td><td>写操作成功后</td><td>以为写成功就等于所有视图已更新</td></tr>
+<tr><td><span class="term">乐观更新</span></td><td>交互等待接口返回显得卡顿</td><td>高可用、可回滚的写操作</td><td>在资金/库存等强一致场景假装成功</td></tr>
+<tr><td><span class="term">URL 状态</span></td><td>筛选/分页刷新丢失、无法分享</td><td>列表筛选、Tab、排序</td><td>全塞进组件内存或全局 store</td></tr>
+<tr><td><span class="term">Pinia / Zustand</span></td><td>全局状态无结构、无清理</td><td>会话、权限、主题等客户端全局态</td><td>当服务端数据缓存用</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：制定团队状态规范</h2>
+<ul>
+  <li><strong>一张决策表</strong>：服务端数据 → Query/SWR；可分享的浏览条件 → URL；身份与权限 → session store（登出清零）；仅当前组件用 → 局部 state。写进团队规范并在评审中核对，避免每人一套。</li>
+  <li><strong>缓存键与失效约定</strong>：集中定义 queryKey factory（如 <code>orderKeys</code>），禁止散落字符串；写操作Default失效对应前缀，特殊性能优化才用精确更新并记录理由。</li>
+  <li><strong>安全与多租户</strong>：queryKey 含用户/租户标识；登出统一清缓存；敏感数据不持久化到 localStorage，令牌用 HttpOnly Cookie（见 10）。</li>
+  <li><strong>反模式</strong>：全局 store 存所有接口响应；用 <code>watch</code> 把 store 同步来同步去；<code>queryKey</code> 手工拼字符串还漏参数；乐观更新无回滚；把 SSR 初始数据又手动灌进客户端 store 造成双份真相。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜状态归属</strong><p>为「订单列表 + 详情 + 退款」分类状态：筛选条件、订单列表、当前选中订单、弹窗开关、登录用户、退款结果提示。请给出每项的载体。</p></div>
+<div class="answer"><strong>参考答案：</strong>筛选条件与分页 → URL；订单列表、订单详情 → 服务端状态（TanStack Query，key 含筛选/用户）；当前选中订单 ID → URL 或路由参数；弹窗开关 → 组件局部 state；登录用户与权限 → session store（内存 + HttpOnly Cookie 恢复，登出清零）；退款结果提示 → 局部 state 或全局 toast 服务。退款成功后失效 <code>orderKeys.all</code>，让列表与详情自动重取。没有任何一项需要「手写全局订单副本」。</div>
+<div class="exercise"><strong>题 2｜缓存失效</strong><p>为什么「写成功后失效相关 key」优于「写成功后手动更新所有相关缓存」？</p></div>
+<div class="answer"><strong>参考答案：</strong>手动更新要求你穷举所有受影响副本（列表、详情、统计、聚合），漏一处就脏，且列表排序/分页/筛选组合很多，几乎无法穷举；失效是把这些副本标记为陈旧，由订阅方按需重取，服务端返回最新真相，单一来源、可维护。只有在极高频、强实时体验场景才用精确更新或乐观更新，并配回滚与最终失效。</div>
+<div class="exercise"><strong>题 3｜串号防护</strong><p>请设计一套「切换账号绝不串数据」的防线。</p></div>
+<div class="answer"><strong>参考答案：</strong>① queryKey 含用户/租户 ID，天然隔离；② 登出编排统一清理 session store、<code>queryClient.clear()</code>、localStorage 与未完成请求；③ 令牌 HttpOnly Cookie，敏感数据不落本地持久存储；④ 请求层在 401/用户切换时取消在途请求并清空缓存；⑤ 加自动化用例覆盖「A 登录→登出→B 登录」断言不出现 A 的数据。多层防御而非单点依赖。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>服务端状态与客户端状态的本质区别是什么？为什么不该把接口数据手抄进全局 store？</li>
+  <li>为什么筛选/分页/排序优先放 URL？它同时解决了哪几个问题？</li>
+  <li>queryKey 为什么要包含所有影响结果的参数？漏一个会怎样？</li>
+  <li>缓存失效与手动更新副本的取舍是什么？乐观更新的前提是什么？</li>
+  <li>登出时为什么必须清 Query 缓存与本地存储，而不只是删 token？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>状态有了清晰归属，接下来让团队协作可复现：<a href="./07-前端工程化与构建体系.html">07 前端工程化与构建体系</a>；流式场景下服务端状态如何增量更新见 <a href="./09-流式交互与实时前端.html">09 流式交互与实时前端</a>；测试与质量门禁见 <a href="./12-前端测试与质量门禁.html">12 前端测试与质量门禁</a>。也可回 <a href="./00-前端架构师技能地图.html">技能地图</a>。</p>
+
+<footer>前端架构师学习手册 · 06/13 · 状态管理与数据流架构</footer>
+</div>
+</body>
+</html>

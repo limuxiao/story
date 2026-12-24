@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>11 · SSE 与 WebSocket 实时通信｜后端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">BACKEND ARCHITECT · 11</span>
+  <h1>SSE 与 WebSocket 实时通信</h1>
+  <p class="lead">AI 助手要逐字吐答案，工单改派要在 1 秒内出现在对方屏幕上，大屏上还挂着 2000 个坐席——用轮询扛，数据库先倒；换成「长连接」之后，为什么一开 Nginx 缓冲就卡成 PPT、切个标签页回来连接就断、再加一台实例消息就丢了一半？</p>
+  <div class="pills">
+    <span class="pill pi">轮询 / 长轮询 / SSE / WebSocket 选型</span>
+    <span class="pill pg">SseEmitter · 心跳 · Last-Event-ID 补发</span>
+    <span class="pill pa">Nginx 缓冲 · 多实例广播 · 连接数估算</span>
+  </div>
+  <nav>
+    <a href="#problem">一、问题</a>
+    <a href="#model">二、心智模型</a>
+    <a href="#walk">三、从零跑通</a>
+    <a href="#debug">四、失败现场</a>
+    <a href="#terms">五、名词对照</a>
+    <a href="#architect">六、架构师视角</a>
+    <a href="#exercise">七、练习</a>
+    <a href="#check">八、自检</a>
+    <a href="#next">九、下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>场景：一个客服 SaaS 的「实时」改造</h4>
+  <p>产品提了三个需求：① AI 助手回答逐字显示，第一个字 500ms 内出现；② 工单被改派、升级时坐席屏幕 1 秒内更新；③ 运营大屏 2000 个坐席在线，每 5 秒刷新汇总数字。第一版全用「每 2 秒轮询」：2000 坐席 × 每 2 秒一次 = 1000 QPS 的「什么都没变」查询，数据库 70% CPU 被吃掉，改派最坏 2 秒才到，AI 回答要等 8 秒生成完一次性返回。</p>
+  <p>第二版换成长连接，问题换了一批：直连 8080 逐字流畅，一过 Nginx 就每 30 秒蹦出一整段；页面切后台一分钟回来，连接断了、消息没了；上了两台实例后坐席说「时好时坏，有时永远收不到」。</p>
+</div>
+<p>三个需求都叫「实时」，本质却不同：AI 回答是<strong>服务端→客户端的单向流</strong>，工单通知是<strong>低频、可恢复的单向事件</strong>，后面的在线聊天、协同编辑是<strong>高频双向</strong>。轮询、长轮询、SSE、WebSocket 是同一根数轴上的四个点：越往右延迟越低，服务端要维护的状态越多，对网关和扩容要求越高。</p>
+<div class="note"><strong>学完这一章，你能做到：</strong>拿到实时需求先按方向、频率、可靠性、部署环境定协议；用 <code>SseEmitter</code> 写出带连接注册表、心跳、超时清理、<code>Last-Event-ID</code> 补发的服务；让 Nginx 正确放行长连接；用 Redis Pub/Sub 做多实例扇出；按连接数、FD、心跳估容量。请记住：实时通道只是加速器，可靠的实时系统 = 实时通道 + 可补发的事件日志 + 客户端对账。</div>
+
+<h2 id="model">二、心智模型</h2>
+<div class="model">
+  <p><strong>一句话比喻：</strong>轮询像反复刷新快递官网；长轮询像让快递员守在门口，有件才走；SSE 是「广播电台」——一个频道持续往听众单向播，听众想说话另打一通 HTTP 电话；WebSocket 是「对讲机」——建好通话后双方随时抢话，但对讲机要你自己保管、自己充电、自己约暗号。</p>
+  <h3>SSE 的端到端结构：一条 TCP 长连接 + 一张本地连接表 + 一条广播总线</h3>
+<pre><code> 业务服务 ──① INCR 取 id、写 Stream 日志 ──▶ ② PUBLISH rt:event（每个实例都订阅）
+                                                      │
+                          ┌───────────────────────────┴───────────────────────────┐
+                   ┌──────▼──────────────┐                              ┌─────────▼───────────┐
+                   │ 实例 A               │                              │ 实例 B               │
+                   │ registry: userId →   │                              │ registry: userId →   │
+                   │   Set&lt;SseEmitter&gt;    │                              │   Set&lt;SseEmitter&gt;    │
+                   └──────┬──────────────┘                              └─────────┬───────────┘
+                    ③ 只写连在本实例上的连接                                     │
+                   ┌──────▼──────────────┐                              ┌─────────▼───────────┐
+   浏览器 ◀─④ SSE──│ Nginx buffering off │                              │ Nginx buffering off │
+                   └─────────────────────┘                              └─────────────────────┘
+ 断线重连闭环：浏览器带 Last-Event-ID: 42 ─▶ 任意实例 ─▶ 从日志取 id &gt; 42 的事件按序补发
+</code></pre>
+  <h3>关键角色怎么协作</h3>
+  <ul>
+    <li><strong>SseEmitter（连接持有者）：</strong>本质是一次「不结束的 HTTP 响应」。每次 <code>send()</code> 往同一个 TCP 连接写一段 <code>text/event-stream</code> 文本；等待时不占 Tomcat 工作线程，但每条连接占一个 socket、一个 FD 和一个对象。</li>
+    <li><strong>连接注册表 registry：</strong><code>userId → 一组 SseEmitter</code> 的本机内存索引（多标签页所以是集合），只记录「本实例持有的连接」，实例重启就空了——这是「多实例收不到」的根源。</li>
+    <li><strong>事件日志 + 广播总线：</strong>总线（Redis Pub/Sub 或 MQ）解决「请求落在 B，连接挂在 A」，只扇出不存储；日志（Redis Stream）按用户存带递增 id 的最近事件，让重连落到任意实例都有东西可补。</li>
+    <li><strong>网关 Nginx：</strong>长连接在这里数量翻倍，且它默认缓冲响应、默认 60 秒没数据就断——两条默认值都和 SSE 正面冲突。</li>
+  </ul>
+  <h3>WebSocket：一次 HTTP 握手，之后是双向帧</h3>
+<pre><code> GET /ws/notify HTTP/1.1 ─▶ 校验 Origin/Token ─▶ 101 Switching Protocols
+   Upgrade: websocket, Connection: Upgrade, Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==
+   ◀─ Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=；此后这条 TCP 只传帧，不再说 HTTP
+ 帧: FIN(1b)+opcode(4b) | MASK(1b)+len(7b) | [扩展长度] | [掩码key] | payload
+ opcode: 0x1 文本 / 0x2 二进制 / 0x8 关闭 / 0x9 Ping / 0xA Pong；客户端→服务端必须掩码
+</code></pre>
+  <p>握手是一次 HTTP <code>GET</code> 升级请求，能复用 Cookie、网关路由和 TLS，也是<strong>唯一一次</strong>鉴权最省事的机会。升级后消息边界由帧划定；连接表、心跳、重连、补发、广播一个都没少，只是全由业务自己实现。</p>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<p>跑通一个「最小但结构完整」的工单实时推送：Spring Boot 3（<code>starter-web</code> + <code>starter-data-redis</code>）+ <code>SseEmitter</code> + Redis Pub/Sub + <code>EventSource</code> + Nginx。Java 代码省略 import。</p>
+
+<h3>3.1 SSE 报文长什么样：一条永不结束的 HTTP 响应</h3>
+<pre><code>HTTP/1.1 200 OK
+Content-Type: text/event-stream;charset=UTF-8
+Cache-Control: no-cache
+X-Accel-Buffering: no
+
+retry: 3000
+
+: hb
+
+id: 41
+event: connected
+data: {"ok":true}
+
+id: 42
+event: ticket
+data: {"orderId":"T-1001","status":"ESCALATED"}
+
+: hb
+</code></pre>
+<p>五个字段：<code>data:</code>（内容，可多行，浏览器用换行拼接）、<code>event:</code>（事件名，对应 <code>addEventListener</code>）、<code>id:</code>（游标，重连时自动放进 <code>Last-Event-ID</code> 头）、<code>retry:</code>（重连间隔毫秒）、冒号开头的注释行（心跳）。每个事件以<strong>空行</strong>结束——少一个空行，浏览器会一直等后续字段，表现为「服务端发了但前端不触发」。</p>
+
+<h3>3.2 配置与 SseRegistry</h3>
+<pre><code># application.yml 关键项
+server.tomcat.max-connections: 8192     # NIO 连接上限，单机容量先看这里
+server.tomcat.threads.max: 200          # 长连接不占工作线程，不用随连接数调大
+spring.mvc.async.request-timeout: 30m   # 全局异步超时；SseEmitter 构造参数优先
+spring.data.redis.host: 127.0.0.1</code></pre>
+<pre><code>@Component
+public class SseRegistry {
+    private static final long TIMEOUT_MS = Duration.ofMinutes(30).toMillis(); // 到点正常完成，浏览器自动重连
+
+    /** userId -&gt; 该用户在本实例上的连接集合（同一账号可能开多个标签页） */
+    private final ConcurrentHashMap&lt;String, Set&lt;SseEmitter&gt;&gt; emitters = new ConcurrentHashMap&lt;&gt;();
+    private final StringRedisTemplate redis;   // 补发日志在 Redis Stream：rt:log:{userId}
+
+    public SseRegistry(StringRedisTemplate redis) { this.redis = redis; }
+
+    /** 建立订阅：lastEventId 来自浏览器重连时自动携带的 Last-Event-ID 头 */
+    public SseEmitter subscribe(String userId, String lastEventId) {
+        SseEmitter emitter = new SseEmitter(TIMEOUT_MS);
+        emitters.computeIfAbsent(userId, k -&gt; ConcurrentHashMap.newKeySet()).add(emitter);
+        // 正常结束、超时、出错三条终点都摘连接，否则注册表只增不减
+        emitter.onCompletion(() -&gt; remove(userId, emitter));
+        emitter.onTimeout(() -&gt; { remove(userId, emitter); emitter.complete(); });
+        emitter.onError(e -&gt; remove(userId, emitter));
+        try {
+            emitter.send(SseEmitter.event().name("connected").data("{\"ok\":true}", MediaType.APPLICATION_JSON));
+            if (lastEventId != null &amp;&amp; !lastEventId.isBlank()) {
+                for (RtEvent e : replay(userId, Long.parseLong(lastEventId))) write(emitter, e); // 按序补发
+            }
+        } catch (Exception ex) { remove(userId, emitter); emitter.completeWithError(ex); }
+        return emitter;
+    }
+
+    /** 只投给连在本实例上的连接；写失败说明对端已断开，顺手清理 */
+    public void deliverLocal(RtEvent e) {
+        for (SseEmitter em : emitters.getOrDefault(e.userId(), Set.of())) {
+            if (!write(em, e)) remove(e.userId(), em);
+        }
+    }
+
+    private boolean write(SseEmitter em, RtEvent e) {
+        try {
+            em.send(SseEmitter.event().id(String.valueOf(e.id()))   // 生成 id: 行，也是重连时的 Last-Event-ID
+                    .name(e.type())                                  // 生成 event: 行，前端 addEventListener(type)
+                    .reconnectTime(3000)                             // 生成 retry: 3000
+                    .data(e.data(), MediaType.APPLICATION_JSON));
+            return true;
+        } catch (Exception ex) { return false; }
+    }
+
+    /** 补发：读 Redis Stream 中 id &gt; fromId 的事件（Stream 按写入顺序返回，天然升序） */
+    private List&lt;RtEvent&gt; replay(String userId, long fromId) {
+        List&lt;RtEvent&gt; missed = new ArrayList&lt;&gt;();
+        for (MapRecord&lt;String, Object, Object&gt; r : redis.opsForStream().range("rt:log:" + userId, Range.unbounded())) {
+            Map&lt;Object, Object&gt; v = r.getValue();
+            long id = Long.parseLong(String.valueOf(v.get("id")));
+            if (id &gt; fromId) missed.add(new RtEvent(id, userId, String.valueOf(v.get("type")), String.valueOf(v.get("data"))));
+        }
+        return missed;
+    }
+
+    /** 心跳：注释行浏览器会忽略，但能让 Nginx/SLB 知道连接还活着，同时探测死连接 */
+    @Scheduled(fixedRate = 15_000)
+    public void heartbeat() {
+        emitters.forEach((userId, set) -&gt; {
+            for (SseEmitter em : set) {
+                try { em.send(SseEmitter.event().comment("hb")); }   // 线上只有 ":hb\n\n"
+                catch (Exception ex) { remove(userId, em); }
+            }
+        });
+    }
+
+    /** 原子清理：避免「删空集合」与「并发新订阅」互相覆盖 */
+    private void remove(String userId, SseEmitter em) {
+        emitters.computeIfPresent(userId, (k, set) -&gt; { set.remove(em); return set.isEmpty() ? null : set; });
+    }
+}</code></pre>
+
+<h3>3.3 发布、跨实例广播与补发</h3>
+<pre><code>@RestController
+@RequestMapping("/api/rt")
+public class RtController {
+    private final SseRegistry registry;
+    private final StringRedisTemplate redis;
+    private final ObjectMapper om;
+    // 构造器注入略
+
+    /** produces 必须是 text/event-stream，否则 EventSource 判定失败直接 CLOSED，不会重连 */
+    @GetMapping(value = "/subscribe", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter subscribe(@RequestHeader(value = "Last-Event-ID", required = false) String lastEventId,
+                                @RequestHeader("X-User-Id") String userId) {   // 生产从 JWT/Session 解析，别信前端
+        return registry.subscribe(userId, lastEventId);
+    }
+
+    /** 业务侧发布：先取全局 id、写事件日志（供补发），再 PUBLISH 扇出到所有实例 */
+    @PostMapping("/publish")
+    public Map&lt;String, Object&gt; publish(@RequestBody PublishReq req) throws Exception {
+        long id = redis.opsForValue().increment("rt:seq");              // 跨实例单调递增
+        RtEvent e = new RtEvent(id, req.userId(), req.type(), req.data());
+        String logKey = "rt:log:" + req.userId();
+        redis.opsForStream().add(logKey, Map.of("id", "" + id, "type", req.type(),
+                "data", om.writeValueAsString(req.data())));
+        redis.opsForStream().trim(logKey, 500);                        // 只留最近 500 条
+        redis.expire(logKey, Duration.ofHours(1));                     // 冷用户自动过期
+        redis.convertAndSend("rt:event", om.writeValueAsString(e));    // 扇出给每个实例
+        return Map.of("id", id);
+    }
+}</code></pre>
+<p>每个实例用 <code>RedisMessageListenerContainer</code> 订阅 <code>rt:event</code>，收到后调 <code>deliverLocal()</code>；回调里异常必须吞掉记日志，别让监听线程退出。事件对象是记录类 <code>record RtEvent(long id, String userId, String type, Object data) {}</code>。</p>
+<pre><code>@Configuration
+@EnableScheduling
+public class RtConfig {
+    @Bean
+    RedisMessageListenerContainer rtListener(RedisConnectionFactory cf, SseRegistry registry, ObjectMapper om) {
+        RedisMessageListenerContainer c = new RedisMessageListenerContainer();
+        c.setConnectionFactory(cf);
+        c.addMessageListener((MessageListener) (msg, pattern) -&gt; {
+            try { registry.deliverLocal(om.readValue(msg.getBody(), RtEvent.class)); }
+            catch (Exception ex) { /* 记日志与指标；一条坏消息不能让监听线程退出 */ }
+        }, new ChannelTopic("rt:event"));
+        return c;
+    }
+}</code></pre>
+
+<h3>3.4 浏览器端：EventSource 与断线重连</h3>
+<pre><code>let es = null;
+function connect() {
+  // EventSource 只能 GET、不能自定义头；鉴权靠同域 Cookie
+  es = new EventSource('/api/rt/subscribe', { withCredentials: true });
+  // 命名事件：.name("ticket") 对应 addEventListener("ticket")；e.lastEventId 就是 id: 的值
+  es.addEventListener('ticket', (e) =&gt; console.log('收到', e.lastEventId, JSON.parse(e.data)));
+  // AI 逐字输出：服务端不写 event: 字段，走默认 message 事件
+  es.onmessage = (e) =&gt; { document.getElementById('answer').textContent += e.data; };
+  // 回答结束必须主动 close，否则 EventSource 立刻重连，变成无限生成
+  es.addEventListener('done', () =&gt; { es.close(); es = null; });
+  es.onerror = () =&gt; {
+    // CONNECTING：浏览器按 retry 自动重连；CLOSED：浏览器已放弃（401/502/204/非 SSE），必须手动重建
+    if (es &amp;&amp; es.readyState === EventSource.CLOSED) {
+      es.close();
+      setTimeout(connect, 3000 + Math.random() * 2000);   // 抖动，避免发版时全员同一秒重连
+    }
+  };
+}
+connect();</code></pre>
+<p class="note warn">注意：同域 HTTP/1.1 只允许 6 条连接，<code>EventSource</code> 占一条；建议上 HTTP/2 或独立子域名。</p>
+
+<h3>3.5 需要双向时：WebSocket 鉴权与最小处理器</h3>
+<pre><code>@Configuration
+@EnableWebSocket
+public class WsConfig implements WebSocketConfigurer {
+    private final NotifyHandler handler;
+    public WsConfig(NotifyHandler handler) { this.handler = handler; }
+
+    public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
+        registry.addHandler(handler, "/ws/notify")
+                .setAllowedOriginPatterns("https://app.example.com")   // 别用 "*" + Cookie，会被跨站劫持
+                .addInterceptors(new HandshakeInterceptor() {
+                    // 握手是唯一的 HTTP 阶段，鉴权最省；afterHandshake 有默认空实现
+                    public boolean beforeHandshake(ServerHttpRequest req, ServerHttpResponse resp,
+                                                   WebSocketHandler h, Map&lt;String, Object&gt; attrs) {
+                        String userId = TokenService.verify(queryParam(req, "token")); // WS API 不能自定义头
+                        if (userId == null) { resp.setStatusCode(HttpStatus.UNAUTHORIZED); return false; }
+                        attrs.put("userId", userId);
+                        return true;
+                    }
+                });
+    }
+}
+// NotifyHandler extends TextWebSocketHandler（省略方法体）：建连存 session、断开移除，收到
+// {"type":"ping"} 回 {"type":"pong"}（浏览器 JS 发不了协议层 Ping 帧，只能约定应用层心跳）；
+// sendMessage 非线程安全，多线程推送前用 ConcurrentWebSocketSessionDecorator 包装后再存表
+</code></pre>
+<p>需要「订阅/发布」语义时可在 WebSocket 上叠 STOMP：<code>@EnableWebSocketMessageBroker</code> + <code>registry.addEndpoint("/ws").withSockJS()</code>，前端订阅 <code>/topic/room/42</code>，服务端用 <code>SimpMessagingTemplate</code> 发送；但 Spring 自带的 <code>SimpleBroker</code> 是<strong>单实例内存</strong>的，多实例要么开 broker relay 接 RabbitMQ，要么自己再转发一层。</p>
+
+<h3>3.6 Nginx：让长连接活着，并且不攒包</h3>
+<pre><code># /etc/nginx/nginx.conf 全局区：一个代理连接占 2 个 worker_connections，按在线连接 ×2.5 配
+worker_connections 32768;    # 默认 512 远远不够
+worker_rlimit_nofile 65535;  # 必须大于 2 × worker_connections
+
+# /etc/nginx/conf.d/rt.conf
+map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+upstream rt_backend {
+    server 10.0.0.11:8080;
+    server 10.0.0.12:8080;
+    keepalive 64;            # ip_hash 只减少重连抖动，替代不了跨实例广播
+}
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name rt.example.com;
+
+    location /api/rt/ {
+        proxy_pass http://rt_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";     # SSE 不是 Upgrade，空值配合 keepalive 复用上游
+        proxy_buffering off;                # 不缓冲：否则攒满 buffer 才吐，逐字变整段
+        proxy_cache off;
+        gzip off;
+        proxy_read_timeout 3600s;           # 至少跨 3 个心跳周期
+        proxy_send_timeout 3600s;
+    }
+    location /ws/ {
+        proxy_pass http://rt_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_read_timeout 3600s;           # WS 空闲超过默认 60s 会被掐断
+    }
+}</code></pre>
+
+<h3>3.7 逐块拆解：为什么每一行都不能省</h3>
+<table>
+<tr><th>代码/命令</th><th>为什么这么写</th><th>不这么写会怎样</th></tr>
+<tr><td><code>new SseEmitter(30 分钟)</code> + 三个回调 <code>remove</code></td><td>连接有有限寿命；任何路径结束都从注册表摘掉，到点正常完成还能触发浏览器自动重连</td><td>无参构造默认约 30 秒超时；不清理则注册表只增不减，内存泄漏</td></tr>
+<tr><td><code>emitters.computeIfPresent(...)</code></td><td>按 key 原子地「移除连接，空了删 key」，与并发新订阅互斥</td><td>先 remove 再判空删 key，中间新加入的连接会被连 key 一起删掉，永远收不到事件</td></tr>
+<tr><td><code>.id(...)</code> + <code>@RequestHeader("Last-Event-ID")</code> + <code>replay()</code></td><td>每条事件带全局递增游标；重连即使落到另一台实例，也能从 Redis Stream 把错过的事件补齐</td><td>没有 id 时重连 <code>Last-Event-ID</code> 为空，服务端不知道从哪补；只补本机内存，换实例就补无可补</td></tr>
+<tr><td><code>@Scheduled(fixedRate = 15_000)</code> + <code>.comment("hb")</code></td><td>每 15 秒制造一次数据流动，刷新各层空闲计时并探测死连接</td><td>Nginx 默认 60 秒、SLB 空闲超时都会掐连接，半开连接永远发现不了</td></tr>
+<tr><td><code>produces = TEXT_EVENT_STREAM_VALUE</code></td><td><code>Content-Type: text/event-stream</code> 是 EventSource 的硬前提</td><td>返回 JSON 类型时浏览器判定失败、直接 CLOSED 且不自动重连</td></tr>
+<tr><td><code>INCR rt:seq</code> + Stream + <code>convertAndSend</code></td><td>id 跨实例递增；日志管补发，广播管实时，各司其职</td><td>用本机时间戳做 id 会在时钟偏差下乱序；只广播不落日志则重连即丢</td></tr>
+<tr><td><code>readyState === CLOSED</code> 时重建 + 随机抖动</td><td>浏览器只对可重试错误自动重连，401/502/204 直接放弃；抖动避免发版时全员同一秒重连</td><td>鉴权过期或网关重启后页面永远收不到消息，用户以为系统坏了</td></tr>
+<tr><td>WS 握手校验 token + <code>setAllowedOriginPatterns</code></td><td>握手是唯一 HTTP 阶段，校验最省；限定 Origin 防跨站 WebSocket 劫持</td><td>逐条消息校验浪费 CPU；不校验 Origin 会被恶意页面借 Cookie 建连</td></tr>
+<tr><td><code>proxy_buffering off; gzip off; proxy_read_timeout 3600s;</code></td><td>SSE 要「写一点到一点」，攒包和短空闲超时都会破坏语义</td><td>逐字变批量；连接在两次心跳之间被掐，日志刷 <code>upstream timed out</code></td></tr>
+<tr><td>WS 的 <code>Upgrade</code> / <code>Connection $connection_upgrade</code>，<code>worker_connections 32768</code></td><td>升级请求正确透传 101 才能回到浏览器；每条代理连接吃 2 个名额、2 个 FD</td><td>浏览器报 <code>WebSocket connection failed</code> 或 400；默认 512 连接就报 <code>worker_connections are not enough</code></td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场 1：后端每 200ms 推一次，浏览器每 30 秒「一次性吐出一整段」</h4>
+  <p><span class="stage">现象</span>直连 8080 逐字正常；一过 Nginx，AI 回答先空白 20–40 秒再整段蹦出；Network 里请求一直 pending，后端却每 200ms 打一行 <code>send</code>。</p>
+  <p><span class="stage">原因</span>Nginx 默认 <code>proxy_buffering on</code>，上游数据先进 4k/8k 缓冲区，攒满或响应结束才下发；<code>gzip on</code> 再攒一层压缩块；前面的 SLB/网关也可能缓冲。<code>curl</code> 不加 <code>-N</code> 同样会「假批量」。</p>
+  <p><span class="stage">修复</span>SSE 的 location 关闭缓冲、缓存、压缩；Nginx 不归你管时，后端响应加 <code>X-Accel-Buffering: no</code>（Nginx 看到这个上游响应头会自动对该响应关缓冲）。验证：<code>curl -N</code> 直连逐条、过代理成批，就继续往上查 SLB / CDN / 应用内网关。</p>
+<pre><code># 只对 SSE location 关闭，别全局关：普通接口和静态文件还需要缓冲
+location /api/rt/ {
+    proxy_pass http://rt_backend;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_buffering off;            # 核心：不攒包
+    proxy_cache off;
+    gzip off;
+    proxy_read_timeout 3600s;
+}</code></pre>
+
+  <h4>现场 2：连接 30–60 秒必断，切个标签页回来消息全丢</h4>
+  <p><span class="stage">现象</span>实时绿点隔一会儿变灰又变绿；日志周期刷 <code>AsyncRequestTimeoutException</code>、<code>ClientAbortException: Broken pipe</code>，Nginx error.log 刷 <code>upstream timed out (110)</code>；切后台 1 分钟回来，那段时间的通知全没了。</p>
+  <p><span class="stage">原因</span>三层空闲计时器谁先到点谁掐：<code>new SseEmitter()</code> 默认约 30 秒；Nginx <code>proxy_read_timeout</code> 默认 60 秒；云 SLB / Ingress 空闲超时常见也是 60 秒。业务安静 1 分钟必然撞线；空窗期没补发就丢；重连遇 401/502 时浏览器置为 <code>CLOSED</code> 且不再重试。</p>
+  <p><span class="stage">修复</span>心跳 15s 远小于读超时 3600s 与 SLB 300s+；<code>SseEmitter</code> 显式 30 分钟；前端对 <code>CLOSED</code> 带抖动退避重建；重连靠 <code>Last-Event-ID</code> 从 Redis Stream 补发。心跳就是 3.2 的 <code>@Scheduled</code> 发 <code>:hb</code>，写失败即回收连接。</p>
+<pre><code>// 前端：CONNECTING 交给浏览器；CLOSED 必须自己重建，退避封顶并加抖动
+let retry = 0;
+function connect() {
+  const es = new EventSource('/api/rt/subscribe', { withCredentials: true });
+  es.addEventListener('connected', () =&gt; { retry = 0; });      // 成功一次就清零
+  es.onerror = () =&gt; {
+    if (es.readyState !== EventSource.CLOSED) return;           // 浏览器还在重试，别抢它的活
+    es.close();
+    retry = Math.min(retry + 1, 6);
+    setTimeout(connect, 2 ** retry * 1000 + Math.random() * 1000);   // 2s,4s,8s…封顶 64s
+  };
+}</code></pre>
+
+  <h4>现场 3：加了一台实例后「时好时坏」，有时永远收不到改派通知</h4>
+  <p><span class="stage">现象</span>单机正常；上两个 Pod 后同一个工单改派，A 1 秒内弹窗，B 毫无反应，约一半事件「消失」，重启实例后好一阵又复发。日志显示发布请求落在实例 B，而 B 的注册表里没有这个用户的连接。</p>
+  <p><span class="stage">原因</span>注册表是 JVM 进程内对象：负载均衡把用户的 SSE 连接分到 A、把改派请求分到 B，B 调 <code>deliverLocal()</code> 只查自己的表，找不到人。<code>ip_hash</code> / 粘性会话只能缓解——NAT 共享出口会倾斜负载，Pod 重建或缩容后哈希漂移；只广播不落日志，重连换实例后错过的事件也补不回。</p>
+  <p><span class="stage">修复</span>全实例订阅同一频道（3.3 的 <code>RtConfig</code>），收到后只投本地连接；事件带全局 id 落 Redis Stream 供跨实例补发；下线前在 <code>@PreDestroy</code> 里对本机 emitter 先发 <code>draining</code> 再 <code>complete()</code>，浏览器会立刻带 <code>Last-Event-ID</code> 连到别的实例。验证：<code>deliverLocal</code> 打日志，一条事件两台都应收到，但只有持有连接的那台真正写出。</p>
+<pre><code>// 每个实例的订阅器：收到广播后只投本地连接（完整配置见 3.3 的 RtConfig）
+c.addMessageListener((MessageListener) (msg, pattern) -&gt;
+        registry.deliverLocal(om.readValue(msg.getBody(), RtEvent.class)),
+        new ChannelTopic("rt:event"));</code></pre>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td>SSE（Server-Sent Events）</td><td>服务端只能被动等请求，没法向浏览器流式输出</td><td>服务端→客户端单向流：AI 逐字输出、进度、通知、大屏</td><td>以为是 WebSocket 的「阉割版」——单向让它能复用 HTTP 鉴权、日志、限流，运维成本低得多</td></tr>
+<tr><td><code>EventSource</code></td><td>要手写 fetch 流解析、重连、游标管理</td><td>浏览器原生 SSE 客户端；要 POST 或自定义头时改用 fetch + ReadableStream</td><td>以为什么错都能自动重连——遇到 204、非 <code>text/event-stream</code>、401/502 会直接 CLOSED 放弃</td></tr>
+<tr><td><code>id:</code> / <code>Last-Event-ID</code></td><td>断线期间的事件无处可补，只能全量重拉或永久丢失</td><td>所有「不允许丢」的推送：工单、订单、审批</td><td>以为浏览器会持久化游标——它只活在 EventSource 对象内存里，刷新页面就清零</td></tr>
+<tr><td><code>SseEmitter</code></td><td>要自己操作 Servlet 异步流，处理超时、编码、事件格式</td><td>Spring MVC 返回 <code>text/event-stream</code> 的接口</td><td>把它当连接对象长期缓存；它绑定一次请求，默认约 30 秒超时，必须显式指定并注册清理</td></tr>
+<tr><td>WebSocket</td><td>双向高频通信只能靠轮询或两条 SSE，延迟和开销都不达标</td><td>聊天、协同编辑、游戏、需要二进制帧或高频上行的场景</td><td>以为「全双工」就不用管心跳、重连、连接表——这些全要自己实现</td></tr>
+<tr><td>注释心跳 <code>:hb</code></td><td>业务一安静 Nginx/SLB 就按空闲超时断连，死连接也发现不了</td><td>保活；每 15–25s 发一行注释</td><td>以为只防断线——它同时用来探测死连接、回收 emitter</td></tr>
+<tr><td>Redis Pub/Sub</td><td>多实例下无法把事件送到持有连接的那台机器</td><td>实例数不多、能接受「不持久、断线丢」的实时扇出</td><td>以为 Pub/Sub 会存消息——没人订阅时消息直接丢弃，实例重启期间的广播全没</td></tr>
+<tr><td><code>proxy_buffering</code></td><td>Nginx 攒满缓冲区才下发，流式输出退化成批量</td><td>所有 SSE / 流式响应 location 必须关闭</td><td>以为设了 <code>proxy_cache off</code> 就够——缓冲和缓存是两件事，缓冲默认是开的</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：取舍与容量</h2>
+<table>
+<tr><th>维度</th><th>轮询</th><th>长轮询</th><th>SSE</th><th>WebSocket</th></tr>
+<tr><td>方向 / 延迟</td><td>客户端拉，秒级</td><td>客户端拉，近实时</td><td>服务端→客户端，几十 ms</td><td>双向，几 ms</td></tr>
+<tr><td>协议 / 浏览器</td><td>HTTP 短请求，fetch</td><td>HTTP 挂起请求</td><td>HTTP 长响应，EventSource 自动重连</td><td>101 升级，原生 API 无自动重连</td></tr>
+<tr><td>鉴权 / 网关</td><td>全复用</td><td>全复用</td><td>全复用 Cookie/Header/日志/限流</td><td>握手时校验，需透传 Upgrade</td></tr>
+<tr><td>状态 / 场景</td><td>无状态；报表</td><td>短时有；旧环境兼容</td><td>连接表；AI 流式、通知、大屏</td><td>连接表+会话；IM、协同、游戏</td></tr>
+</table>
+<p><strong>三组取舍：</strong>① <strong>单向够用就别上 WebSocket</strong>：SSE 走标准 HTTP 响应，鉴权、WAF、限流、日志全现成；只有高频上行或二进制帧才值得付出握手鉴权、心跳、重连、消息协议这套成本。② <strong>实时性 vs 可靠性</strong>：推送只承诺「连接存活期间尽力送达」；要可靠必须配事件日志与客户端对账——<code>Last-Event-ID</code> 在窗口内就补发，在窗口外（断线太久或日志已裁剪）就让客户端重拉全量快照，再以新 id 为基线。③ <strong>有状态连接扩容</strong>：扩容单位是连接数、FD、内存、扇出而非 QPS；滚动发布时几千条连接同时重连，必须前端抖动 + 分批摘流 + 补发限速。</p>
+<table>
+<tr><th>容量估算：1 万在线坐席，心跳 15s，事件 300B，峰值 200 条/s 且每条推给 3 人</th><th>估算过程</th><th>结论</th></tr>
+<tr><td>应用实例</td><td>Tomcat <code>max-connections=8192</code>，按 70% 水位 ≈ 5,700/台；10,000 ÷ 5,700 ≈ 1.8，再留发布余量</td><td>3 台；发布时 2 台各 5,000 &lt; 5,700</td></tr>
+<tr><td>应用 FD</td><td>每连接 1 个 socket FD；3,300 连接 + 监听/日志/Jar 约 300</td><td>单实例 ≈ 3,600；<code>ulimit -n</code> 设 65535</td></tr>
+<tr><td>Nginx</td><td>每在线连接占 2 个（客户端+上游）→ 20,000；默认 <code>worker_connections 512</code></td><td>至少 2 台，各配 32768 连接 / 65535 FD；SLB 并发配额 ≥ 3 万</td></tr>
+<tr><td>内存 / 心跳</td><td>3,300 × 5KB ≈ 17MB；3,300 ÷ 15s ≈ 220 次 send/s，每次约 50B</td><td>都不大；改 1s 心跳会到 3,300 次/s，CPU 与耗电明显上升</td></tr>
+<tr><td>扇出 / Pub/Sub</td><td>业务出口 200 × 3 × 300B = 180KB/s；每实例收全量 200 条/s</td><td>3 实例无压力；扩到 50 实例时每台仍收全量，应改分片频道或 MQ 路由</td></tr>
+</table>
+<div class="danger note"><strong>反模式：</strong>① 把 SSE 当消息队列，发完就认为送达——没有 id、日志、补发，一次抖动或重启就永久丢事件。② 用 <code>ip_hash</code> 掩盖多实例广播缺失——NAT 共享出口把连接压向一台，实例重建后漂移。③ <code>new SseEmitter()</code> 不设超时、不挂清理、不发心跳——30 秒超时、注册表泄漏、Nginx 60 秒断连一起发生。</div>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜选型：</strong>① AI 回答逐字显示，必须过只放行 HTTP 的统一网关，首字 500ms 内；② 协作文档，光标与输入 100ms 内互见，客户端每敲一个字都上报；③ 订单状态页，停留 1–10 分钟只关心两次变化，当前每 2 秒轮询，峰值 3 万 QPS。分别选什么协议？</div>
+<div class="answer"><strong>参考答案：</strong>① SSE：单向流，走标准 HTTP 响应，网关鉴权、日志、限流全复用；轮询做不到逐字，WebSocket 还得额外打通 Upgrade。② WebSocket：客户端高频上行 + 服务端广播，是唯一的双向需求。③ SSE，失败时降级为 15–30 秒长轮询：3 万 QPS × 2 秒 ≈ 6 万个页面在线，99.99% 的轮询结果都是「没变化」；改 SSE 后每页一条连接，一个订单只推 2 条事件。复用本章注册表，key 换成订单号：<pre><code>@GetMapping(value = "/orders/{no}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+public SseEmitter events(@PathVariable String no,
+        @RequestHeader(value = "Last-Event-ID", required = false) String lastId) {
+    return registry.subscribe("order:" + no, lastId);   // 状态仍以数据库为准，推送只是加速
+}</code></pre></div>
+
+<div class="exercise"><strong>题 2｜找错：</strong>下面的接口上线后出现「每 30 秒重连一次」「切走 1 分钟回来丢消息」「越跑越慢」。找出至少 4 个缺陷并对应现象。<pre><code>@GetMapping("/sse")
+public SseEmitter sse(String userId) {
+    SseEmitter emitter = new SseEmitter();
+    map.computeIfAbsent(userId, k -&gt; new CopyOnWriteArrayList&lt;&gt;()).add(emitter);
+    return emitter;
+}</code></pre></div>
+<div class="answer"><strong>参考答案：</strong>① 无参构造默认约 30 秒超时 → 每 30 秒重连。② 没有 <code>onCompletion/onTimeout/onError</code> 清理 → 列表只增不减，推送遍历大量死连接，越跑越慢、内存泄漏。③ 没有心跳 → Nginx/SLB 60 秒空闲超时掐断。④ 没有 <code>id</code>、日志和 <code>Last-Event-ID</code> 处理 → 断线空窗补不回来。⑤ <code>userId</code> 从 query 取，改参数就能订阅别人的通知，越权。修复后 Controller 只做鉴权与转交：<pre><code>@GetMapping(value = "/sse", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+public SseEmitter sse(@RequestHeader(value = "Last-Event-ID", required = false) String lastId,
+                      @RequestHeader("X-User-Id") String userId) {   // 生产从 JWT / Session 解析
+    return registry.subscribe(userId, lastId);   // 超时、清理、心跳、补发收口在注册表
+}</code></pre></div>
+
+<div class="exercise"><strong>题 3｜容量：</strong>5 万坐席在线，峰值 500 条事件/s、每条 400B、平均推给 2 人，心跳 20s；Tomcat <code>max-connections=8192</code> 取 70% 水位；Nginx 单机 <code>worker_connections=32768</code> 留 25% 余量，每条在线连接占 2 个。求 Nginx 台数、应用实例数（挂一台仍安全）、单实例心跳 send/s、扇出带宽、10 实例时 Pub/Sub 总接收带宽。</div>
+<div class="answer"><strong>参考答案：</strong>① Nginx：32768 × 75% ÷ 2 = 12,288 条/台，50,000 ÷ 12,288 ≈ 4.07 → 5 台；同时核对 SLB 并发配额 ≥ 10 万。② 应用：8192 × 70% ≈ 5,734/台；10 台日常 5,000/台，挂一台后 9 台各 5,556 &lt; 5,734 可行（9 台方案挂一台时 8 台各 6,250 已超线）。③ 心跳 5,000 ÷ 20 = 250 次/s/实例，可忽略。④ 扇出 500 × 2 × 400B = 400KB/s ≈ 3.2Mbps，对比轮询的 1.67 万 QPS 完全换了形态。⑤ Pub/Sub 每实例收全量 200KB/s、10 台共 2MB/s，但每条事件只命中约 0.2 个本地连接，约 98% 被丢弃——实例多时应改分片频道或 MQ 路由，并给重连补发限速。</div>
+
+<h2 id="check">八、自检：你能用自己的话解释吗</h2>
+<ul>
+  <li>为什么 SSE 响应可以永远不结束？浏览器靠什么判断一条事件收完？少写结尾空行会怎样？</li>
+  <li><code>Last-Event-ID</code> 谁生成、何时带上、服务端拿它做什么？手动刷新页面和自动重连有什么区别？</li>
+  <li>后端每 200ms <code>send</code>，浏览器每 30 秒收到一整段，至少说出两个攒包位置和关闭方法。</li>
+  <li><code>EventSource</code> 的 <code>readyState</code> 为 <code>CONNECTING</code> 与 <code>CLOSED</code> 分别代表什么？前端各该怎么处理？</li>
+  <li>为什么「本地连接表 + <code>ip_hash</code>」在实例重建和滚动发布时不可靠？完整方案的三部分各负责什么？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>建议接着做两件事：回到 <a href="./08-消息队列.html">08 消息队列</a> 对照 MQ fanout 与 Redis Pub/Sub 的差别（持久化、消费组、堆积）；再把长连接服务放进 <a href="./15-Kubernetes云原生.html">15 Kubernetes 与云原生</a> 的滚动更新与探针里，验证优雅下线与按连接数扩容。全章索引见 <a href="./00-后端架构师技能地图.html">后端架构师技能地图</a>。</p>
+<p>当你要推的不再是几百字节 JSON，而是一帧帧视频画面时，还会多出编码、GOP、封装、带宽和秒级延迟这些维度。下一本 <a href="./12-音视频推流与流媒体.html">12 音视频推流与流媒体</a> 用 FFmpeg + MediaMTX + hls.js 把「采集 → 编码 → 封装 → 传输 → 播放」整条链路跑通。</p>
+
+<footer>后端架构师学习手册 · 11/25 · SSE 与 WebSocket 实时通信</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>03 · Java 并发与 JVM｜后端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css"/>
+</head>
+<body>
+<div class="wrap">
+<header>
+<span class="tag">BACKEND ARCHITECT · 03</span>
+<h1>Java 并发与 JVM</h1>
+<p class="lead">晚高峰订单服务 CPU 只有 35%，接口却大面积超时，日志里刷着 RejectedExecutionException；另一台实例每 30 秒停顿 1.8 秒——根因在线程池和堆里，不在 MySQL。</p>
+<div class="pills">
+<span class="pill pi">线程池 · 队列 · 拒绝策略</span>
+<span class="pill pi">JMM · 锁 · CAS · AQS</span>
+<span class="pill pi">ThreadLocal · CompletableFuture</span>
+<span class="pill pg">jstat · jstack · jmap · Arthas</span>
+<span class="pill pa">G1 · OOM · 容器内存预算</span>
+</div>
+<nav>
+<a href="#problem">问题现场</a>
+<a href="#model">心智模型</a>
+<a href="#walk">从零跑通</a>
+<a href="#debug">失败现场</a>
+<a href="#terms">名词对照</a>
+<a href="#architect">架构取舍</a>
+<a href="#exercise">练习</a>
+<a href="#check">自检</a>
+<a href="#next">下一步</a>
+</nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+<h4>20:00 大促开始，履约服务三种「死法」同时出现</h4>
+<p>履约服务 <code>fulfill-service</code> 8 个实例，容器 limit 4Gi，启动参数 <code>-Xmx4g</code>。导单接口每个请求带 500 个订单，用线程池异步调用物流、优惠券、用户三个下游。压测 200 QPS 正常；20:00 流量涨到 300 QPS，物流下游从 80ms 慢到 1.5s，三个报警接连出现：</p>
+<ul>
+<li><strong>线程池拒绝：</strong>导单 RT 从 300ms 涨到 32 秒，随后抛 <code>RejectedExecutionException</code>；<code>jstack</code> 里 16 个 <code>pool-N-thread-*</code> 全停在 <code>socketRead0</code>，监控 <code>active=16, queue=120000</code>——任务越排越多，却从没触发过拒绝。</li>
+<li><strong>老年代打满：</strong>每 30 秒一次 1.2~1.8 秒的 Full GC，<code>jstat -gcutil</code> 里 FGC 持续增长、每次回收后 O 几乎不降；MAT 打开堆快照，一条 <code>Thread.threadLocals → ThreadLocalMap$Entry → value</code> 的引用链指向 80MB 的 <code>ExcelRow</code> 列表，持有者是 Tomcat 线程；运营还反馈「导出表里出现了别人的手机号」。</li>
+<li><strong>容器被杀：</strong>一台实例 10 分钟内重启两次，<code>kubectl describe pod</code> 显示 <code>Reason: OOMKilled, Exit Code: 137</code>，可 GC 日志里堆只用了 3G/4G、Full GC 也不多。</li>
+</ul>
+<p>三个现象对应本章三条主线：<strong>线程池与阻塞队列</strong>（任务在哪里堆积、什么时候该拒绝）、<strong>线程与内存可见性</strong>（ThreadLocal 为什么会泄漏和串数据、锁与 CAS 在保护什么）、<strong>JVM 内存与 GC</strong>（存活对象、停顿、堆外内存与容器 limit 的关系）。</p>
+</div>
+<p>学完这一章，你应该能做到：</p>
+<ul>
+<li>按「下游耗时 + 目标 QPS + 可接受排队时间」算出线程池的 core / max / 队列 / 拒绝策略，并说清下游劣化时系统会怎样退化；</li>
+<li>用 <code>jstat</code>、GC 日志、<code>jmap -histo</code>、<code>jstack</code>、<code>Arthas</code> 判断是泄漏、锁竞争、下游阻塞还是堆外内存问题，而不是先怀疑数据库；</li>
+<li>讲清 JMM 的 happens-before、synchronized / ReentrantLock / CAS / volatile / ThreadLocal 的适用边界；</li>
+<li>为容器内的 JVM 做 CPU、堆、线程栈、元空间、直接内存的预算，并设计线程池舱壁与异步编排。</li>
+</ul>
+
+<h2 id="model">二、心智模型</h2>
+<div class="model">
+<h4>三个比喻：餐厅、公告板与仓库</h4>
+<ul>
+<li><strong>线程池是餐厅</strong>：<code>corePoolSize</code> 是常驻员工，<code>workQueue</code> 是等位区，<strong>等位区坐满了才招临时工</strong>（<code>maximumPoolSize</code>），临时工闲到 <code>keepAliveTime</code> 就走；人满、等位区也满时按「拒绝策略」处理客人。顺序是<strong>先排队、后扩容</strong>——队列无界时，max 永远用不上。</li>
+<li><strong>JMM 与锁是公告板规则</strong>：每个线程有自己的小本本（寄存器、CPU 缓存、工作内存），不写到公告板（主内存）别人就看不到。volatile 是「写完立刻贴公告板、读之前先去看」；synchronized / ReentrantLock 是「拿到钥匙才能进门，出门时把本本同步到公告板」；CAS 是不上锁的乐观更新：「我猜现在是 A，是的话就改成 B，不是就重读再试」。</li>
+<li><strong>ThreadLocal 是每个线程的储物柜</strong>：柜子挂在 <code>Thread.threadLocals</code> 上，键是 ThreadLocal 的弱引用，值是强引用。线程池的线程不死，用完不 <code>remove()</code>，柜子里的东西就一直放着——既占内存，又会被下一个请求翻出来。</li>
+<li><strong>JVM 内存与 GC 是仓库</strong>：新货先进收货区（Eden），小清理（Minor GC）扔掉不要的、把活着的搬到寄存区（Survivor）；搬够次数或放不下的进长期仓（Old）；长期仓满了要大扫除（Full GC / G1 回收），期间仓库停业（STW）。仓库之外还有堆外的 Metaspace、线程栈、直接内存，同样占机器的内存。</li>
+</ul>
+<pre>
+任务在线程池里的流向
+
+  submit(task)
+     │
+     ▼
+ [核心线程都在忙?] ──否──► 新建核心线程执行
+     │是
+     ▼
+ [workQueue.offer 成功?] ──是──► 入队等待（队列长度 = 可容忍的排队时间 × 吞吐）
+     │否（队列满）
+     ▼
+ [当前线程数 &lt; maximumPoolSize?] ──是──► 新建非核心线程执行
+     │否
+     ▼
+  RejectedExecutionHandler：Abort 抛异常 / CallerRuns 提交者自己跑（背压）/ Discard 丢弃
+</pre>
+<pre>
+堆与堆外（-Xmx 只管左边）
+  ┌──────────── 堆（-Xmx）────────────┐
+  │ Young：Eden + Survivor │   Old    │
+  └────────────────────────┴──────────┘
+  堆外：Metaspace · 线程栈(-Xss×线程数) · DirectByteBuffer · CodeCache · GC 结构 · JVM 自身
+</pre>
+</div>
+
+<h3>线程池：参数不是拍脑袋，是「排队论 + 资源预算」</h3>
+<p><code>ThreadPoolExecutor</code> 七个参数：<code>corePoolSize</code> / <code>maximumPoolSize</code> 是常驻与峰值人力，<code>keepAliveTime</code> 管临时工多久回收，<code>workQueue</code> 是等位区，<code>threadFactory</code> 给线程起名（否则 <code>jstack</code> 里全是 <code>pool-N-thread-M</code>），<code>handler</code> 是拒绝策略。<code>AbortPolicy</code> 抛异常让调用方降级；<code>CallerRunsPolicy</code> 让提交者自己跑，天然背压；<code>DiscardPolicy</code> / <code>DiscardOldestPolicy</code> 静默丢任务，一般别用。容量上：<strong>core 由「QPS × 平均耗时」决定</strong>（Little's Law），<strong>队列长度由「可接受排队时间 × 吞吐」决定</strong>，<code>max</code> 只是下游变慢时的缓冲。</p>
+
+<h3>JMM、锁与 CAS：可见性、原子性、有序性</h3>
+<p>并发 bug 的三个根源是<strong>可见性</strong>（一个线程改了，另一个看不见）、<strong>原子性</strong>（<code>i++</code> 是读-改-写三步，会丢更新）、<strong>有序性</strong>（编译器和 CPU 会重排指令）。JMM 用 happens-before 定义「哪些写对后续读一定可见」：程序顺序、解锁先于后续加锁、volatile 写先于后续读、<code>start()</code> 先于线程内动作、线程内动作先于 <code>join()</code> 返回，以及传递性。所以 <code>volatile</code> 只管可见性与禁止重排，<code>count++</code> 仍不安全；<code>synchronized</code> 用对象监视器同时保证互斥与可见性，可重入；<code>ReentrantLock</code> 基于 AQS（<code>volatile int state</code> + CLH 等待队列），多了可中断、超时、公平锁与 Condition；<code>AtomicInteger</code> / <code>LongAdder</code> 走 CAS 不阻塞，但高竞争时自旋和缓存行失效吃 CPU。<strong>读多写少用 volatile / CAS，临界区含多个字段或要阻塞等待用锁。</strong></p>
+
+<h3>ThreadLocal 与 CompletableFuture：两个最常被误用的工具</h3>
+<p><code>ThreadLocal</code> 的前提是「线程用完会结束」。Tomcat 的线程被反复复用，<code>ThreadLocalMap</code> 的 Entry 是「key 弱引用、value 强引用」：key 被 GC 后 Entry 变成 key=null，value 却仍被线程强引用，直到线程结束或有人 <code>remove()</code>——这就是「看起来没人引用它，堆却降不下来」。规则只有一条：<strong><code>set()</code> 之后必须在 <code>finally</code> 里 <code>remove()</code></strong>，也不要往里放大对象。<code>CompletableFuture.supplyAsync(task)</code> 不传线程池时用 <code>ForkJoinPool.commonPool()</code>，并行度只有 CPU 核数减一；在里面做阻塞 IO，几个慢调用就能把整个 JVM 的并行流卡死。<strong>阻塞调用一律显式传业务线程池</strong>；组合远程调用用 <code>orTimeout</code> / <code>completeOnTimeout</code>，总耗时从「串行之和」变成「最慢那个」。</p>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>一个有界线程池、有超时编排、有上下文清理的聚合服务</h3>
+<pre><code>// OrderAggregateService.java（JDK 17 + Spring Boot 3）
+@Service
+public class OrderAggregateService {
+
+    private final ThreadPoolExecutor pool = new ThreadPoolExecutor(
+        16,                                   // core：200 QPS × 80ms = 16
+        64,                                   // max：队列满时临时扩容，给下游劣化留余量
+        60, TimeUnit.SECONDS,
+        new ArrayBlockingQueue&lt;&gt;(200),         // 有界队列：可接受 1s 排队 × 200 QPS ≈ 200
+        r -&gt; new Thread(r, "order-agg-" + SEQ.incrementAndGet()),   // 起名，jstack 才能按业务数线程
+        (task, executor) -&gt; {                 // 拒绝：记指标 + 抛业务异常，让调用方降级
+            REJECTED.increment();
+            throw new BizBusyException("order-agg saturated: active=" + executor.getActiveCount());
+        });
+
+    public OrderDetail aggregate(long orderId, long userId) {
+        TraceContext.set(new TraceContext(orderId, userId));       // 一次请求一个上下文（static ThreadLocal 持有）
+        try {
+            CompletableFuture&lt;UserDTO&gt; userF = CompletableFuture.supplyAsync(() -&gt; userClient.get(userId), pool);
+            CompletableFuture&lt;List&lt;ItemDTO&gt;&gt; itemsF = CompletableFuture.supplyAsync(() -&gt; itemClient.list(orderId), pool);
+            CompletableFuture&lt;CouponDTO&gt; couponF = CompletableFuture.supplyAsync(() -&gt; couponClient.best(userId), pool);
+
+            CompletableFuture&lt;CouponDTO&gt; safeCoupon = couponF            // 弱依赖：300ms 未返回就降级
+                .completeOnTimeout(CouponDTO.NONE, 300, TimeUnit.MILLISECONDS)
+                .exceptionally(ex -&gt; CouponDTO.NONE);
+
+            UserDTO user = userF.orTimeout(500, TimeUnit.MILLISECONDS).join();      // 强依赖：限时 500ms
+            List&lt;ItemDTO&gt; items = itemsF.orTimeout(500, TimeUnit.MILLISECONDS).join();
+            return new OrderDetail(orderId, user, items, safeCoupon.join());        // 总耗时 ≈ max 而非 sum
+        } finally {
+            TraceContext.remove();          // 线程还给池之前必须清掉，否则 value 与线程同寿
+        }
+    }
+
+    @PreDestroy
+    public void shutdown() throws InterruptedException {
+        pool.shutdown();                    // 不再接新任务，已提交的继续跑
+        if (!pool.awaitTermination(20, TimeUnit.SECONDS)) pool.shutdownNow();   // 超时：中断并丢弃队列
+    }
+}</code></pre>
+<h3>容器内 JVM 参数：先做内存预算，再写参数</h3>
+<pre><code># 容器 limit 4Gi（完整预算见“现场三”）
+java -XX:MaxRAMPercentage=65 -XX:InitialRAMPercentage=65 \
+     -XX:MaxMetaspaceSize=256m -XX:MaxDirectMemorySize=256m -Xss512k \
+     -XX:+UseG1GC -XX:MaxGCPauseMillis=200 \
+     -XX:NativeMemoryTracking=summary -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/data/dumps/ \
+     -Xlog:gc*,gc+age=trace:file=/data/logs/gc-%p.log:time,uptime:filecount=5,filesize=50m \
+     -jar app.jar
+# 读 GC 日志：Young 回收 1024M-&gt;312M 是正常“扔掉死对象”；Full 回收 3890M-&gt;3880M、2.3s 说明存活对象太多
+# [12.345s][info][gc] GC(142) Pause Young (Normal) (G1 Evacuation Pause) 1024M-&gt;312M(4096M) 18.452ms
+# [45.678s][info][gc] GC(150) Pause Full (G1 Compaction Pause) 3890M-&gt;3880M(4096M) 2310.771ms</code></pre>
+<h3>线上取证：jps / jstat / jmap / jstack / Arthas</h3>
+<pre><code># ① 找到 Java 进程（容器里通常就是 PID 1）
+jps -lv
+# 18342 /opt/order-api/app.jar -Xms2g -Xmx2g -XX:+UseG1GC
+
+# ② 每秒采样一次 GC 汇总（Ctrl+C 结束）：看 YGC/FGC 次数、耗时、老年代趋势
+jstat -gcutil 18342 1000 3
+#    S0     S1     E      O      M     CCS    YGC     YGCT    FGC    FGCT     GCT
+#  0.00  62.10  41.35  78.62  91.20  89.11   1420   21.305     19    4.812   26.117
+# 读法：O 长期 79% 高位、FGC 持续增长且回收后 O 不降 → 先怀疑存活对象多或泄漏，别急着调大堆
+
+# ③ 谁占着老年代：存活对象直方图（会触发一次 Full GC，最好先摘流量）
+jmap -histo:live 18342 | head -8
+#    1:       4120388      131852416  [B (java.base@17.0.9)
+#    2:        983412       62938368  com.acme.order.ExcelRow
+
+# ④ 导出堆快照，用 MAT 看 Dominator Tree 和到 GC Roots 的引用链（注意磁盘空间与停顿）
+jmap -dump:live,format=b,file=/data/dumps/order-$(date +%H%M).hprof 18342
+
+# ⑤ 线程：top -Hp 找 CPU 最高的线程号 → 转十六进制 → jstack 按 nid 查栈
+top -Hp 18342 -b -n 1 | head -12
+printf '0x%x\n' 18721            # 18721 → 0x4921
+jstack 18342 | grep -A 16 'nid=0x4921'
+# "pool-3-thread-1" #57 prio=5 os_prio=0 tid=0x... nid=0x4921 runnable
+#    at java.net.SocketInputStream.socketRead0(Native Method)
+#    at com.acme.order.LogisticsClient.apply(LogisticsClient.java:88)
+
+# ⑥ Arthas：attach 到进程（退出用 stop / shutdown，不要 kill 它）
+java -jar arthas-boot.jar 18342
+# [arthas] thread -n 3      # CPU 最高的 3 个线程及栈
+# [arthas] thread -b        # 找出正在阻塞其他线程的锁持有者（死锁一眼可见）
+# [arthas] dashboard        # 实时看堆、GC、线程
+# [arthas] jvm              # 实际生效的 GC、堆、启动参数
+# [arthas] heapdump /data/dumps/a.hprof</code></pre>
+
+<table>
+<tr><th>代码 / 命令</th><th>为什么这么写</th><th>不这么写会怎样</th></tr>
+<tr><td><code>new ArrayBlockingQueue&lt;&gt;(200)</code></td><td>有界队列让「排队时间」可计算：200 ÷ 200 QPS = 最坏等 1 秒，满了就扩容或拒绝。</td><td>无界队列永不满，max 和拒绝策略永远不触发，任务堆到 OOM。</td></tr>
+<tr><td><code>r -&gt; new Thread(r, "order-agg-" + n)</code></td><td>线程名带上业务前缀，<code>jstack | grep -c '"order-agg-'</code> 就能数出线程数与卡点。</td><td>默认名 <code>pool-N-thread-M</code>，多个池混在一起根本分不清是谁的线程。</td></tr>
+<tr><td>自定义拒绝策略抛 <code>BizBusyException</code></td><td>拒绝时带指标和日志，调用方可以降级或返回「稍后再试」。</td><td><code>DiscardPolicy</code> 静默丢任务；<code>AbortPolicy</code> 不记指标，事后不知道丢了多少。</td></tr>
+<tr><td><code>CompletableFuture.supplyAsync(…, pool)</code></td><td>显式传业务线程池，阻塞调用不会占住 <code>ForkJoinPool.commonPool</code>（并行度只有 CPU-1）。</td><td>不传线程池用 commonPool，几个慢 IO 就把整个 JVM 的并行流、其他异步任务全卡住。</td></tr>
+<tr><td><code>orTimeout</code> / <code>completeOnTimeout</code></td><td>强依赖限时失败、弱依赖限时降级，整体耗时从 sum 变成 max。</td><td><code>join()</code> 无超时，下游一挂线程永远等，线程池与 Tomcat 线程一起耗尽。</td></tr>
+<tr><td><code>finally { TraceContext.remove(); }</code></td><td>池化线程归还前切断 ThreadLocalMap 对 value 的强引用，也避免下一个请求读到脏值。</td><td>value 跟线程同寿 → 老年代降不下来（泄漏）；下一个请求读到上一个用户的上下文（串数据）。</td></tr>
+<tr><td><code>shutdown()</code> + <code>awaitTermination(20s)</code> + <code>shutdownNow()</code></td><td>先拒绝新任务、等在途任务收尾，超时才中断并丢弃，发布时不丢已接的单。</td><td>直接 <code>shutdownNow()</code> 或 JVM 被 SIGKILL，队列里的任务无声消失。</td></tr>
+<tr><td><code>-XX:MaxRAMPercentage=65</code></td><td>按容器 limit 算堆，留 35% 给 Metaspace、线程栈、直接内存、CodeCache 和 JVM 自身。</td><td><code>-Xmx4g</code> 塞满 4Gi 容器：堆没满，RSS 先超，cgroup OOMKilled（exit 137）。</td></tr>
+<tr><td><code>-XX:MaxMetaspaceSize</code> / <code>-XX:MaxDirectMemorySize</code></td><td>给两块堆外内存设硬上限，失控时抛 OOM 而不是悄悄把容器撑爆。</td><td>Metaspace 默认无上限、Direct 默认约等于堆；NIO 泄漏时直接从容器层面被杀。</td></tr>
+<tr><td><code>-Xlog:gc*:file=…:filecount=5,filesize=50m</code></td><td>GC 日志带时间、轮转和大小上限，必现问题可回溯，也不会写满磁盘。</td><td>不上 GC 日志，只能靠 <code>jstat</code> 事后猜；日志不滚动又会写满磁盘。</td></tr>
+<tr><td><code>printf '0x%x\n' 18721</code> 再 <code>jstack</code> 查 <code>nid</code></td><td><code>top -Hp</code> 给的是十进制线程号，<code>jstack</code> 里是十六进制 <code>nid</code>，必须转换才能对上。</td><td>直接 <code>jstack | grep 18721</code> 查不到任何线程，误以为 jstack 没抓到。</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+<h4>现场一：线程池从不拒绝，任务排队到 32 秒</h4>
+<p><span class="stage">现象</span>物流下游从 80ms 慢到 1.5s 后，导单接口 RT 从 300ms 涨到 32 秒并最终抛 <code>RejectedExecutionException</code>；重启前 <code>jstack</code> 显示 16 个线程全停在 <code>socketRead0</code>，监控 <code>active=16, queue=120000, completed=0</code>。代码是 <code>Executors.newFixedThreadPool(16)</code>。</p>
+<p><span class="stage">原因</span><code>newFixedThreadPool</code> 内部是<strong>无界</strong> <code>LinkedBlockingQueue</code>：队列永远不满，<code>maximumPoolSize</code> 与拒绝策略形同虚设，任务只能无限堆积。下游 1.5s × 16 个线程 ≈ 每秒只处理 10 个任务，入口却每秒进 300 个——队列里的任务先压出 Full GC，再压到内存耗尽；接口 RT 等于「排队 30 秒 + 执行 1.5 秒」。最后那批 <code>RejectedExecutionException</code> 不是线程池拒绝的，而是 JVM 内存告急后容器把任务对象和线程一起拖垮的表现。</p>
+<p><span class="stage">修复</span>换成有界队列 + 明确的扩容与拒绝策略，让「拒绝」成为可观测、可降级的正常状态。</p>
+<pre><code>// 反例：ExecutorService bad = Executors.newFixedThreadPool(16);  // 内部无界队列，永不拒绝
+// 正确：有界队列 + 饱和策略 + 可观测（active / queue.size / rejected 三个指标）
+ThreadPoolExecutor pool = new ThreadPoolExecutor(
+    16, 48, 60, TimeUnit.SECONDS,
+    new ArrayBlockingQueue&lt;&gt;(100),                 // 100 ÷ 300 QPS ≈ 最多排 0.33s
+    r -&gt; new Thread(r, "fulfill-" + SEQ.incrementAndGet()),
+    new ThreadPoolExecutor.CallerRunsPolicy());  // 背压：提交任务的 Tomcat 线程自己跑，自然降速
+// 验证：jstack 18342 | grep -c '"fulfill-' ≈ 16~48；rejected 指标在劣化时上涨而非静默堆积
+// 不接受提交者变慢：改抛 BizBusyException，由网关返回 429 + Retry-After</code></pre>
+</div>
+
+<div class="debug">
+<h4>现场二：ThreadLocal 泄漏，老年代降不下来还「串了用户」</h4>
+<p><span class="stage">现象</span><code>jstat -gcutil</code> 显示 O 稳定在 79%，每 30 秒一次 Full GC，每次回收后 O 只降 0.5%；<code>jmap -histo:live</code> 里 <code>ExcelRow</code> 占 2.1GB；MAT 显示引用链 <code>http-nio-8080-exec-7 → threadLocals → ThreadLocalMap$Entry → value(ArrayList&lt;ExcelRow&gt;)</code>；运营还反馈导出结果偶尔出现别人的手机号。</p>
+<p><span class="stage">原因</span>导出功能把整个 <code>List&lt;ExcelRow&gt;</code>（约 80MB）放进 <code>static ThreadLocal</code> 方便各层取用，但请求结束时没有 <code>remove()</code>。Tomcat 线程是池化的、不会结束：Entry 对 key 是弱引用、对 value 是强引用，key 被回收后 value 仍被线程引用——七八个线程各挂 80MB，老年代几乎全被「垃圾」占满，Full GC 也收不掉。更隐蔽的是，下一个请求落到同一线程时 <code>CTX.get()</code> 拿到的仍是上一个用户的上下文，于是串号：泄漏与数据错乱是同一个根因。</p>
+<p><span class="stage">修复</span>大对象不进 ThreadLocal，只放轻量上下文；<code>set()</code> 之后无条件 <code>finally { remove(); }</code>；大对象用局部变量 + try-with-resources 关闭。</p>
+<pre><code>private static final ThreadLocal&lt;ExcelCtx&gt; CTX = new ThreadLocal&lt;&gt;();
+
+public void export(Long userId, InputStream in) throws IOException {
+    CTX.set(new ExcelCtx(userId));            // 只放 userId 这类小上下文，不放 Workbook / List
+    try (Workbook wb = WorkbookFactory.create(in)) {   // 大对象用局部变量，try-with-resources 保证 close
+        doExport(wb, CTX.get().getUserId());
+    } finally {
+        CTX.remove();                         // 归还线程前删 Entry：既断引用，也防串数据
+    }
+}
+// 验证：O 从 79% 回到 30% 以下，jmap -histo:live 中 ExcelRow 不再出现
+// 监控：G1 Old Gen 的“GC 后占用”曲线比“GC 前占用”更能提前发现泄漏</code></pre>
+</div>
+
+<div class="debug">
+<h4>现场三：堆只用了 3G/4G，容器却被 OOMKilled</h4>
+<p><span class="stage">现象</span>发布后一台实例 10 分钟内重启两次，<code>kubectl describe pod</code> 显示 <code>Last State: Terminated, Reason: OOMKilled, Exit Code: 137</code>；但 <code>jstat -gcutil</code> 显示老年代约 75%（3G/4G）、Full GC 次数不多，GC 日志里单次 Young 回收只有十几毫秒，看起来「很正常」，也没有生成 heap dump。</p>
+<p><span class="stage">原因</span>被杀的不是 Java 堆，而是整个容器的 RSS 超过了 limit 4Gi：<code>-Xmx4g</code> 已把 limit 用满，堆外还有 Metaspace（约 250MB，未设上限）、线程栈（800 线程 × 1MB 虚拟内存）、直接内存（NIO / HTTP 客户端 DirectByteBuffer 约 600MB，默认上限约等于堆）、CodeCache、GC 结构与 JVM 自身开销。cgroup 的 OOM Killer 在 RSS 触顶时直接 SIGKILL，不给 JVM 抛 <code>OutOfMemoryError</code> 的机会，所以没有 heap dump、GC 日志也没有异常。</p>
+<p><span class="stage">修复</span>先承认「limit 是给整个进程的，不是只给堆的」：堆 ≤ 65%~70%，堆外逐项封顶并打开 NativeMemoryTracking。</p>
+<pre><code># 容器 limit 4Gi 的预算：堆 2.6g(65%) + Metaspace 256m + Direct 256m + 线程 ~200m + CodeCache/余量 ≈ 3.8g
+java -XX:MaxRAMPercentage=65 -XX:InitialRAMPercentage=65 -XX:MaxMetaspaceSize=256m \
+     -XX:MaxDirectMemorySize=256m -Xss512k -XX:+UseG1GC -XX:MaxGCPauseMillis=200 \
+     -XX:NativeMemoryTracking=summary -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/data/dumps/ \
+     -Xlog:gc*:file=/data/logs/gc-%p.log:time,uptime:filecount=5,filesize=50m -jar app.jar
+# 堆外到底谁在用：NMT 按类别看（堆内 OOM 有 heap dump；容器 OOM 只有 137）
+jcmd 18342 VM.native_memory summary scale=MB | grep -E 'Total|Java Heap|Class|Thread|Code|Internal|Other'
+# 容器层证据：OOMKilled 与退出码 137（128+9=SIGKILL）
+dmesg -T | grep -iE 'oom|killed process' | tail -3
+# 真有 800 个线程：查来源（jstack | grep -c 'pool-'），把无界 newCachedThreadPool 换成有界池</code></pre>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td>线程池 7 参数</td><td>线程数失控或任务无限堆积，一慢就雪崩。</td><td>所有异步、并行、批量任务；按 QPS × 耗时定 core，按排队时间定队列。</td><td>以为 max 是「先扩容再排队」；实际是先入队，队列满了才扩容。</td></tr>
+<tr><td>拒绝策略</td><td>任务被静默丢弃或系统直接崩，调用方无从降级。</td><td>队列满时的兜底：Abort 抛异常、CallerRuns 做背压。</td><td>以为有拒绝策略就安全；<code>DiscardPolicy</code> 会无声丢单，<code>CallerRuns</code> 会拖慢上游线程。</td></tr>
+<tr><td>AQS / ReentrantLock</td><td>需要可中断、超时、多条件队列的锁只能靠 synchronized 硬扛。</td><td>复杂临界区、需要 tryLock 超时或 Condition 的场景。</td><td>以为 ReentrantLock 一定比 synchronized 快；JDK 6 之后 synchronized 已做大量优化，简单互斥优先它。</td></tr>
+<tr><td>CAS / volatile</td><td>并发计数丢更新，或线程间标志位永远读不到最新值。</td><td>状态标志、无锁计数（AtomicInteger / LongAdder）、单次原子更新。</td><td>以为 volatile 能保证 <code>i++</code> 原子；它只保证可见性和有序性。</td></tr>
+<tr><td>happens-before</td><td>无法判断一段并发代码是否安全，只能靠「跑起来好像没问题」。</td><td>评审并发代码、分析双重检查锁、写无锁结构。</td><td>以为加了 volatile 就万事大吉；它只约束被修饰的变量及其前后的重排。</td></tr>
+<tr><td>ThreadLocal</td><td>池化线程下内存泄漏、跨请求数据串号。</td><td>一次请求内传递轻量上下文（用户 ID、traceId）；必须 try/finally remove。</td><td>以为 key 是弱引用所以不会泄漏；value 是强引用，仍被线程持有。</td></tr>
+<tr><td>CompletableFuture</td><td>多个下游只能串行调用，RT 是各自之和；或不限时被慢依赖拖死。</td><td>并行编排互不依赖的远程调用；必须传自定义线程池并加超时。</td><td>以为 <code>supplyAsync</code> 默认在线程池里跑；默认是 commonPool，阻塞 IO 会把它占死。</td></tr>
+<tr><td>G1 / Region / Humongous</td><td>不明白为什么堆还够却提前 Full GC，或停顿降不下来。</td><td>堆 4G 以上、要求可控停顿的服务（<code>MaxGCPauseMillis</code>）。</td><td>以为 G1 没有 STW；它的标记、回收都有短停顿，Humongous 大对象（超过 region 一半）直接进老年代。</td></tr>
+<tr><td>堆外内存 / OOMKilled</td><td>堆没满容器却被杀，排查方向完全跑偏。</td><td>容器 limit 较小、NIO / Netty / 大量线程的服务。</td><td>以为 <code>-Xmx</code> 就是进程全部内存；Metaspace、线程栈、DirectByteBuffer 都在堆外。</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：取舍与容量</h2>
+<h3>权衡一：每请求 new Thread vs 线程池</h3>
+<p><strong>方案 A 每请求新建线程：</strong>代码最简单，线程间天然隔离、没有 ThreadLocal 复用污染；代价是每线程 1MB 栈（<code>-Xss</code> 调小也几百 KB）+ 内核调度开销，300 QPS × 200ms 就要反复创建销毁 60 个线程，一遇突发线程数随 QPS 线性涨，很快触到 <code>pid_max</code> / 内存上限。<strong>方案 B 线程池：</strong>线程复用、数量有界、可监控可拒绝；代价是共享状态与 ThreadLocal 复用风险，参数配错反而放大故障。<strong>怎么选：</strong>高并发短任务一律线程池；超低频、长耗时、要隔离的批处理用独立线程或消息队列 / 独立 worker。</p>
+
+<h3>权衡二：串行调用 vs CompletableFuture 并行 vs 消息队列异步</h3>
+<p><strong>方案 A 串行：</strong>逻辑最直白、错误处理与事务最简单；代价是 RT 是各下游之和，任一慢下游拖垮整条链路。<strong>方案 B 并行编排：</strong>互不依赖的调用用 <code>CompletableFuture</code> 同时发出，RT 从 sum 降到 max；代价是在途任务变多、必须逐个设超时、事务边界不再连续。<strong>方案 C 消息队列异步：</strong>入口只落库发消息，耗时任务异步做；代价是一致性、重复消费、最终可见的延迟。<strong>怎么选：</strong>用户要等结果且能容忍部分依赖降级（<code>completeOnTimeout</code>）用 B；不要求实时结果的写操作（发券、通知、导单）走 C；简单链路别硬上 B，线程池和超时预算会成倍复杂。</p>
+
+<h3>权衡三：共享线程池 vs 舱壁隔离</h3>
+<p><strong>方案 A 共享池：</strong>线程少、配置简单、利用率高；代价是一个慢依赖（物流 1.5s）就能把池占满，把不依赖它的功能（优惠券、导出）一起拖死——本章现场一、二都是共享导致的。<strong>方案 B 按依赖拆池（舱壁）：</strong>每个下游或每类任务一个独立有界池 + 独立超时，慢的那个只耗尽自己的配额；代价是总线程数上升、监控配置变多。<strong>怎么选：</strong>核心链路、强弱依赖混合时按依赖拆池，每池配「最大并发 + 独立拒绝 + 熔断」，并发预算如支付 40、物流 48、查询 32，加总不超过 Tomcat 线程数与下游容量。GC 同理：堆 4–16G、停顿 100–200ms 用 G1；32G+ 且要求停顿 &lt; 10ms 再上 ZGC，代价是 CPU 与吞吐。</p>
+
+<h3>容量估算：线程池、队列与 JVM 内存</h3>
+<ul>
+<li><strong>Little's Law 定 core：</strong>下游平均 80ms、P99 300ms、目标 300 QPS → 平均在途 = 300 × 0.08 = 24，按 P99 是 90。若任务里 CPU 约 10ms、等待 70ms：4 核按 <code>N ≈ 核数 × 利用率 × (1 + 等待/计算)</code> = 4 × 0.8 × 8 ≈ 26 个线程就能把 CPU 跑满，core 取 32。</li>
+<li><strong>队列与 max 防劣化：</strong>可容忍排队 500ms × 300 QPS = 150 → 队列取 150~200。下游劣化到 1.5s 时并发需求 = 300 × 1.5 = 450，max 96 + 队列 200 = 296 个在途，其余立刻拒绝、快速失败而不是排队 30 秒——<strong>max 和队列一起决定最坏延迟</strong>（最坏 RT ≈ 队列 ÷ 有效吞吐 + 下游耗时）。</li>
+<li><strong>线程与容器的内存：</strong>96 个线程 × <code>-Xss512k</code> = 48MB 虚拟栈（常驻更小）；线程不是内存杀手，无界队列里几万个持有大对象的任务才是。limit 4Gi 的预算：堆 65% = 2.6g + Metaspace 256m + Direct 256m + 线程 RSS ≈ 150m + CodeCache 100m + JVM 自身/GC ≈ 250m ≈ 3.6g，留 400m 给页缓存、JIT 波动与突发线程。</li>
+</ul>
+
+<h3>三个反模式</h3>
+<ul>
+<li><strong>在业务代码里直接用 <code>Executors</code> 工厂方法：</strong><code>newFixedThreadPool</code> 是无界队列，<code>newCachedThreadPool</code> 线程数无上限；只能显式构造 <code>ThreadPoolExecutor</code>。</li>
+<li><strong>用 commonPool 跑阻塞 IO、用 ThreadLocal 存大对象：</strong>前者让几个慢调用卡住整个 JVM 的并行能力，后者让老年代被「已经没人用」的对象占满，还伴随跨用户串数据。</li>
+<li><strong>把堆当作进程全部内存：</strong>容器里 <code>-Xmx4g</code> 配 4Gi limit 是必然的 OOMKilled；正确做法是 <code>MaxRAMPercentage</code> + 堆外逐项封顶 + NMT 检查。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜算一个线程池</strong> 下游物流接口平均 120ms、P99 400ms；业务目标 300 QPS；允许请求最多排队 500ms。假设任务 15ms 在算 CPU、105ms 在等下游，机器是 4 核。请给出 core、max、队列长度、拒绝策略，并说明下游劣化到 1.5s 时系统会发生什么。</div>
+<div class="answer"><strong>参考答案：</strong>分三步。第一步按平均耗时算在途并发：300 × 0.12 = 36；按 P99 预留：300 × 0.4 = 120。CPU 侧用 <code>N = 核数 × 目标利用率 × (1 + 等待/计算)</code> = 4 × 0.8 × (1 + 105/15) = 4 × 0.8 × 8 = 25.6 → 约 26 个线程就能让 4 核跑满，所以 core 取 32 足够覆盖均值与常见峰值。第二步队列：500ms × 300 QPS = 150，取 150。第三步 max：P99 并发 120 减去 core 32 ≈ 88，取 96 作为劣化缓冲。
+<pre><code>ThreadPoolExecutor pool = new ThreadPoolExecutor(
+    32, 96, 60, TimeUnit.SECONDS,
+    new ArrayBlockingQueue&lt;&gt;(150),                 // 500ms × 300 QPS
+    r -&gt; new Thread(r, "logistics-" + SEQ.incrementAndGet()),
+    (task, executor) -&gt; {                        // 拒绝时快速失败，让上游降级或返回 429
+        REJECTED.increment();
+        throw new BizBusyException("logistics pool busy");
+    });
+// 指标必须一起上：active、queue.size、rejected、任务排队耗时（从 submit 到真正开始执行）</code></pre>
+下游劣化到 1.5s 时：96 个线程每秒只能完成 96 ÷ 1.5 = 64 个任务，入口 300 QPS，队列以约 236/s 的速度在 150 ÷ 236 ≈ 0.64 秒内被填满，之后新任务立刻被拒绝——最坏 RT 约为「等 0.64s + 执行 1.5s ≈ 2.1s」，而不是无界队列下的「排队几分钟 + OOM」。这就是有界队列的价值：<b>把不可控的排队变成可控的快速失败</b>。若希望更平滑，可以把拒绝策略换成 <code>CallerRunsPolicy</code> 做背压，但要确认调用方 Tomcat 线程变慢不会引发入口雪崩；也可以在下游侧配熔断，连续失败后直接降级不走线程池。</div>
+
+<div class="exercise"><strong>题 2｜读数据判断：泄漏、正常波动还是大对象</strong> 同一个服务两次采样：<br/>A：<code>jstat -gcutil</code> 连续 3 次为 O=41% → 43% → 44%，FGC=0，YGC 每次后 O 回落到 40%。<br/>B：O=79% → 80% → 82%，FGC 在 90 秒内从 19 涨到 26，每次 FGC 后 O 只降 0.3%；GC 日志里同时有 <code>Pause Young (Humongous Allocation)</code> 和 <code>Pause Full (G1 Compaction Pause) 3890M-&gt;3880M(4096M)</code>。<br/>分别说明你的判断、下一步命令，以及各自可能的修复方向。</div>
+<div class="answer"><strong>参考答案：</strong><b>A 是健康状态：</b>老年代缓慢上涨由 Minor GC 晋升的正常存活对象造成，YGC 后能回落到 40% 左右，FGC=0，说明没有持续累积；不需要动 JVM，继续观察趋势即可。<b>B 是异常，且有两个嫌疑：</b>① 真正的内存泄漏（存活对象随时间单调增长，Full GC 也收不掉）；② G1 的 Humongous 分配：单个对象大于 region 的一半（堆 4G、默认 2048 个 region → region 2MB，阈值约 1MB）会直接进 Humongous 区，既占老年代又触发提前的 Full GC 与压缩停顿。下一步先用存活直方图区分两者：
+<pre><code># 1) 存活对象 Top：隔 5 分钟采两次，看同一业务类是否持续上涨（会触发 Full GC，低峰或先摘流）
+jmap -histo:live 18342 | head -15
+#   num     #instances         #bytes  class name
+#   1:        4120388      131852416  [B (java.base@17.0.9)      ← byte[] / 大数组优先查
+#   2:         983412       62938368  com.acme.order.ExcelRow    ← 业务对象持续上涨 = 泄漏
+# 2) 大对象线索：GC 日志里搜 Humongous，以及把 region 调大后再观察
+grep -c 'Humongous' /data/logs/gc-*.log
+jcmd 18342 GC.heap_info | head -20      # G1 各 region 使用情况
+# 3) 导出堆快照用 MAT 看 Dominator Tree 与到 GC Roots 的引用链
+jmap -dump:live,format=b,file=/data/dumps/order.hprof 18342</code></pre>
+判断与修复：两次直方图里某个业务类实例数持续上涨、从 GC Roots 有强引用链（静态 Map、ThreadLocal、无界缓存、监听器未注销）→ <b>修泄漏</b>；如果是 <code>[B</code> / 大数组集中且 GC 日志里 Humongous 分配频繁 → <b>拆大对象或调大 <code>-XX:G1HeapRegionSize</code></b>（例如 8MB，让大对象不再是 Humongous），同时检查一次性 <code>readAllBytes</code>、大 <code>String</code> 拼接、一次查出几万行的 SQL 结果。无论哪种，<code>jmap -histo:live</code> 都会触发 Full GC，必须在低峰或摘流后执行。</div>
+
+<div class="exercise"><strong>题 3｜找出 ThreadLocal 代码里的问题并修复</strong> 下面是一个在 Tomcat 中运行的片段，指出至少两个风险并给出修复后的代码与验证命令。
+<pre><code>public class UserContextHolder {
+    private static final ThreadLocal&lt;UserContext&gt; HOLDER = new ThreadLocal&lt;&gt;();
+    public static void set(UserContext c) { HOLDER.set(c); }
+    public static UserContext get() { return HOLDER.get(); }
+}
+// Controller 里
+UserContextHolder.set(loadUser(request));     // UserContext 里带了一个 3MB 的权限菜单树
+try {
+    return service.handle(request);
+} catch (BizException e) {
+    log.warn("biz fail", e);
+    return Response.fail(e.getMessage());     // 这里直接 return 了
+}</code></pre></div>
+<div class="answer"><strong>参考答案：</strong>风险一：<b>没有 <code>remove()</code></b>——正常返回、异常分支都直接离开方法，线程还给 Tomcat 池后 <code>ThreadLocalMap</code> 仍强引用着 value；像 <code>HOLDER</code> 这样 <code>static final</code> 的 ThreadLocal 本身不会被回收（key 一直有效），Entry 就更不会失效，ThreadLocal 与 value 跟线程同寿，持续占用老年代。风险二：<b>放了大对象</b>（3MB 权限菜单树）——每个请求都构造一棵树并挂在几十条线程上，年轻代 GC 复制和老年代占用都被放大，而且菜单树对每个请求都是重复数据，应该按 userId 缓存而不是放线程上下文。风险三：<b>数据串号</b>——下一次请求落到同一线程时如果先读 <code>get()</code>，可能拿到上一个用户的 <code>UserContext</code>，造成越权。修复：
+<pre><code>// 1) 只在 ThreadLocal 里放轻量标识；菜单树按 userId 走本地缓存 / Redis，不进线程上下文
+UserContextHolder.set(new UserContext(userId, traceId));
+try {
+    return service.handle(request);
+} finally {                                  // 无论正常返回、抛异常还是 catch 里 return 都会执行
+    UserContextHolder.remove();              // remove() 会真正删掉 Entry，切断 value 强引用
+}
+
+// 2) Holder 增加 remove，并禁止 get() 在空时自动创建（避免“读”也留下垃圾）
+public static void remove() { HOLDER.remove(); }
+
+// 3) 若用了 @Async / 自定义线程池，上下文不会自动传递：用 TaskDecorator 在提交时抓取值、执行完清理
+@Bean
+TaskDecorator mdcDecorator() {
+    return runnable -&gt; {
+        UserContext ctx = UserContextHolder.get();          // 提交线程的上下文
+        try { UserContextHolder.set(ctx); runnable.run(); }
+        finally { UserContextHolder.remove(); }             // 工作线程执行完清理
+    };
+}</code></pre>
+验证：
+<pre><code># 1) 压测 10 分钟后看老年代回收后占用是否稳定（不再阶梯上涨）与 Full GC 次数
+jstat -gcutil 18342 5000 12
+# 2) 存活直方图里 UserContext / 菜单树节点类不再占据前列（低峰执行）
+jmap -histo:live 18342 | head -10
+# 3) 用 Arthas watch 观察 get() 返回的 userId 是否等于当前请求用户（排查串号）
+#    [arthas] watch com.acme.web.OrderController handle '{params[0].userId}' -x 2</code></pre>
+要点：ThreadLocal 本身不是问题，<b>「放进什么」和「什么时候删」</b>才是；把 ThreadLocal 当作请求作用域的轻量上下文，而不是缓存。</div>
+
+<h2 id="check">八、自检：你能用自己的话解释吗</h2>
+<ul>
+<li>线程池的「先排队、后扩容」意味着什么？为什么 <code>Executors.newFixedThreadPool</code> 永远不会触发拒绝策略？</li>
+<li><code>volatile</code>、<code>synchronized</code>、<code>CAS</code> 分别保证了可见性、原子性、有序性中的哪几个？<code>i++</code> 为什么用 volatile 修饰仍不安全？</li>
+<li>ThreadLocalMap 的 key 是弱引用，为什么还会内存泄漏、还会串数据？线程池场景下正确的写法是什么？</li>
+<li>老年代在 Full GC 后几乎不降，和「Minor GC 后回落到 40%」分别说明什么？你会用哪三条命令进一步确认？</li>
+<li>容器 limit 4Gi、堆只用了 3G 却被 OOMKilled（exit 137），堆外还有哪些内存在占？你会怎么重新分配？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>线程池、超时、异步编排最终都要落到框架里。下一本 <a href="./04-Spring-Boot架构.html">04 · Spring Boot 与分层架构</a> 接着讲：Tomcat 线程池怎么配、<code>@Async</code> 的线程池为什么用错、事务和异步为什么不能随便叠加。</p>
+<ul>
+<li>下一本：<a href="./04-Spring-Boot架构.html">04 · Spring Boot 与分层架构</a> ｜ 上一本：<a href="./02-Linux与Shell.html">02 · Linux 与 Shell 运维</a> ｜ <a href="./01-计算机网络与HTTP.html">01 · 计算机网络与 HTTP 基础</a> ｜ <a href="./00-后端架构师技能地图.html">00 · 技能地图</a></li>
+<li>线程池与锁的分布式延伸：<a href="./07-Redis缓存与分布式锁.html">07 · Redis 缓存与分布式锁</a> ｜ 异步解耦：<a href="./08-消息队列.html">08 · 消息队列</a> ｜ 链路治理：<a href="./09-微服务与RPC.html">09 · 微服务与 RPC</a></li>
+<li>容器与指标：<a href="./13-Docker容器化.html">13 · Docker 容器化</a> ｜ <a href="./15-Kubernetes云原生.html">15 · Kubernetes 与云原生</a> ｜ <a href="./16-可观测性与性能调优.html">16 · 可观测性与性能调优</a></li>
+</ul>
+
+<footer>后端架构师学习手册 · 03/25 · Java 并发与 JVM</footer>
+</div>
+</body>
+</html>

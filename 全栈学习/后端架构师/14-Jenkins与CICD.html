@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>14 · Jenkins 与 CI/CD｜后端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">BACKEND ARCHITECT · 14</span>
+  <h1>Jenkins 与 CI/CD</h1>
+  <p class="lead">本地 Java 17 能编译，Jenkins 却拿 JDK 11 跑出 UnsupportedClassVersionError；为了赶发布把测试跳过，控制台里还躺着明文仓库密码；部署命令返回 0，流水线绿灯，线上却因新 Pod 起不来而 502。CI/CD 不是「自动点按钮」，而是让每次提交都经过同一套可验证的门禁，把可追溯、可回滚的制品送到运行环境。</p>
+  <div class="pills">
+    <span class="pill pi">声明式 Pipeline</span>
+    <span class="pill pg">质量门禁</span>
+    <span class="pill pa">凭证隔离</span>
+    <span class="pill pi">可回滚发布</span>
+  </div>
+  <nav>
+    <a href="#problem">问题现场</a>
+    <a href="#model">心智模型</a>
+    <a href="#walk">从零跑通</a>
+    <a href="#debug">失败现场</a>
+    <a href="#terms">名词对照</a>
+    <a href="#architect">架构师视角</a>
+    <a href="#exercise">练习</a>
+    <a href="#check">自检</a>
+    <a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>一个只改日志格式的 PR，暴露了整条交付链</h4>
+  <p>一个 25 人团队有 40 多个 Jenkins Freestyle Job，构建命令、JDK 路径和环境变量都靠在页面点选，没有 Jenkinsfile。周三合并了一个只改日志格式的 PR：开发者本地是 JDK 17，构建机 A 上是 JDK 11，测试报 <code>UnsupportedClassVersionError</code>；换到构建机 B 又绿了。为了赶版本，有人把 Maven 命令改成 <code>-DskipTests</code>；静态检查从未接入流水线。</p>
+  <p>周五发布，job 的 shell 步骤里写着 <code>docker login -u admin -p 'Harbor@2026'</code> 和 <code>kubectl set image deployment/order-api order-api=...:latest</code>。构建日志对所有能登录 Jenkins 的人可见，明文密码也在其中。部署命令 300 毫秒后返回 0，流水线显示蓝色成功，但新镜像启动参数写错，Pod 进入 <code>CrashLoopBackOff</code>，网关开始 502。排查时没人能确定线上跑的是哪个 commit；回滚靠 ssh 上跳板机手敲 <code>kubectl rollout undo</code>，47 分钟后才恢复。</p>
+  <p><strong>学完这一章，你应该能做到：</strong>独立写出一份声明式 Jenkinsfile，把 checkout、单测/静态检查门禁、镜像构建推送、Kubernetes 滚动部署和失败回滚串起来；说清 Controller 和 Agent 的边界、凭证如何只注入到需要的 stage；能用 DORA 指标和容量估算判断流水线是快了还是只是把风险推后了。</p>
+</div>
+
+<h2 id="model">二、心智模型</h2>
+<div class="model">
+  <p><strong>把 CI/CD 想成汽车总装线，Jenkins 是塔台。</strong>开发者提交的 commit 是原料，Jenkinsfile 是贴在工位上的工艺卡，每个 stage 是一道工位：编译、测试、静态检查、构建镜像、部署。任何工位亮红灯，整车就停在这里，不会带着缺陷出厂。制品（jar、镜像 digest）是贴了唯一编号的成品，测试报告和归档记录是质检单。塔台（Controller）只负责读工艺卡、排队、分配机位和记录；真正干活的是各个工作台（Agent）。</p>
+<pre><code>git push / Pull Request
+        │ webhook
+        ▼
+┌──────────── Jenkins Controller ──────────────┐
+│ 读 Jenkinsfile · 排队 · 分配 executor · 记录   │
+│ 不跑构建、不保存生产凭证                       │
+└────────┬─────────────────────────────┬───────┘
+         │ 分配 workspace / executor     │
+         ▼                               ▼
+┌──────── Agent A ──────────┐   ┌──────── Agent B ──────────────┐
+│ Maven 容器（固定 JDK 17）  │   │ Docker buildx + kubectl        │
+│ 单测 / JaCoCo / Checkstyle │   │ 推送不可变 tag → set image     │
+│ 失败即停 → 红灯             │   │ rollout status 成功 → 绿灯     │
+└──────────┬────────────────┘   └──────────┬────────────────────┘
+           │ 测试报告 / jar                │ 失败时 rollout undo
+           ▼                               ▼
+   Jenkins 归档 + 指纹             K8s 新 revision 或恢复旧 revision</code></pre>
+  <p><strong>CI 与 CD 是两段。</strong>持续集成要求每次提交尽快合入主干并自动编译、测试、做静态检查，让集成失败在几分钟内暴露。持续交付把通过门禁的制品自动送到类生产环境，生产发布保留人工批准；持续部署连批准也自动化，前提是门禁、监控和回滚足够可靠。三者共享同一份产物：测试过的 jar、扫描过的镜像、部署用的 digest 必须是同一个，不能部署时重新打包。</p>
+  <p><strong>Controller 和 Agent 是信任与资源边界。</strong>Controller 保存 Job 配置、构建历史、凭证密文和插件，是团队最敏感的系统；它只应该调度，不应该执行来自业务仓库的构建脚本。Agent 提供 CPU、内存、Docker daemon、JDK 和网络；不可信 PR 只能在隔离的 Agent 上运行，且拿不到生产凭证。固定 Agent 启动快、缓存热，但会被上一位使用者的残留文件污染；临时容器 Agent 干净，但每次都要解决依赖缓存和工具链预热。常见折中是固定 Agent 池加按阶段启动的 Docker 容器。</p>
+  <p><strong>Jenkinsfile 是代码，不是脚本合集。</strong>声明式 Pipeline 用 <code>pipeline / agent / stages / steps / post / when / environment / parallel</code> 描述结构，Jenkins 负责重试、日志、超时和状态机；不要把复杂逻辑塞进 Groovy，也不要在 Jenkinsfile 里 <code>curl</code> 一个不受版本控制的外部脚本。流水线本身要进代码评审，否则「谁能改发布流程」会成为最大的安全漏洞。</p>
+  <p><strong>缓存、制品、凭证不要混。</strong>缓存（Maven 仓库、Docker 层）只为提速，丢了可重建，不能当交付物；制品（jar、镜像）是审计和回滚对象，要归档、打标签、记指纹；凭证只在需要它的 stage 内以变量或临时文件存在。把 kubeconfig 放进全局环境、把密码写进 Jenkinsfile、把缓存和发布制品混为一谈，是三个高频事故源。</p>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<p>下面是一份用在 Multibranch Pipeline（或 Git 仓库的 Pipeline script from SCM）上的完整 Jenkinsfile。前置条件：Controller 只装插件不跑构建；有标签为 <code>docker &amp;&amp; linux</code> 的 Agent，已安装 Git、Docker、kubectl，buildx 使用 docker-container 驱动（<code>docker buildx create --driver docker-container --use ci-builder</code>）；Jenkins 凭证里创建了 <code>registry-push</code>（用户名/密码）和 <code>kubeconfig-prod</code>（Secret file）；Kubernetes 里已有 Deployment <code>order-prod/order-api</code>，容器名 <code>order-api</code>；项目的 <code>pom.xml</code> 把 Surefire、JaCoCo <code>check</code>（例如行覆盖不低于 80%）、Checkstyle、SpotBugs 绑定到 <code>verify</code>，任一不达标返回非 0。</p>
+
+<h3>1. 完整 Jenkinsfile</h3>
+<pre><code>pipeline {
+  agent { label 'docker &amp;&amp; linux' }
+
+  options {
+    timestamps()
+    timeout(time: 30, unit: 'MINUTES')
+    disableConcurrentBuilds()
+    buildDiscarder(logRotator(numToKeepStr: '30', artifactNumToKeepStr: '10'))
+  }
+
+  environment {
+    REGISTRY      = 'registry.example.com'
+    IMAGE_REPO    = 'order/order-api'
+    K8S_NAMESPACE = 'order-prod'
+  }
+
+  stages {
+    stage('Checkout') {
+      steps {
+        checkout scm
+        script {
+          env.GIT_SHA = sh(script: 'git rev-parse --short=8 HEAD', returnStdout: true).trim()
+          env.IMAGE_TAG = "${env.GIT_SHA}-${env.BUILD_NUMBER}"
+          echo "本次镜像：${env.REGISTRY}/${env.IMAGE_REPO}:${env.IMAGE_TAG}"
+        }
+      }
+    }
+
+    stage('Build &amp; Test') {
+      agent {
+        docker {
+          image 'maven:3.9.9-eclipse-temurin-17'
+          args '-v jenkins-m2:/root/.m2 -e TZ=Asia/Shanghai'
+        }
+      }
+      steps {
+        // verify 绑定单测、JaCoCo 覆盖率、Checkstyle、SpotBugs；失败即非 0
+        sh 'mvn -B -ntp clean verify'
+      }
+    }
+
+    stage('Docker Build &amp; Push') {
+      when { branch 'main' }
+      steps {
+        withCredentials([usernamePassword(
+          credentialsId: 'registry-push',
+          usernameVariable: 'REGISTRY_USER',
+          passwordVariable: 'REGISTRY_PASS'
+        )]) {
+          sh '''#!/bin/sh
+            set -eu
+            echo "$REGISTRY_PASS" | docker login "$REGISTRY" -u "$REGISTRY_USER" --password-stdin
+            docker buildx build --pull \
+              --cache-from "type=registry,ref=$REGISTRY/$IMAGE_REPO:buildcache" \
+              --cache-to   "type=registry,ref=$REGISTRY/$IMAGE_REPO:buildcache,mode=max" \
+              --label "org.opencontainers.image.revision=$GIT_SHA" \
+              --label "org.opencontainers.image.version=$IMAGE_TAG" \
+              -t "$REGISTRY/$IMAGE_REPO:$IMAGE_TAG" \
+              --push .
+          '''
+        }
+      }
+    }
+
+    stage('Deploy to K8s') {
+      when { branch 'main' }
+      steps {
+        withCredentials([file(credentialsId: 'kubeconfig-prod', variable: 'KUBECONFIG')]) {
+          sh '''#!/bin/sh
+            set -eu
+            kubectl set image deployment/order-api \
+              order-api="$REGISTRY/$IMAGE_REPO:$IMAGE_TAG" \
+              -n "$K8S_NAMESPACE"
+            if ! kubectl rollout status deployment/order-api \
+                 -n "$K8S_NAMESPACE" --timeout=180s; then
+              echo "发布失败，回滚到上一个 revision" &gt;&amp;2
+              kubectl rollout undo deployment/order-api -n "$K8S_NAMESPACE"
+              kubectl rollout status deployment/order-api \
+                -n "$K8S_NAMESPACE" --timeout=120s || true
+              exit 1
+            fi
+          '''
+        }
+      }
+    }
+  }
+
+  post {
+    always {
+      junit testResults: 'target/surefire-reports/*.xml', allowEmptyResults: true
+      archiveArtifacts artifacts: 'target/*.jar', allowEmptyArchive: true, fingerprint: true
+      cleanWs()
+    }
+    success {
+      echo "发布成功：${env.REGISTRY}/${env.IMAGE_REPO}:${env.IMAGE_TAG}，耗时 ${currentBuild.durationString}"
+    }
+    failure {
+      echo "流水线失败，查看 ${env.BUILD_URL}console"
+    }
+  }
+}</code></pre>
+<p>这份 Jenkinsfile 的边界很清楚：PR 分支只跑 Checkout 和 Build &amp; Test；只有 <code>main</code> 才进入 Docker 构建与部署，且凭证分别只出现在自己的 stage 中。单测或静态检查失败时 Maven 返回非 0，后面的镜像构建不会执行；部署后必须等 <code>rollout status</code> 成功，失败则自动回滚。</p>
+
+<h3>2. 逐块拆解</h3>
+<table>
+<tr><th>代码/命令</th><th>为什么这么写</th><th>不这么写会怎样</th></tr>
+<tr><td><code>agent { label 'docker &amp;&amp; linux' }</code></td><td>把构建放到带工具链的 Linux Agent 上；Controller 不执行用户代码，避免构建抢占 UI 线程、碰到 Controller 文件和凭证。</td><td>在 Controller 上直接构建：大项目拖慢甚至拖垮 Jenkins；业务仓库里的脚本可以读到 Controller 的凭证密文和配置。</td></tr>
+<tr><td><code>options { timestamps; timeout; disableConcurrentBuilds; buildDiscarder }</code></td><td>日志带时间；构建最多 30 分钟；同一 job 不并发执行，避免两个部署同时改同一个 Deployment；历史保留有上限。</td><td>卡死的构建占满 executor；重复构建同时部署互相覆盖；日志和构建记录无限增长把磁盘写满。</td></tr>
+<tr><td><code>env.IMAGE_TAG = "${GIT_SHA}-${BUILD_NUMBER}"</code></td><td>提交哈希保证可追溯到代码，构建号保证唯一；同一个 tag 只推一次，回滚时能准确指向历史镜像。</td><td>用 <code>latest</code>：镜像仓库里的 tag 被覆盖，回滚不知道回哪个；只用构建号：说不清对应哪次提交。</td></tr>
+<tr><td><code>agent { docker { image 'maven:3.9.9-eclipse-temurin-17' ... } }</code></td><td>把 JDK、Maven 版本固定在容器镜像里，任何 Agent 都一致；挂载 <code>jenkins-m2</code> 复用依赖缓存。</td><td>依赖 Agent 宿主机 JDK：A 机 11、B 机 17，构建结果随机器漂移；不挂缓存则每次重新下载依赖。</td></tr>
+<tr><td><code>mvn -B -ntp clean verify</code></td><td><code>verify</code> 是门禁总开关：跑单测和集成测试、执行 JaCoCo 覆盖率检查、Checkstyle、SpotBugs；任一失败返回非 0，stage 红灯。</td><td>用 <code>-DskipTests</code> 或只跑 <code>package</code>：测试和静态检查形同虚设；在 Jenkinsfile 里另写需要手工记得执行的检查，迟早被绕过。</td></tr>
+<tr><td><code>when { branch 'main' }</code></td><td>把「验证」和「发布」分开：PR 只验证，合入 main 才推镜像、做部署。</td><td>PR 也能推镜像或部署：未评审代码覆盖生产；fork PR 还能触碰生产凭证和集群。</td></tr>
+<tr><td><code>withCredentials([usernamePassword(...)])</code></td><td>凭证由 Jenkins 在运行时解密成环境变量，只存在于当前 stage 的作用域；日志里出现的值会被掩码。</td><td>密码写进 Jenkinsfile 或全局环境：所有 stage、所有 Agent、所有有构建日志权限的人都能拿到。</td></tr>
+<tr><td><code>echo "$REGISTRY_PASS" | docker login ... --password-stdin</code></td><td>密码从标准输入传入，不出现在进程参数和命令行日志里；<code>set -eu</code> 保证登录失败立刻停。</td><td>用 <code>-p</code>：密码出现在 <code>ps</code> 和 shell 追踪日志；加 <code>set -x</code> 会把密码直接打进控制台。</td></tr>
+<tr><td><code>docker buildx build --pull</code></td><td>用 BuildKit 构建；<code>--pull</code> 确保基础镜像取到最新补丁；构建、打标签、推送一步完成。</td><td>普通 <code>docker build</code> 可能复用很旧的 base 层；先 build 再 push 增加一次导出和竞态窗口。</td></tr>
+<tr><td><code>--cache-from / --cache-to type=registry,mode=max</code></td><td>缓存存在 registry 的独立 tag，换 Agent 或临时容器也能复用所有阶段（<code>mode=max</code> 包含中间阶段）。</td><td>只用本机 daemon 缓存：流水线一换机器就冷启动；缓存 tag 和发布 tag 混用，回滚时可能误拉不完整镜像。</td></tr>
+<tr><td><code>--push .</code> 与不可变 tag</td><td>用唯一的 <code>GIT_SHA-BUILD_NUMBER</code> 推送；部署阶段用同一个 tag，保证测过的就是上线的。</td><td>部署时重新构建或重新打 tag：测试的镜像和上线的镜像不是同一份；<code>latest</code> 让滚动更新无法判断变化。</td></tr>
+<tr><td><code>kubectl set image deployment/order-api ...</code></td><td>修改 Deployment 的 Pod 模板镜像，触发新的 ReplicaSet 和滚动更新；不要直接改 Pod，控制器会把它改回去。</td><td>改 Pod 或手改节点上的容器：副本控制器立刻纠正，重启后丢失；用 <code>latest</code> 且模板没变时甚至不会触发滚动。</td></tr>
+<tr><td><code>kubectl rollout status ... --timeout=180s</code> + <code>rollout undo</code></td><td>命令返回 0 只代表 API Server 接受了更新，<code>rollout status</code> 等到新 Pod 就绪才算成功；超时立即回滚到上一个 revision 并标记失败。</td><td>不等滚动结果就结束：新 Pod CrashLoop、Service 无端点，流水线却是绿色；出事后再人工回滚，MTTR 完全取决于谁刚好在线。</td></tr>
+<tr><td><code>post always { junit; archiveArtifacts; cleanWs }</code></td><td>无论成功失败都收集测试报告、归档 jar 并记录指纹，最后清理工作区；失败现场的证据保留下来，下一次构建从干净目录开始。</td><td>不上传 JUnit 报告：页面看不到失败用例；不归档制品：无法验证测试和发布是否同一份；不清理：旧文件影响下一次构建、磁盘被占满。</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场 1｜本地 JDK 17 通过，Jenkins 报 UnsupportedClassVersionError</h4>
+  <p><span class="stage">现象</span>同一个 commit，在开发者机器上 <code>mvn verify</code> 全绿；Jenkins 上 Build &amp; Test 阶段报 <code>class file version 61.0, this version of the Java Runtime only recognizes class file versions up to 55.0</code>。重试一次被调度到另一台 Agent 又成功；有的测试还依赖机器本地时区，周一会多挂几个。</p>
+  <p><span class="stage">原因</span>构建工具链没有随代码固定：Job 使用 Agent 宿主机上碰巧安装的 JDK 11，另一台是 JDK 17；Maven 版本、locale、时区也没有声明。Agent 是长期演化的共享机器，装了什么、改了什么没有版本记录，于是「本地能跑」不可复现。</p>
+  <p><span class="stage">修复</span>在 stage 级别使用固定版本的 Maven 容器 Agent，并显式固定时区；项目侧在 <code>pom.xml</code> 用 <code>maven.compiler.release=17</code> 或 Spring Boot 父 POM 锁定编译版本，依赖版本用 BOM 管理，不在构建中解析 SNAPSHOT：</p>
+<pre><code>stage('Build &amp; Test') {
+  agent {
+    docker {
+      image 'maven:3.9.9-eclipse-temurin-17'
+      args '-v jenkins-m2:/root/.m2 -e TZ=Asia/Shanghai'
+    }
+  }
+  steps {
+    // -B 非交互、-ntp 不刷下载进度；失败由 verify 的插件返回非 0
+    sh 'mvn -B -ntp clean verify'
+  }
+}</code></pre>
+  <p>若必须使用固定 Agent，就为它建立镜像/配置基线，并给 Maven 设置 <code>.mvn/maven.config</code> 固定仓库与参数。修复后的判断标准不是「这次重试绿了」，而是「任意 Agent 跑出的测试报告、依赖树和镜像 digest 一致」。</p>
+</div>
+<div class="debug">
+  <h4>现场 2｜控制台打印出 Harbor 明文密码，kubeconfig 还在仓库里</h4>
+  <p><span class="stage">现象</span>构建日志里能看到 <code>docker login -u admin -p 'Harbor@2026' registry.example.com</code>；另一个仓库提交了 base64 编码的 kubeconfig，注释写着「临时用」。有 Jenkins 登录权限的人都能打开这些日志。</p>
+  <p><span class="stage">原因</span>把凭证当普通变量写进 Jenkinsfile 或 shell；全局 <code>environment</code> 里的凭证暴露给所有 stage，包括不信任的 PR。日志掩码只对「原样出现的秘密字符串」生效，base64、拼接、写文件后再打印都可能绕过；凭证已进入 Git 历史和构建日志，掩码不等于没泄露。</p>
+  <p><span class="stage">修复</span>凭证存入 Jenkins Credentials，用 <code>withCredentials</code> 限定到最小作用域，密码走标准输入，kubeconfig 用文件凭证；同时立刻轮换已泄露的密码和 token，清理仓库历史并收紧日志权限：</p>
+<pre><code>stage('Docker Build &amp; Push') {
+  when { branch 'main' }
+  steps {
+    withCredentials([usernamePassword(
+      credentialsId: 'registry-push',
+      usernameVariable: 'REGISTRY_USER',
+      passwordVariable: 'REGISTRY_PASS'
+    )]) {
+      sh '''#!/bin/sh
+        set -eu
+        # 不开启 set -x；密码只通过 stdin 交给 docker，不进入 argv
+        echo "$REGISTRY_PASS" | docker login "$REGISTRY" -u "$REGISTRY_USER" --password-stdin
+        echo "Pushed $REGISTRY/$IMAGE_REPO:$IMAGE_TAG"
+      '''
+    }
+  }
+}</code></pre>
+  <p>更彻底的做法是短期凭证：CI 通过 OIDC 换取 registry/云厂商的短期 token，kubeconfig 由集群签发短期证书；无论哪种方案，PR 构建都不能拿到生产凭证。</p>
+</div>
+<div class="debug">
+  <h4>现场 3｜流水线绿灯，用户却 502，回滚靠人上跳板机</h4>
+  <p><span class="stage">现象</span>Deploy 阶段只有一行 <code>kubectl set image ...:latest</code>，执行后立即成功；流水线显示绿色。一分钟后网关 502，<code>kubectl get pods</code> 显示新 Pod 在 <code>CrashLoopBackOff</code>，<code>kubectl get endpoints</code> 为空。值班同学花了 20 分钟才找到旧镜像 tag，又花 10 分钟登跳板机执行回滚。</p>
+  <p><span class="stage">原因</span>一，<code>kubectl set image</code> 只提交期望状态，不等待 Pod Ready；二，<code>latest</code> 既无法追溯版本，也可能因 Pod 模板没变而不触发滚动；三，没有就绪探针，坏实例被当成可用；四，流水线没有失败回滚逻辑，发布结果与业务健康脱节。</p>
+  <p><span class="stage">修复</span>用不可变 tag；部署后等待 <code>rollout status</code>；失败自动 <code>rollout undo</code> 并让 stage 失败；Kubernetes 侧必须有 readinessProbe 和合理的 <code>progressDeadlineSeconds</code>（下一本展开）：</p>
+<pre><code>stage('Deploy to K8s') {
+  when { branch 'main' }
+  steps {
+    withCredentials([file(credentialsId: 'kubeconfig-prod', variable: 'KUBECONFIG')]) {
+      sh '''#!/bin/sh
+        set -eu
+        kubectl set image deployment/order-api \
+          order-api="$REGISTRY/$IMAGE_REPO:$IMAGE_TAG" \
+          -n "$K8S_NAMESPACE"
+        if ! kubectl rollout status deployment/order-api \
+             -n "$K8S_NAMESPACE" --timeout=180s; then
+          echo "滚动发布超时，执行回滚" &gt;&amp;2
+          kubectl rollout undo deployment/order-api -n "$K8S_NAMESPACE"
+          kubectl rollout status deployment/order-api \
+            -n "$K8S_NAMESPACE" --timeout=120s || true
+          exit 1
+        fi
+      '''
+    }
+  }
+}</code></pre>
+  <p>回滚只能恢复容器镜像，不能恢复数据库。带 schema 变更的发布必须先把迁移做成向后兼容的扩展—收缩（expand-contract）步骤，下一本和第 10 本会分别从 Kubernetes 与分布式一致性角度展开。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td>CI（持续集成）</td><td>多人的分支长期不合，集成问题堆到发布前才爆炸；主干坏了没人知道。</td><td>每次 push、PR、合并到 main 都触发编译、测试、静态检查。</td><td>以为 CI 就是「装个 Jenkins」。CI 是频繁集成 + 自动验证的工程实践，工具只是载体。</td></tr>
+<tr><td>CD（持续交付 / 持续部署）</td><td>手工 scp、手工改配置、手工重启，步骤漏一步就出事，回滚靠记忆。</td><td>CI 通过后自动送到 staging；生产发布按风险选择人工批准或自动放量。</td><td>把 Delivery 和 Deployment 混为一谈。Delivery 保留生产发布审批，Deployment 连审批也自动化；两者都要求同一制品可追溯。</td></tr>
+<tr><td>声明式 Pipeline / Jenkinsfile</td><td>Job 配置靠页面点选，改一个参数要登录 Jenkins；不知道谁在什么时候改了发布流程。</td><td>新建流水线、需要评审/回滚流水线配置、多分支项目。</td><td>把 Jenkinsfile 当任意 Groovy 脚本。声明式 Pipeline 有固定结构和沙箱限制，复杂逻辑应放进受版本控制的共享库或脚本。</td></tr>
+<tr><td>Controller</td><td>没有统一调度、凭证和构建记录；或者反过来，让 Controller 自己跑构建，最终被业务代码拖垮。</td><td>所有 Jenkins 部署都需要；团队规模变大后应只做调度和 UI。</td><td>以为 Controller 越忙越好。Controller 是控制面，构建负载应交给 Agent。</td></tr>
+<tr><td>Agent / Executor / Workspace</td><td>没有隔离的构建环境，两个任务互相删文件、争抢端口；或者所有构建挤在一台机器上排队。</td><td>需要不同工具链、Docker、kubectl，或需要并行执行测试时。</td><td>以为一台 Agent 只能跑一个构建。它可以有多个 executor，但同一 workspace 的并发和资源争抢要单独设计。</td></tr>
+<tr><td>凭证（Credentials / withCredentials）</td><td>密码进入 Git 历史和日志；离职员工仍可用旧 token；PR 构建能读生产密钥。</td><td>登录镜像仓库、拉私有依赖、部署到 Kubernetes 时。</td><td>以为日志掩码就等于安全。掩码只是显示层过滤，泄漏过的凭证必须轮换；作用域应限定到 stage。</td></tr>
+<tr><td>制品（Artifact）与指纹</td><td>无法证明上线镜像就是测试过的那个 jar；出问题无法定位构建、commit 和镜像。</td><td>每次成功构建归档 jar、测试报告、镜像 digest，并保留指纹。</td><td>把缓存当制品。缓存可丢、可重建；制品是审计和回滚对象，需要归档策略和保留期。</td></tr>
+<tr><td>缓存（Cache）</td><td>每次构建冷启动，下载依赖和基础层占掉大半时间，PR 反馈慢到开发者不想等。</td><td>Maven 依赖、Docker 层；构建频率高的仓库。</td><td>以为缓存永远安全。缓存可能过期、损坏，甚至被不可信 PR 污染；需要版本键、隔离和清理策略。</td></tr>
+<tr><td>质量门禁（Quality Gate）</td><td>测试「基本都过」，覆盖率一路下降，静态检查告警没人看；缺陷在发布后才暴露。</td><td>在 <code>verify</code> 中绑定单测、覆盖率阈值、Checkstyle/SpotBugs，失败即阻断后续阶段。</td><td>以为覆盖率越高越好，甚至追求 100%。门禁要选有意义的阈值并治理 flaky test；靠 <code>|| true</code> 或重试三次把红灯刷绿会摧毁信任。</td></tr>
+<tr><td>不可变 tag / digest</td><td><code>latest</code> 被覆盖，回滚无据可查；同一 tag 在不同节点拉到不同镜像。</td><td>每次构建用提交哈希 + 构建号作为 tag；生产部署和审计用 digest。</td><td>以为 tag 不会变。tag 可变，digest 才是内容寻址；某些仓库允许覆盖 tag。</td></tr>
+<tr><td>DORA 指标</td><td>只能凭感觉说「最近发布挺稳」，无法判断问题在流程、测试还是架构。</td><td>衡量交付效能：部署频率、变更前置时间、变更失败率、恢复时间。</td><td>把它当个人 KPI 或只追求部署次数。四项要一起看，且应作为团队系统指标。</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：取舍与容量</h2>
+<h3>取舍 1：分支策略决定反馈速度</h3>
+<p>GitFlow 有 develop、release、hotfix 多条长期分支，适合需要同时维护多个已发布版本的软件，但合并路径长、release 分支容易与主干漂移，CI 要重复验证多处合并。主干开发（trunk-based）加短生命周期特性分支、PR 小步合入，配合特性开关控制发布，反馈最快、冲突最少，但对自动化测试、开关治理和「未完成代码也能安全合入」的要求更高。无论选哪种，规则应是：合并前必须有 PR 评审和绿灯流水线；<code>main</code> 始终可发布；通过 tag 或 release 分支标记版本，而不是靠手工从某个分支打镜像。</p>
+<h3>取舍 2：发布策略的代价不是只有钱</h3>
+<p><strong>滚动更新</strong>最省资源，Kubernetes 控制器逐个替换实例，适合绝大多数无状态服务；代价是新旧版本短期共存，接口和数据库必须向后兼容，回滚是再滚一次旧 revision，速度取决于探针和副本数。<strong>蓝绿</strong>同时保留两套完整环境，切换流量快、回滚只需切回旧环境，但资源约翻倍，数据库 schema 仍需兼容两版。<strong>金丝雀</strong>先把 1% 流量给新版本，按错误率、延迟、业务指标逐步放量，风险最小但需要流量治理、指标分析和足够的流量；低流量服务可能等不到统计显著性。选择时先问：数据库变更是否兼容？回滚 SLA 是多少？是否有自动化的业务指标判断？没有这些前提，金丝雀只是「慢一点的全量发布」。</p>
+<h3>取舍 3：流水线安全与开发体验</h3>
+<p>把 Controller 权限收紧、凭证只给发布 stage、生产部署加人工批准会降低风险，但也会增加审批等待和配置工作。折中是按环境分级：PR 构建完全无生产凭证，使用隔离 Agent；main 合入自动部署 staging；生产通过 Git tag + 人工审批或受控的发布 Job 执行，并使用短期凭证。制品供应链上，镜像扫描（Critical 可修复漏洞阻断）、SBOM、签名和 digest 晋级比「扫描出几百个 CVE 就永远发不了版」更可持续；基础镜像补丁由平台定期重建，应用团队只对自身依赖负责。</p>
+<h3>取舍 4：构建时长、并发与成本</h3>
+<p>假设 25 人团队每天 30 次构建，每次 12 分钟，每月 22 个工作日：<code>30 × 12 × 22 = 7,920</code> 构建分钟，即 132 个 Agent 小时/月。峰值并发 6，每个构建分配 4 vCPU / 8GiB，就需要 6 个 executor，合计 24 vCPU / 48GiB 的并发容量；可以配 6 台 4C/8G Agent，或 3 台 8C/16G 各跑 2 个 executor，但同一台机器上两个 Docker 构建会争抢 CPU 和磁盘 IO，镜像构建较重时宁可一机一 executor。</p>
+<p>若通过 Maven 缓存、测试分片和 BuildKit registry cache 把平均时长从 12 分钟压到 5 分钟，月构建分钟降到 <code>30 × 5 × 22 = 3,300</code>，节省 4,620 分钟（77 小时）。制品归档按 80MB/次、保留 14 天：<code>30 × 14 × 80MB = 33.6GB</code>；镜像仓库按 100 个版本/月、每个独有层 180MB 估算约 18GB/月，共享层和保留策略会显著降低实际占用。存储成本通常低于「25 个开发者每天各等 15 分钟」的机会成本，所以优先优化 PR 反馈时间；但缓存和制品都要设保留策略，否则磁盘会在某天突然满掉。</p>
+<h3>三个反模式</h3>
+<div class="note danger"><strong>反模式 1：流水线里调用不受版本控制的外部脚本。</strong>Jenkinsfile 只有一行 <code>curl ... | bash</code> 或执行某个共享目录里的脚本；脚本可以绕过评审直接改发布逻辑，出问题无法复现当时执行了什么。</div>
+<div class="note danger"><strong>反模式 2：Controller 既当大脑又当苦力，凭证全局共享。</strong>所有 Job 都在 Controller 上跑，生产 kubeconfig 放在全局环境变量里；一个恶意 PR 或一个被攻破的依赖就可能拿走集群管理权限。</div>
+<div class="note danger"><strong>反模式 3：只追求绿灯和覆盖率数字。</strong>测试不稳定就自动重试三次，静态检查加 <code>|| true</code>，覆盖率不达标就调低阈值；最后没人相信红灯，流水线只剩下「点一下通过」的仪式感。</div>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜给多分支仓库设计触发与凭证边界</strong> 仓库有特性 PR、<code>main</code> 分支和形如 <code>v1.4.0</code> 的 release tag。请说明：PR、main、tag 分别应该跑哪些 stage、使用哪些凭证；用 Jenkinsfile 片段表达条件判断，并解释为什么不能让 PR 推送镜像或部署。</div>
+<div class="answer"><strong>参考答案：</strong><p>PR 只验证：checkout、编译、单测、静态检查，最多本地构建镜像但不推送，不能拿 registry 写凭证或 kubeconfig。main 合入后验证、推不可变镜像、部署 staging，生产发布按风险决定自动或审批。tag 从已验证的 main 提交打，部署生产需要 <code>input</code> 审批；审批最好用 <code>agent none</code> 让 stage 自己声明 agent，等待时不占 executor。关键点：<code>when</code> 决定能否进入 stage，<code>withCredentials</code> 决定进去后拿到什么。</p>
+<pre><code>pipeline {
+  agent none                    // 每个 stage 自己声明 agent
+  stages {
+    stage('PR Verify') {
+      when { changeRequest() }
+      agent { docker { image 'maven:3.9.9-eclipse-temurin-17'; args '-v jenkins-m2:/root/.m2' } }
+      steps { sh 'mvn -B -ntp clean verify' }
+    }
+    stage('Main Build &amp; Push') {
+      when { branch 'main' }
+      agent { label 'docker &amp;&amp; linux' }
+      steps {
+        withCredentials([usernamePassword(credentialsId: 'registry-push',
+          usernameVariable: 'REGISTRY_USER', passwordVariable: 'REGISTRY_PASS')]) {
+          sh 'echo "$REGISTRY_PASS" | docker login "$REGISTRY" -u "$REGISTRY_USER" --password-stdin'
+          sh 'docker buildx build --push -t "$REGISTRY/$IMAGE_REPO:$IMAGE_TAG" .'
+        }
+      }
+    }
+    stage('Release to Prod') {
+      when { tag pattern: 'v\\d+\\.\\d+\\.\\d+', comparator: 'REGEXP' }
+      input { message '确认将该 tag 发布到生产？'; ok '发布'; submitter 'release-team' }
+      agent { label 'docker &amp;&amp; linux' }
+      steps {
+        withCredentials([file(credentialsId: 'kubeconfig-prod', variable: 'KUBECONFIG')]) {
+          sh 'kubectl set image deployment/order-api order-api="$REGISTRY/$IMAGE_REPO:$IMAGE_TAG" -n "$K8S_NAMESPACE"'
+        }
+      }
+    }
+  }
+}</code></pre><p>如果 PR 也能推镜像，未评审代码会污染镜像仓库，甚至覆盖正在使用的 tag；如果 PR 能拿到 kubeconfig，任何能改 Jenkinsfile 的人都可以在 PR 里执行 <code>kubectl delete</code>。用 <code>branch 'main'</code> 和 <code>tag</code> 条件把发布入口收窄，再配合分支保护，才能把「谁可以发布」变成可审计的规则。</p></div>
+<div class="exercise"><strong>题 2｜把一条 28 分钟的流水线压到 10 分钟左右</strong> 当前耗时：checkout 1 分钟，Maven 构建 18 分钟（其中首次依赖下载 8 分钟，单测串行 10 分钟），Docker 构建推送 7 分钟（每次冷缓存），部署 2 分钟。请给出优化方案、预期效果和不能做的妥协。</div>
+<div class="answer"><strong>参考答案：</strong><p>先拆时间：下载 8 分钟可通过持久化 Maven 仓库卷或内网 Maven 代理消除大部分；单测 10 分钟可按测试类拆成 3 个互不依赖的分片，用 <code>parallel</code> 在独立 Agent/workspace 上并行（每片独立数据库或容器，避免共用 <code>target/</code>），理论降到约 4 分钟；Docker 7 分钟主要来自冷缓存，用 registry cache 后应用层仍需重打，预期降到 2–3 分钟；部署 2 分钟不变。合并后大致 1 + 1（复用依赖）+ 4（并行测试）+ 3 + 2 ≈ 11 分钟，目标应定为 PR 反馈不超过 10 分钟，并用多次构建的 P50/P90 验证。</p>
+<pre><code>stage('Build &amp; Test') {
+  agent {
+    docker {
+      image 'maven:3.9.9-eclipse-temurin-17'
+      args '-v jenkins-m2:/root/.m2'   // 持久化依赖缓存，避免重复下载
+    }
+  }
+  steps { sh 'mvn -B -ntp clean verify' }
+}
+
+// 镜像阶段：复用 registry 缓存，缓存 tag 与发布 tag 分离
+sh '''#!/bin/sh
+  set -eu
+  docker buildx build --pull \
+    --cache-from "type=registry,ref=$REGISTRY/$IMAGE_REPO:buildcache" \
+    --cache-to "type=registry,ref=$REGISTRY/$IMAGE_REPO:buildcache,mode=max" \
+    -t "$REGISTRY/$IMAGE_REPO:$IMAGE_TAG" --push .
+'''</code></pre><p>不能做的妥协：不能跳过测试或静态检查，不能加 <code>|| true</code>，不能把失败重试三次当成通过，不要在没有隔离的情况下并行共享同一个数据库；也不要把 <code>target/</code> 整体缓存到下一次提交，旧 class 混进新包会制造更难查的假绿。</p></div>
+<div class="exercise"><strong>题 3｜镜像启动失败但流水线绿灯，怎么让发布「不成功就失败」</strong> 部署步骤执行 <code>kubectl set image ...</code> 后立即结束；新版本因配置缺失进入 CrashLoopBackOff，Service 没有可用后端。请写出部署与回滚脚本，并解释为什么「直接回滚镜像」对带数据库迁移的发布还不够。</div>
+<div class="answer"><strong>参考答案：</strong><p>第一步，承认 <code>kubectl set image</code> 的返回码只表示 API 接收了变更，不代表 Pod 就绪。第二步，用 <code>kubectl rollout status</code> 等待控制器完成滚动；一旦超时或失败，立刻 <code>rollout undo</code> 回到上一个 revision，并让脚本以非 0 退出，让 Jenkins 标记失败、触发通知。第三步，Kubernetes 侧要有就绪探针，否则坏 Pod 会被算作 Ready，<code>rollout status</code> 可能过早成功。脚本还需打开 <code>set -eu</code>，保证任何一步失败都停：</p>
+<pre><code>#!/bin/sh
+set -eu
+NS="order-prod"
+IMAGE="$REGISTRY/$IMAGE_REPO:$IMAGE_TAG"
+kubectl set image deployment/order-api "order-api=$IMAGE" -n "$NS"
+if ! kubectl rollout status deployment/order-api -n "$NS" --timeout=180s; then
+  echo "deployment did not become ready, rolling back" &gt;&amp;2
+  kubectl rollout undo deployment/order-api -n "$NS"
+  kubectl rollout status deployment/order-api -n "$NS" --timeout=120s || true
+  kubectl rollout history deployment/order-api -n "$NS" | tail -5 &gt;&amp;2
+  exit 1
+fi</code></pre><p>但回滚镜像不等于回滚数据。如果新版本执行了破坏性的 schema 变更（删除列、改类型、重写历史数据），旧镜像启动后可能读不了新表，或者新写入的数据旧版本无法理解。数据库迁移要用扩展—收缩：先发布向后兼容的扩展（加新列/新表、双写或回填），再发布切换读写的版本，确认无回滚需求后再移除旧结构。每一步都能独立回滚，才是真正的发布安全。</p></div>
+
+<h2 id="check">八、自检：你能用自己的话解释吗</h2>
+<ul>
+  <li>CI、Continuous Delivery 和 Continuous Deployment 的边界分别是什么？为什么三者都要求测试、镜像、部署指向同一个制品？</li>
+  <li>为什么 Jenkins Controller 不应该执行构建？固定 Agent 和临时容器 Agent 在缓存、污染和凭证安全上各有什么代价？</li>
+  <li><code>when { branch 'main' }</code> 和 <code>withCredentials</code> 分别防住了什么？为什么日志掩码不能替代凭证轮换？</li>
+  <li>「制品」和「缓存」的本质区别是什么？为什么测试报告、jar 和镜像 digest 要一起归档并记录指纹？</li>
+  <li>滚动更新、蓝绿和金丝雀在资源、回滚速度和流量控制上如何取舍？为什么数据库迁移不兼容时，三种策略都救不了你？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>这一本的部署最终落在 Kubernetes：Jenkins 推镜像、改 Deployment、等结果。但 Pod 为什么没就绪、Service 为什么没有后端、limit 为什么触发 OOMKilled，答案都在编排系统里。下一本进入 <a href="./15-Kubernetes云原生.html">15 · Kubernetes 与云原生</a>，用 Deployment、Service、Ingress、探针、HPA、PDB 和 <code>kubectl</code> 看清发布之后的运行现场。</p>
+
+<footer>后端架构师学习手册 · 14/25 · Jenkins 与 CI/CD</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>21 · 设计模式、DDD 与代码架构｜后端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">BACKEND ARCHITECT · 21</span>
+  <h1>设计模式、DDD 与代码架构</h1>
+  <p class="lead">一个 4,000 行的 <code>OrderService</code> 里，支付方式用 6 层 <code>if-else</code> 判断；新增一种支付渠道要改 7 个文件，漏改一处就重复退款；另一个团队则相反，为简单查询封装了 AbstractFactory、GenericRepository、BaseManager 共 12 个类，新人改一行代码要看半天。代码架构的目标不是“用上更多模式”，而是<strong>让变化被关在局部、让依赖指向稳定内核、让团队能安全地改</strong>。设计模式和 DDD 是达成这个目标的工具，不是目的。</p>
+  <div class="pills">
+    <span class="pill pi">前置：04 Spring Boot / 05 数据库 / 09 微服务</span>
+    <span class="pill pg">产出：能设计模块边界、领域模型与演进路径</span>
+    <span class="pill pa">关键词：SOLID · 策略/适配器 · DDD · 六边形架构 · 重构</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a>
+    <a href="#model">心智模型</a>
+    <a href="#walk">从零跑通</a>
+    <a href="#debug">失败现场</a>
+    <a href="#terms">名词对照</a>
+    <a href="#architect">架构师视角</a>
+    <a href="#exercise">练习</a>
+    <a href="#check">自检</a>
+    <a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>两种相反但同样致命的代码架构</h4>
+  <p><strong>第一种：大泥球。</strong>电商系统最初只有支付宝，所有逻辑写在 <code>OrderService.pay()</code>。后来加微信支付、余额支付、花呗分期、企业月结、海外支付——每加一种，就在 5 个地方加一个 <code>else if</code>：创建支付单、回调验签、退款、对账、发票。某次加企业月结时，退款逻辑漏改一个分支，导致部分退款走了余额通道，财务对账对了一周才发现。更糟的是，“订单”“会员”“营销”三个模块共用同一个 <code>User</code> 实体和同一组 Service，营销想加个“标签”字段，结果订单模块的序列化和数据库映射跟着出问题。</p>
+  <p><strong>第二种：模式汤。</strong>另一家公司读了 DDD 之后，给每个表都建了 Entity、VO、DTO、DO、BO 五层转换，每个查询都走 <code>AbstractBaseRepository → GenericRepository → OrderRepositoryImpl → OrderDao</code>，一个“按 ID 查订单”要经过 7 个类和 4 次对象拷贝；一个新需求改 15 个文件。团队以为自己在做“架构”，实际上只是把复杂度从业务转移到了脚手架。</p>
+  <p>架构师要能同时避免这两种病：<strong>用边界和依赖规则对抗大泥球，用“只为真实变化点设计”对抗过度设计</strong>。这一章把设计模式、DDD 与六边形/模块化单体放在同一张图里，讲清楚它们分别解决什么问题、什么时候不该用。</p>
+</div>
+<div class="card">
+  <h4>学完这一章，你能做到什么</h4>
+  <ul>
+    <li>用“变化轴”和依赖方向判断该不该抽象，能识别并重构失控的 <code>if-else</code> 与复制粘贴逻辑。</li>
+    <li>用 DDD 的限界上下文、聚合、领域事件与统一语言划分业务边界，避免多个上下文共用同一份“上帝模型”。</li>
+    <li>能画出并落地六边形/分层架构的包结构与依赖规则，用 ArchUnit 等测试守住架构约束。</li>
+    <li>在单体、模块化单体、微服务之间做出与团队、业务阶段匹配的选择，并能规划渐进式重构。</li>
+  </ul>
+</div>
+
+<h2 id="model">二、心智模型：代码架构是“依赖形状 + 变化边界”</h2>
+<div class="model">
+  <p>把代码系统想成一座城市：<strong>业务规则是市中心，框架、数据库、HTTP、消息队列是城郊的基础设施</strong>。如果市中心的路都通向城郊、城郊一动市中心就堵，城市就脆弱；好的规划让核心区只定义需求（接口），城郊通过道路（适配器）接入，核心不依赖具体基础设施，基础设施依赖核心。这就是<strong>依赖倒置</strong>：不是“业务层调用 Mapper 接口所以业务依赖 Mapper”，而是领域层定义它需要的仓储接口，持久化适配器去实现它——<strong>依赖箭头永远指向稳定、少变的内核</strong>。</p>
+  <p>第二个视角是“变化轴”。写代码时问：<strong>什么会经常变？变化时会影响多少文件？</strong>支付渠道会不断增加 → 把“渠道差异”收进策略接口，新增渠道只加一个类；订单状态规则复杂且必须一致 → 收进聚合根，用方法守护不变量；数据库/缓存/消息实现会换 → 用端口与适配器隔离。反过来，如果需求只是“按 ID 查一条记录、返回给前端”，就没有变化轴，直接写查询即可，抽象只会增加阅读成本。</p>
+  <pre>六边形架构（端口与适配器）—— 依赖只指向内层
+
+               ┌──────────── 应用层 / 用例 ────────────┐
+ HTTP 请求 ──▶ │ OrderController ──▶ PlaceOrderUseCase  │ ──▶ 响应 DTO
+               │                         │             │
+               │                         ▼             │
+               │       ┌──────── 领域层（核心）────────┐│
+               │       │ Order 聚合根 · 值对象 · 领域事件 ││
+               │       │ OrderRepository（端口接口）      ││
+               │       └───────────────▲────────────────┘│
+               └───────────────────────│─────────────────┘
+                                       │ 实现（依赖倒置）
+         基础设施适配器：MyBatisOrderRepository ── 数据库
+         PaymentGatewayAdapter ── 第三方支付
+         OrderEventPublisher ── Kafka / RabbitMQ
+  规则：Controller 不写业务规则；领域层不 import Spring/Mapper；
+       仓储接口定义在领域/应用侧，SQL 只在基础设施适配器里。</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>DDD 不是“每个表一个实体”</h4><p>DDD 处理的是业务复杂度：领域中的概念、规则、语言和边界。简单的增删改查（配置管理、字典表）用事务脚本/简单分层就好，硬套聚合与领域事件只会增加成本。</p></div>
+  <div class="mini"><h4>限界上下文是边界，不是模块名</h4><p>同一个词在业务中可能有不同含义：“商品”在交易上下文关心价格与库存快照，在内容上下文关心描述与图片，在履约上下文关心重量与体积。一个共享的 <code>Product</code> 类通常意味着边界没划清。</p></div>
+  <div class="mini"><h4>聚合是一致性边界</h4><p>一个聚合根保护内部不变量，一个事务只修改一个聚合；跨聚合用领域事件/最终一致，而不是把整个订单、库存、优惠券塞进一个大对象里强事务更新。</p></div>
+  <div class="mini"><h4>模式要能用一句话说清收益</h4><p>“这里用策略模式，因为新增支付渠道时不改核心流程”“这里不抽接口，因为只有一个实现且没有替换需求”。说不出收益的模式就是负债。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<p>下面围绕“支付渠道扩展”和“订单聚合”两个真实变化点，展示如何用<strong>最小的模式与 DDD 边界</strong>解决问题，最后落到包结构与架构测试。</p>
+
+<h3>3.1 从 if-else 到策略 + 注册表：只抽象真正的变化轴</h3>
+<pre><code>// 重构前：每加一种支付渠道，create/refund/callback/query 多处 if-else 都要改
+public RefundResult refund(Order order, String channel) {
+    if ("ALIPAY".equals(channel)) {
+        // 调用支付宝 SDK、验签、组装参数...
+    } else if ("WECHAT".equals(channel)) {
+        // 调用微信 SDK...
+    } else if ("BALANCE".equals(channel)) {
+        // 扣余额、写流水...
+    } // 新渠道继续加 else if...
+    throw new BizException("不支持的渠道");
+}</code></pre>
+<pre><code>// 重构后：每个渠道一个策略实现，核心流程只依赖接口
+public interface PaymentChannel {
+    String code();                                   // ALIPAY / WECHAT / BALANCE
+    PayResult pay(PayCommand cmd);
+    RefundResult refund(RefundCommand cmd);
+    CallbackResult verifyAndParse(String rawBody, Map&lt;String, String&gt; headers);
+}
+
+@Component
+public class AlipayChannel implements PaymentChannel {
+    private final AlipayClient client;
+    public String code() { return "ALIPAY"; }
+    public PayResult pay(PayCommand cmd) { /* 支付宝 SDK 细节留在这里 */ return client.pay(cmd); }
+    public RefundResult refund(RefundCommand cmd) { return client.refund(cmd); }
+    public CallbackResult verifyAndParse(String body, Map&lt;String, String&gt; headers) {
+        return client.verifyAndParse(body, headers);
+    }
+}
+
+@Component
+public class PaymentChannelRegistry {
+    private final Map&lt;String, PaymentChannel&gt; channels;
+    public PaymentChannelRegistry(List&lt;PaymentChannel&gt; all) {   // Spring 自动收集所有实现
+        this.channels = all.stream().collect(Collectors.toUnmodifiableMap(
+            PaymentChannel::code, Function.identity()));
+    }
+    public PaymentChannel require(String code) {
+        PaymentChannel c = channels.get(code);
+        if (c == null) throw new BizException("不支持的支付渠道: " + code);
+        return c;
+    }
+}
+
+@Service
+public class RefundService {
+    private final PaymentChannelRegistry registry;
+    public RefundResult refund(Order order, RefundCommand cmd) {
+        // 核心编排：校验状态、幂等、记录流水，再委托渠道
+        return registry.require(order.getPayChannel()).refund(cmd);
+    }
+}</code></pre>
+<table>
+  <tr><th>变化发生时</th><th>重构前要改哪里</th><th>重构后要改哪里</th><th>如何防止漏改</th></tr>
+  <tr><td>新增支付渠道</td><td>pay/refund/callback/query/对账等 5~7 个 if-else</td><td>新增一个 <code>PaymentChannel</code> 实现；如有新能力再扩展接口</td><td>为每个渠道跑同一套契约测试（创建、支付、退款、回调验签、幂等）</td></tr>
+  <tr><td>某渠道 SDK 升级</td><td>核心 Service 里混杂 SDK 代码，回归范围大</td><td>只改对应 Channel 实现或适配器</td><td>核心流程测试用 FakeChannel，渠道实现单独集成测试</td></tr>
+  <tr><td>回调验签规则变化</td><td>回调 Controller 大段判断</td><td>封装在对应渠道的 <code>verifyAndParse</code></td><td>统一回调入口仍做幂等、去重与签名错误告警</td></tr>
+</table>
+<p>这里用了<strong>策略模式</strong>（把算法/渠道行为封装成可替换实现）和简单的<strong>注册表</strong>（按 code 路由），但核心不是记住模式名字，而是识别“支付渠道”是一个真实变化轴。注意：不要为了“未来可能支持多数据库”就抽象 Repository、为了“可能换 MQ”再包一层 MQ 接口；只有真实变化、且替换带来的收益大于抽象成本时才做。</p>
+
+<h3>3.2 DDD 聚合：把不变量关进领域对象，而不是散落在 Service</h3>
+<p>订单有不少必须永远成立的规则：金额必须等于明细之和减去已批准优惠；只有待支付订单能支付；已取消/已退款订单不能再次支付；支付成功后只能发一次 <code>OrderPaid</code> 事件。若把这些规则写成 Service 里的一串 <code>if</code> 和 setter，任何新入口（后台改单、定时任务、MQ 消费）都可能绕过校验。用聚合根收口：</p>
+<pre><code>// 领域层：不依赖 Spring、Mapper、JSON 框架
+public class Order {
+    private final OrderId id;
+    private final String tenantId;
+    private final List&lt;OrderItem&gt; items;
+    private final Money payableAmount;
+    private OrderStatus status;
+    private String payChannel;
+
+    // 只暴露有业务含义的方法，不提供 setStatus()
+    public void markPaid(String channel, Instant paidAt) {
+        if (status != OrderStatus.UNPAID) {
+            throw new DomainException("订单状态不允许支付: " + status);
+        }
+        this.status = OrderStatus.PAID;
+        this.payChannel = Objects.requireNonNull(channel);
+        // 领域事件记录在聚合内部，应用层负责持久化与可靠投递（Outbox 见手册 10）
+        registerEvent(new OrderPaid(id, payableAmount, paidAt));
+    }
+
+    public RefundResult applyRefund(Money amount, RefundReason reason) {
+        if (status != OrderStatus.PAID &amp;&amp; status != OrderStatus.PARTIALLY_REFUNDED) {
+            throw new DomainException("当前状态不可退款: " + status);
+        }
+        Money approved = calculateRefundable(amount, reason);
+        if (approved.isZero()) throw new DomainException("可退金额为 0");
+        // 更新退款明细、状态，并登记 OrderRefunded 事件
+        return doRefund(approved);
+    }
+
+    public static Order place(String tenantId, List&lt;OrderItem&gt; items, Coupon coupon) {
+        if (items == null || items.isEmpty()) throw new DomainException("订单不能为空");
+        Money total = items.stream().map(OrderItem::subtotal).reduce(Money.ZERO, Money::add);
+        return new Order(OrderId.newId(), tenantId, List.copyOf(items), total.subtract(coupon.amount()));
+    }
+}
+
+// 领域层定义的端口：实现放在基础设施适配器
+public interface OrderRepository {
+    Optional&lt;Order&gt; findById(OrderId id);
+    void save(Order order);
+}</code></pre>
+<pre><code>// 应用层：编排用例、事务边界、权限与幂等，不写核心业务规则
+@Service
+public class PayOrderUseCase {
+    private final OrderRepository orders;
+    private final PaymentChannelRegistry channels;
+    private final OutboxService outbox;           // 与业务同事务写事件
+
+    @Transactional
+    public PayResult pay(PayCommand cmd) {
+        Order order = orders.findById(cmd.orderId()).orElseThrow(NotFoundException::new);
+        order.markPaid(cmd.channel(), cmd.paidAt()); // 状态机与规则在聚合内
+        PayResult result = channels.require(cmd.channel()).pay(cmd);
+        orders.save(order);                           // 适配器负责映射与持久化
+        outbox.append(order.pullEvents());             // 事件可靠发布
+        return result;
+    }
+}</code></pre>
+<p>这样改的好处：任何入口修改订单状态都必须通过 <code>Order</code> 的方法，规则只写一次；单元测试不需要 Spring、数据库，直接构造聚合验证状态迁移即可。代价也很清楚：需要对象与数据库之间的映射（如 MyBatis 手工映射或专门的映射器），查询列表/报表类场景不必强行经过聚合，可用读模型或 CQRS 分离。架构师要允许这种“写模型重规则、读模型重查询”的非对称，而不是强求所有代码都套同一种模式。</p>
+
+<h3>3.3 包结构与依赖规则：让边界可执行，而不是只画在 PPT 上</h3>
+<pre><code>src/main/java/com/acme/order
+├── domain                  ← 核心：Order, OrderItem, Money, OrderStatus, OrderPaid, OrderRepository
+├── application             ← 用例：PlaceOrderUseCase, PayOrderUseCase, RefundOrderUseCase, dto
+├── adapter
+│   ├── in.web              ← OrderController, CallbackController, 参数校验与 DTO 转换
+│   ├── in.mq               ← 消费支付结果/履约消息，调用 application
+│   └── out.persistence     ← MyBatisOrderRepository, OrderPo, OrderMapper, 实体转换
+│       out.payment         ← AlipayChannel, WechatChannel（实现领域端口或应用端口）
+│       out.event           ← OutboxRelay / Kafka Publisher
+└── config                  ← Spring 装配、Bean 配置（依赖注入在此汇合）</code></pre>
+<pre><code>// ArchUnit 架构测试：在 CI 里阻止“domain 偷偷 import Mapper/Controller”
+@Test
+void domainMustNotDependOnOutside() {
+    noClasses().that().resideInAPackage("..order.domain..")
+        .should().dependOnClassesThat().resideInAnyPackage(
+            "..order.adapter..", "..order.application..", "org.springframework..", "..mybatis..");
+}
+@Test
+void applicationShouldNotUseWebOrPersistenceInternals() {
+    noClasses().that().resideInAPackage("..order.application..")
+        .should().dependOnClassesThat().resideInAnyPackage(
+            "..adapter.in.web..", "..adapter.out.persistence..");
+}</code></pre>
+<table>
+  <tr><th>依赖方向</th><th>允许</th><th>禁止</th><th>违规后会怎样</th></tr>
+  <tr><td>domain</td><td>只依赖 JDK 与自身模型</td><td>依赖 Spring、MyBatis、HTTP、MQ、application/adapter</td><td>业务规则无法单测、换框架重写核心、事务边界混乱</td></tr>
+  <tr><td>application</td><td>依赖 domain、端口接口</td><td>依赖 Controller、Mapper、第三方 SDK 实现</td><td>用例与传输/存储耦合，复用到其他入口困难</td></tr>
+  <tr><td>adapter</td><td>依赖 application/domain 的入参出参、实现端口</td><td>被 domain/application 反向依赖；在 Controller 写业务规则</td><td>同一规则在 HTTP/MQ/定时任务里复制多份，行为不一致</td></tr>
+  <tr><td>跨模块</td><td>通过公开 API/领域事件/防腐层交互</td><td>直接查对方数据库表、共享对方实体类</td><td>模块边界形同虚设，最终退化成分布式单体</td></tr>
+</table>
+
+<h3>3.4 限界上下文与跨模块交互：别再共享一个“上帝 User”</h3>
+<p>假设系统分三个上下文：<strong>交易</strong>（下单、支付、退款）、<strong>会员</strong>（账号、等级、成长值）、<strong>营销</strong>（优惠券、活动人群）。会员上下文里的 <code>User</code> 有等级、成长值和风控标签；交易上下文只关心下单时的会员等级快照（用于计算折扣）与用户 ID；营销上下文关心人群标签与标签变更事件。如果三者共用同一个 <code>com.acme.entity.User</code> 并直接 join 同一张 <code>t_user</code>，营销每加一个标签都会引发交易模块的映射与回归。</p>
+<pre>限界上下文与防腐层
+
+  ┌──────────── 交易上下文 ────────────┐      ┌──────────── 会员上下文 ────────────┐
+  │ Order / Payment / Refund           │      │ Account / Level / GrowthValue       │
+  │ 自己的库表 order_*                 │      │ 自己的库表 member_*                 │
+  │ 读会员信息：MemberSnapshot 端口     │◀─────│ 对外发布 MemberLevelChanged         │
+  │ 适配器把会员 DTO 转成交易自己的快照 │ 防腐层│ （只暴露必要字段，不共享实体）      │
+  └───────────────┬────────────────────┘      └────────────────────────────────────┘
+                  │ 发布 OrderPaid / OrderRefunded（Outbox → MQ）
+                  ▼
+  ┌──────────── 营销上下文 ────────────┐
+  │ 消费 OrderPaid 记入活动统计；消费领域事件，不直接查交易库 │
+  └────────────────────────────────────┘
+
+ 原则：跨上下文只用「ID + 必要快照 / 领域事件」通信；
+       对方模型的字段变化不会自动穿透到我的核心模型。</pre>
+<p>如果现在还不想拆服务，在<strong>模块化单体</strong>里就可以这样做：每个上下文一个包/模块，独立表前缀，跨模块只能调用公开的应用服务接口或订阅进程内领域事件（并保证事务边界）；禁止跨模块直接注入对方的 Mapper 或共享实体。这样当某个模块真的需要独立部署时，边界已经准备好，迁移成本大幅下降。防腐层（Anti-Corruption Layer）是在边界上把外部模型翻译成自己模型的适配器，防止对方模型污染核心。</p>
+
+<h3>3.5 遗留代码怎么改：绞杀者模式而不是“停下来重写”</h3>
+<p>面对 4,000 行 <code>OrderService</code>，最危险的方案是“我们花 6 个月重写一版，写完切换”。业务不会停，重写版会不断追需求，旧系统也在长新逻辑，最后往往烂尾。更稳的是<strong>绞杀者模式（Strangler Fig）</strong>：先在新模块里实现一小块高价值、边界清晰的逻辑（例如退款渠道策略），在入口处按开关/比例把流量路由到新实现，验证正确性与指标后逐步扩大；旧代码调用逐步减少，直到某天删除。每一步都可回滚、可观测、可交付，且配套测试先补齐“特征测试”锁定旧行为，再安全重构。</p>
+<table>
+  <tr><th>重构动作</th><th>先做什么</th><th>验证标准</th><th>避免的坑</th></tr>
+  <tr><td>提炼策略/方法</td><td>为旧逻辑写特征测试，锁定输入输出</td><td>新旧实现同输入结果一致（含异常分支）</td><td>一边重构一边改需求，无法判断回归来自哪</td></tr>
+  <tr><td>抽领域模型</td><td>只抽高频变化、规则密集的聚合（如订单/退款）</td><td>聚合单测覆盖状态迁移与非法迁移</td><td>所有表都建 Entity 并全套转换，制造“模式汤”</td></tr>
+  <tr><td>访问旧系统/外部模型</td><td>加防腐层转换 DTO</td><td>外部字段变化只影响适配器</td><td>直接把外部 JSON 映射进领域对象</td></tr>
+  <tr><td>拆模块/服务</td><td>先模块化单体，确保无跨模块直连表/实体</td><td>模块依赖测试通过；跨模块只走 API/事件</td><td>代码没解耦就先物理拆微服务，变成分布式单体</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：新增支付渠道，退款分支漏改导致重复退款</h4>
+  <p><span class="stage">现象</span>上线“企业月结”支付渠道后，普通退款正常，但部分企业订单退款时钱退到了余额账户，而原通道的月结额度没有恢复，财务对账出现差额，人工处理 3 天才补齐。</p>
+  <p><span class="stage">原因</span>支付渠道逻辑散落在 7 个方法的 <code>if-else</code> 中，新渠道开发只改了支付与回调，漏改退款分支；没有契约测试，评审只看主流程；退款逻辑复制粘贴，不同分支行为不一致。本质是缺少抽象边界，变化影响面不可控。</p>
+  <p><span class="stage">修复</span>抽出 <code>PaymentChannel</code> 接口（支付、退款、回调验签、查询、对账），每个渠道独立实现并由 Spring 注册表按 code 路由；为所有渠道写同一套契约测试与退款集成测试，新增渠道必须通过；旧分支逐步迁移后删除，保留审计日志记录实际执行渠道与请求号，配合对账告警（见手册 10）。</p>
+</div>
+
+<div class="debug">
+  <h4>现场二：一个共享 User 实体，让三个团队互相阻塞</h4>
+  <p><span class="stage">现象</span>营销团队给 <code>User</code> 加“人群标签”字段并修改查询，结果交易团队发现订单序列化多出字段、接口响应变大、部分旧客户端解析失败；会员团队改用户表字段名，订单历史查询直接报错。三个团队每周都在为同一个实体开会对齐。</p>
+  <p><span class="stage">原因</span>没有限界上下文，三个业务域共享同一套实体和数据库表，模型承载了所有人的字段与规则。任何一方的变化都会影响其他方，团队被“共享模型”耦合在一起。</p>
+  <p><span class="stage">修复</span>按业务边界拆上下文：会员拥有账号与等级，交易只保存 <code>MemberSnapshot</code>（用户 ID + 下单时等级/折扣资格），营销通过领域事件 <code>OrderPaid</code> 与人群标签数据独立计算。跨上下文用防腐层转换 DTO，禁止直接 join 对方表；在模块化单体里用包和依赖测试隔离，后续按需拆服务。</p>
+</div>
+
+<div class="debug">
+  <h4>现场三：DDD“模式汤”，一个查询改 15 个文件</h4>
+  <p><span class="stage">现象</span>架构评审要求“严格 DDD”，团队为每个表建 Entity/VO/DTO/DO/BO，每个查询走 GenericRepository 抽象，还引入事件总线做进程内事件。一个“给订单列表加状态筛选”的需求，改了 Controller、Facade、AppService、DomainService、Assembler、Repository、Mapper 等 15 个文件，耗时从 0.5 天涨到 3 天，新人频频改错。</p>
+  <p><span class="stage">原因</span>把 DDD 当成“分层越多越专业”，没有区分核心域与支撑/通用子域。对简单的 CRUD 查询强行使用聚合、值对象和事件，抽象没有对应真实变化和复杂度，反而增加了理解与搬运成本。团队没有度量变更成本，只看代码结构“像不像 DDD”。</p>
+  <p><span class="stage">修复</span>按领域复杂度分级：复杂核心域（订单状态机、退款、计价）用聚合保护规则；简单查询与配置类模块直接用应用服务 + MyBatis 查询 DTO，不需要领域实体转换；删除无收益的通用抽象和空转事件；用“完成一个典型需求需要改几个文件/多久/回归范围多大”评估架构，而不是用类数量。保留依赖方向约束，但允许读写分离的简化路径。</p>
+</div>
+
+<h2 id="terms">五、名词对照：它到底解决什么问题</h2>
+<table>
+  <tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+  <tr><td><span class="term">SOLID</span></td><td>类职责混乱、改一处坏多处、依赖具体实现</td><td>设计类与模块边界时作为检查清单</td><td>机械套用每个原则，导致接口爆炸、过度分层</td></tr>
+  <tr><td><span class="term">策略模式</span></td><td>同一业务的不同算法/渠道/规则挤在巨大 if-else 中</td><td>存在多个可替换行为，且会新增类型（支付渠道、优惠计算、告警通道）</td><td>只有一个实现也提前抽策略 + 工厂 + 代理，增加无谓跳转</td></tr>
+  <tr><td><span class="term">适配器模式</span></td><td>第三方 SDK/旧接口模型直接渗透进核心代码</td><td>对接外部系统、替换旧实现、防腐层</td><td>把适配器写成纯转发，没有隔离模型与异常语义</td></tr>
+  <tr><td><span class="term">仓储 Repository</span></td><td>业务代码直接拼 SQL/Mapper，持久化细节散落</td><td>聚合的加载与保存、需要替换存储或隔离领域模型时</td><td>每个表建一个泛型 Repository；复杂报表查询也强行走聚合</td></tr>
+  <tr><td><span class="term">DDD</span></td><td>业务规则散落、模型与代码说法不一致、跨模块共享上帝对象</td><td>业务复杂、规则密集、多团队协作的核心域</td><td>等于“五层包结构”或“全部微服务”；简单 CRUD 不需要全套</td></tr>
+  <tr><td><span class="term">限界上下文</span></td><td>同一个词在不同业务里含义冲突，共享模型引发互相阻塞</td><td>划分业务域、模块或微服务边界</td><td>按技术分层（controller/service/dao）或按表来划分上下文</td></tr>
+  <tr><td><span class="term">聚合 / 聚合根</span></td><td>不变量被多个入口绕过，并发修改把数据写乱</td><td>需要强一致性的业务对象组合（订单+明细、账户+流水）</td><td>把所有相关对象塞进一个大聚合；跨聚合强事务导致锁竞争</td></tr>
+  <tr><td><span class="term">领域事件</span></td><td>一个业务动作触发多个下游，代码同步硬编码耦合</td><td>跨聚合/跨上下文通知（OrderPaid、Refunded）与最终一致</td><td>当成普通方法调用或没有可靠投递（需 Outbox/消息）；事件里塞全量实体</td></tr>
+  <tr><td><span class="term">防腐层 ACL</span></td><td>外部系统字段/语义变化直接冲击核心模型</td><td>集成第三方、旧系统或跨上下文调用</td><td>只在入口做字段改名，没有转换语义、错误码与超时</td></tr>
+  <tr><td><span class="term">六边形/端口适配器</span></td><td>核心业务依赖 Web/DB/MQ，测试与替换困难</td><td>希望核心可独立测试、支持多入口/多基础设施</td><td>端口定义在适配器侧或把 DTO 当领域对象；为了“纯”写大量转换</td></tr>
+  <tr><td><span class="term">模块化单体</span></td><td>单体代码边界混乱，拆微服务又变成分布式单体</td><td>业务和团队规模尚未需要独立部署，但需要清晰模块边界</td><td>只建多 module 但数据库表/实体仍互通，边界形同虚设</td></tr>
+  <tr><td><span class="term">绞杀者模式</span></td><td>大爆炸重写拖垮团队、旧系统继续长逻辑、无法回滚</td><td>遗留系统渐进式替换与重构</td><td>没有特征测试与切流开关就直接替换核心链路</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：边界、团队与演进速度</h2>
+<h3>6.1 单体、模块化单体、微服务怎么选</h3>
+<table>
+  <tr><th>形态</th><th>适合条件</th><th>优势</th><th>代价 / 风险</th><th>不应选择的信号</th></tr>
+  <tr><td>分层单体</td><td>业务简单、团队小、交付频率低、规则少</td><td>开发运维最简单，事务天然本地</td><td>规模变大后边界容易腐化</td><td>团队超过 10 人、多个业务域频繁互相阻塞时仍不分模块</td></tr>
+  <tr><td>模块化单体</td><td>业务域较多、团队 10~50 人、需要清晰边界但暂不需要独立扩缩容</td><td>本地事务、部署简单、边界清晰、未来可拆</td><td>需要纪律与架构测试防止跨模块直连</td><td>业务域之间需要独立发布节奏/独立扩缩容/不同合规边界时</td></tr>
+  <tr><td>微服务</td><td>多团队独立交付、模块扩缩容差异大、故障隔离/合规边界有硬需求</td><td>独立部署与扩展、团队自治</td><td>网络故障、分布式一致性、运维与观测复杂度、成本上升</td><td>只是“别人都拆”或为了解决代码乱；边界没理清就拆会得到分布式单体</td></tr>
+</table>
+<p>决定因素不是技术潮流，而是<strong>组织与变化的耦合方式</strong>。如果两个模块总是一起改、共用事务、由同一小组维护，硬拆成两个服务只会把方法调用变成网络调用并引入分布式事务；反之，如果营销活动需要一天发 10 次而交易系统一周只能发一次，或某个推荐模块需要 10 倍机器，物理隔离才有明确收益。康威定律提醒我们：系统架构会趋向团队沟通结构；架构师应主动用团队边界、代码所有权和接口契约来塑造想要的架构，而不是等组织问题反映成代码问题。</p>
+
+<h3>6.2 用“变更成本”而非“模式数量”评价架构</h3>
+<ul>
+  <li><strong>变更影响范围</strong>：一个典型需求平均改几个模块？是否经常“改 A 坏 B”？用依赖图、代码评审与事后分析识别高耦合点。</li>
+  <li><strong>反馈速度</strong>：领域逻辑能否在没有数据库/Spring 的情况下毫秒级单测？架构测试是否在 CI 中跑？没有测试保护的抽象只是纸面架构。</li>
+  <li><strong>交付指标</strong>：变更前置时间、变更失败率、恢复时间、缺陷逃逸率（与手册 14、16、25 呼应）。如果重构半年后交付速度没变、缺陷没少，要诚实复盘是否在“为架构而架构”。</li>
+  <li><strong>团队认知负载</strong>：新人在多久内能安全提交第一个需求？如果理解一个支付流程需要跨 12 个通用抽象，说明抽象层级与文档没有降低认知成本，反而制造了“架构税”。</li>
+</ul>
+
+<h3>6.3 渐进式演进的节奏</h3>
+<pre>代码架构演进路线（按阶段，不搞大爆炸）
+
+阶段 1：止血与可见
+  - 加 ArchUnit/依赖测试，标出跨模块直连表、循环依赖、上帝类
+  - 给核心流程补特征测试；建立 ADR 记录边界与所有权（见 25）
+阶段 2：修边界
+  - 把支付/退款等变化轴收进策略与端口
+  - 按限界上下文拆包，禁止跨模块访问 Mapper/实体
+  - 读写模型分离：复杂查询走读 DTO，核心写模型保护不变量
+阶段 3：可拆可不拆
+  - 模块化单体 + 独立表前缀 + 事件/API 契约
+  - 只有出现独立扩缩容、独立发布、故障隔离、合规等硬需求时才拆服务
+  - 每次拆一个模块，先影子流量/灰度，配好超时幂等与可观测性</pre>
+
+<h3>6.4 四个反模式</h3>
+<ul>
+  <li><strong>抽象所有可能变化</strong>：为“以后可能换数据库/换 MQ”给每个组件套接口，结果没人换、阅读成本翻倍；变化轴要靠业务路线图证明。</li>
+  <li><strong>贫血模型 + 规则散落</strong>：实体只有 getter/setter，状态校验散落在 Controller、Service、MQ 消费者里，总有一个入口漏校验；核心域应把规则收进聚合方法。</li>
+  <li><strong>跨模块共享数据库表</strong>：无论包拆得多干净，只要多个模块直接读写对方表，就不是真正边界；用表所有权与查询契约约束。</li>
+  <li><strong>把 DDD 当组织教条</strong>：要求所有模块统一“五层转换 + 领域事件”，把简单 CRUD 也复杂化；应按子域复杂度分级，允许简单处保持简单。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise">
+  <strong>题 1｜支付渠道扩展设计</strong>
+  <p>现有支付逻辑包含支付宝、微信、余额三种渠道，代码在 pay/refund/callback/query 四处用 <code>if-else</code>。业务明年计划接入 4 家新渠道，其中有的支持部分退款，有的不支持；有的回调需要验签 + 解密，有的需要主动查询结果。请设计接口与注册机制，说明如何处理“渠道能力差异”。</p>
+</div>
+<div class="answer">
+  <strong>参考答案：</strong>
+  <p>抽象 <code>PaymentChannel</code> 端口，至少定义 <code>code()</code>、<code>pay</code>、<code>refund</code>、<code>query</code>、<code>parseCallback</code>；对能力差异用“能力接口/能力声明”而不是在核心流程写 <code>if (channel.equals(...))</code>：例如定义 <code>PartialRefundable</code> 接口由支持部分退款的渠道实现，或提供 <code>ChannelCapabilities { partialRefund(), callbackMode() }</code>，核心服务依据能力参数校验并拒绝不支持的请求；回调统一入口仍做验签失败告警、幂等、状态机校验，再委托渠道解析结果。注册表由 Spring 收集所有实现并按 <code>code()</code> 建 Map。新增渠道只新增实现类与契约测试用例，核心编排不改；渠道特有参数放 <code>PayCommand.extras</code> 但核心只读必要字段，避免 SDK 类型渗透。通过统一契约测试确保所有渠道满足支付、退款幂等与状态通知语义。</p>
+</div>
+
+<div class="exercise">
+  <strong>题 2｜聚合边界识别</strong>
+  <p>电商系统有订单 Order、订单明细 OrderItem、库存 Stock、优惠券 Coupon、退款 Refund、支付单 Payment。请判断哪些应放在同一个聚合内，哪些应拆开，说明事务一致性与跨聚合协作方式。</p>
+</div>
+<div class="answer">
+  <strong>参考答案：</strong>
+  <p><code>Order</code> 与 <code>OrderItem</code> 应属于同一聚合（明细随订单创建后基本不单独修改，订单金额与状态不变量需要一起保护）；<code>Payment</code>、<code>Refund</code> 通常作为独立聚合（有自己的生命周期、多次支付/多次部分退款、独立状态机），通过订单 ID 关联；<code>Stock</code> 独立聚合（高并发扣减用原子条件更新/Redis 预扣，不应与订单强事务锁在一起）；<code>Coupon</code> 独立聚合，通过核销记录/事件与订单关联。一次下单不要用一个跨全部聚合的大事务：订单本地事务保证订单与明细一致并写入 Outbox/待处理记录；库存通过幂等预扣 + 确认/回补，优惠券核销用唯一约束防重复，支付与退款各自幂等并通过对账/定时任务收敛；支付成功事件驱动订单状态迁移（状态机 + 条件更新），避免分布式大事务。</p>
+</div>
+
+<div class="exercise">
+  <strong>题 3｜模块化单体拆解方案</strong>
+  <p>一个 20 万行单体包含交易、库存、营销、会员四个模块，每个模块每天都有需求。当前所有模块共享一个 Spring Service 和数据库，营销 SQL 直接 join 订单表。请给出 6 个月的演进计划，并说明什么情况下才拆成微服务。</p>
+</div>
+<div class="answer">
+  <strong>参考答案：</strong>
+  <p>前 2 个月：建模块边界与依赖测试，标出跨模块调用与直连表；营销对订单的查询改为调用交易模块公开查询接口/读模型，不再直接 join <code>t_order</code>；为四个模块设表所有权与负责人（与 25 的团队所有权配合）。第 3~4 个月：核心交易/退款用聚合收口状态与规则，库存/营销通过领域事件或应用 API 交互；消费路径引入 Outbox/可靠事件；加契约测试与特征测试。第 5~6 个月：持续减少跨模块循环依赖，先做到可在同一进程独立演进、可独立测试的模块化单体；对高频变化的营销模块做灰度发布与独立数据读模型。只有当某模块出现独立扩缩容（如营销大促 10 倍流量）、独立发布节奏、故障隔离或合规边界，且团队有对应运维能力时，才把这个模块拆为微服务（配好 API/事件契约、幂等、超时与可观测性）。不要一次性全拆。</p>
+</div>
+
+<h2 id="check">八、自检：你能用自己的话解释吗</h2>
+<ul>
+  <li>策略模式和适配器模式分别隔离什么变化？为什么“只有一个实现”时通常不需要抽接口？</li>
+  <li>DDD 的限界上下文和聚合分别解决什么问题？一个事务能不能同时改多个聚合？为什么？</li>
+  <li>六边形架构中依赖方向是哪边指向哪边？把 Repository 接口放在领域层、实现放在基础设施层，具体获得了什么好处？</li>
+  <li>模块化单体和微服务的边界怎么选？如果代码没解耦就直接拆微服务，会出现什么问题？</li>
+  <li>面对一个 4,000 行上帝类，你会按什么步骤安全重构？怎么判断一个抽象是“有价值”还是“模式汤”？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>代码边界最终要服务于业务演进。接下来读 <a href="./17-系统架构设计.html">17 系统架构设计</a> 把模块边界、容量与演进路线放进完整架构方案；读 <a href="./10-分布式系统与一致性.html">10 分布式系统与一致性</a> 理解聚合之间的跨服务一致性、Outbox 与对账；读 <a href="./25-架构师软技能与技术领导力.html">25 架构师软技能与技术领导力</a> 学习如何推动团队接受边界与重构；读 <a href="./14-Jenkins与CICD.html">14 Jenkins 与 CI/CD</a> 把 ArchUnit、契约测试与质量门禁放进流水线。最后回 <a href="./00-后端架构师技能地图.html">技能地图</a> 检查能力结构。</p>
+
+<footer>后端架构师学习手册 · 21/25 · 设计模式、DDD 与代码架构</footer>
+</div>
+</body>
+</html>

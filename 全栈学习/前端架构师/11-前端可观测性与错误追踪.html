@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>11 · 前端可观测性与错误追踪｜前端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">FRONTEND ARCHITECT · 11</span>
+  <h1>前端可观测性与错误追踪</h1>
+  <p class="lead">用户说「页面白屏了」，你问他用的什么浏览器、哪个页面、点了什么，他回一句「就打不开」。前端问题发生在千千万万台用户设备上，没有观测就只剩猜。可观测性要回答三件事：<strong>有没有出错、错在哪个版本/哪个用户路径、发布后指标有没有变坏</strong>，并且能和后端链路用同一个 traceId 串起来。</p>
+  <div class="pills">
+    <span class="pill pi">前置：02 浏览器 · 07 工程化 · 后端 16 可观测性</span>
+    <span class="pill pg">产出：能搭建错误追踪、RUM 与发布告警闭环</span>
+    <span class="pill pa">关键词：Sentry · SourceMap · RUM · traceId · 发布门禁</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>「上线后到底有没有事」</h4>
+  <p>一次发版后客服陆续收到「提交订单没反应」的反馈，但后台接口错误率一切正常。研发查了半小时才发现是前端某段代码在 Safari 上抛异常，被全局 <code>try/catch</code> 吞掉、只打了 console；由于没有错误上报，没人知道影响范围，也没法判断是偶发还是全量。另一个问题是上报太猛：一个报错在 1 分钟内被 5000 个用户各报一次，把自建采集服务打满。</p>
+  <p>这一章把前端的「错误、性能、行为、链路」四类信号组织成可落地的观测体系。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>采集未捕获异常、Promise 拒绝、资源加载失败与白屏，并带上下文（版本、路由、用户、traceId）。</li>
+  <li>正确管理 SourceMap：定位到源码但不泄露源码与敏感信息。</li>
+  <li>建立 RUM 性能指标与关键行为漏斗，和发布版本关联做回归告警。</li>
+  <li>设计采样、限流、脱敏与降噪，控制成本并避免观测系统自身成为故障源。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：给前端装「黑匣子 + 仪表盘」</h2>
+<div class="model">
+  <p>把前端观测想成飞机的<strong>黑匣子（错误与行为回放）＋仪表盘（实时性能与指标）</strong>。黑匣子记录「哪次操作、在哪个版本、哪台设备、抛了什么错、对应哪行源码」，出事后能复盘；仪表盘持续显示「LCP/INP/CLS、错误率、转化率」，发布后能立刻看出有没有变坏。两者都要带 <code>release</code> 版本号，才能把指标变化归因到某次发布。</p>
+  <pre>前端观测数据流
+
+  浏览器
+   ├─ window.onerror / unhandledrejection / Vue errorHandler / React ErrorBoundary
+   ├─ PerformanceObserver (LCP/INP/CLS) + 资源计时
+   ├─ 关键行为埋点（进入页面、点击提交、接口失败）
+   └─ traceId（与后端响应头 x-trace-id 关联）
+        │ 采样 + 限流 + 脱敏(去 token/PII)
+        ▼
+  采集 SDK ──▶ 采集网关 ──▶ 错误平台(Sentry) + 指标/日志平台(Prometheus/ClickHouse)
+        │                                   │
+        └── 带 release / env / route / device ──▶ 告警 + 发布门禁 + 看板</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>四类信号各司其职</h4><p>错误（异常/白屏）、性能（Web Vitals）、行为（漏斗/关键操作）、链路（traceId 串联后端）。缺一类，排查就会卡在某一环。</p></div>
+  <div class="mini"><h4>版本是第一归因维度</h4><p>每条上报带 <code>release</code>（commit SHA 或版本号）与 <code>env</code>，才能回答「是新版本引入的吗」并支持一键回滚决策。</p></div>
+  <div class="mini"><h4>SourceMap 要私有</h4><p>用 <code>hidden</code> 生成并仅上传错误平台，静态站点不公开 <code>.map</code>；否则源码泄露（见 07、10）。</p></div>
+  <div class="mini"><h4>观测也要限流脱敏</h4><p>采样、按消息指纹聚合、客户端限流、脱敏请求体与用户信息；观测服务不能因一次事故被打垮，也不能成为新的泄露面。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.1 全局错误采集与上下文</h3>
+<pre><code>// 初始化（示意；生产用 Sentry SDK 等，自带聚合/采样/SourceMap 关联）
+initReporter({
+  release: __APP_RELEASE__,          // 构建期注入 commit SHA
+  environment: import.meta.env.MODE,
+  sampleRate: 0.2,                   // 普通错误采样
+  beforeSend(event) {
+    // 脱敏：去除 token、手机号、身份证等
+    event.request = sanitize(event.request);
+    event.user = { id: hashUserId(event.user?.id) };  // 不上传明文 PII
+    return event;
+  },
+});
+
+window.addEventListener('error', (e) =&gt; reportError(e.error ?? e.message, { type: 'js' }));
+window.addEventListener('unhandledrejection', (e) =&gt; reportError(e.reason, { type: 'promise' }));
+// Vue: app.config.errorHandler = (err, _vm, info) =&gt; reportError(err, { info });
+// React: &lt;ErrorBoundary onError={reportError}&gt;…&lt;/ErrorBoundary&gt;
+
+// 白屏检测：首屏关键节点在超时后仍未渲染则上报
+setTimeout(() =&gt; { if (!document.querySelector('#app-root')?.childElementCount) reportError('blank-screen'); }, 5000);</code></pre>
+<table>
+  <tr><th>采集点</th><th>覆盖什么</th><th>注意</th></tr>
+  <tr><td><code>window.error</code></td><td>同步运行时异常与资源加载失败</td><td>资源错误在捕获阶段拿不到堆栈，需单独判断 <code>e.target</code></td></tr>
+  <tr><td><code>unhandledrejection</code></td><td>未处理的 Promise 拒绝</td><td>配合 lint 减少「静默吞掉」的 rejection</td></tr>
+  <tr><td>框架错误边界</td><td>组件渲染/生命周期异常</td><td>同时展示降级 UI，避免整页白屏</td></tr>
+  <tr><td>白屏检测</td><td>脚本完全没起来时（连 SDK 都没加载）</td><td>用最少依赖的兜底脚本或 CDN 探针</td></tr>
+</table>
+
+<h3>3.2 与后端 traceId 串联</h3>
+<pre><code>// 请求层：把后端响应头 x-trace-id 关联到当前会话的最近一次上报上下文
+async function request(url, init) {
+  const res = await fetch(url, init);
+  const traceId = res.headers.get('x-trace-id');
+  if (traceId) setTraceContext(traceId);        // 供后续错误上报附带
+  return res;
+}
+// 后端在日志与链路系统里用同一个 traceId，可从前端报错一键跳到服务端链路</code></pre>
+
+<h3>3.3 发布门禁与告警</h3>
+<pre><code>发布后观察窗口（如 15~30 分钟）自动比对新旧 release：
+  - 新版本错误率 / 崩溃率显著上升 → 告警并触发回滚评估
+  - LCP/INP P75 恶化超阈值 → 标记性能回归
+  - 关键漏斗转化率异常下跌 → 联动业务告警
+  - 同错误指纹短时间爆发 → 限流聚合 + 值班告警，避免告警风暴</code></pre>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：上报只有压缩后的堆栈，无法定位</h4>
+  <p><span class="stage">现象</span>错误平台显示 <code>TypeError at app.8f3a.js:1:20431</code>，看不出是哪段源码。</p>
+  <p><span class="stage">原因</span>构建生成了 minify 产物但没上传对应的 SourceMap，或 release 版本与 SourceMap 不匹配。</p>
+  <p><span class="stage">修复</span>构建时用 <code>sourcemap: 'hidden'</code> 并把 <code>*.map</code> 与同一个 <code>release</code> 上传错误平台；发布流水线校验 SourceMap 上传成功再放量；静态站点绝不上传 <code>.map</code>（防源码泄露）。</p>
+</div>
+<div class="debug">
+  <h4>现场二：一次故障把采集服务打满</h4>
+  <p><span class="stage">现象</span>某接口全量报错，前端每秒上报上万条，采集网关 OOM，连带影响正常业务上报。</p>
+  <p><span class="stage">原因</span>无客户端限流、无采样、无相同错误聚合，每个用户每次重试都全量上报。</p>
+  <p><span class="stage">修复</span>客户端按错误指纹限流（如同一错误每用户每分钟最多 1~3 条）+ 全局采样率 + 服务端按指纹聚合；采集网关独立部署、有背压与丢弃策略；发布期可临时提高采样率，事故期自动降采样。</p>
+</div>
+<div class="debug">
+  <h4>现场三：上报里泄露了用户手机号与令牌</h4>
+  <p><span class="stage">现象</span>合规审计发现错误平台存了大量明文手机号与 Authorization 头。</p>
+  <p><span class="stage">原因</span>上报时把整个请求对象与用户对象直接附带，未做脱敏。</p>
+  <p><span class="stage">修复</span><code>beforeSend</code> 统一脱敏（去 header、过滤 PII 字段、用户 ID 哈希）；采集端只上报必要的 breadcrumbs（操作路径而非表单内容）；设置数据保留期限与访问权限，纳入等保/合规检查（见 <code>../运维部署安全等保其他/</code>）。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">错误追踪</span></td><td>线上报错靠用户截图</td><td>异常与白屏</td><td>只监听 onerror，漏 Promise 拒绝与框架错误</td></tr>
+<tr><td><span class="term">SourceMap</span></td><td>堆栈是压缩后行号，无法定位</td><td>生产错误还原</td><td>把 .map 公开部署导致源码泄露</td></tr>
+<tr><td><span class="term">RUM</span></td><td>只信实验室数据，忽略真实用户</td><td>线上性能监控</td><td>不看设备/网络分档</td></tr>
+<tr><td><span class="term">release 关联</span></td><td>无法判断问题由哪次发布引入</td><td>发布回归与回滚</td><td>所有版本共用一个上报项目不区分 release</td></tr>
+<tr><td><span class="term">traceId</span></td><td>前后端问题无法对齐</td><td>跨端排障</td><td>前端不保存后端 traceId，链路断在浏览器</td></tr>
+<tr><td><span class="term">采样 / 限流 / 聚合</span></td><td>观测打垮自身或成本失控</td><td>大规模上报</td><td>全量上报「图省事」，事故时雪崩</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：可观测性作为发布制度</h2>
+<ul>
+  <li><strong>统一 SDK 与规范</strong>：平台团队提供统一采集 SDK 与配置（release、环境、脱敏、采样、traceId 关联），各应用接入即可，避免每项目各写一套、字段不统一。</li>
+  <li><strong>发布可观测闭环</strong>：灰度发布绑定错误率与 Web Vitals 门禁，观察窗口内恶化自动暂停/回滚；把「发布后 30 分钟指标」作为发布验收项。</li>
+  <li><strong>隐私与成本</strong>：默认脱敏、最小化采集、设保留期与采样率，SourceMap 私有存储；定期清理噪声规则，控制存储与查询成本。</li>
+  <li><strong>反模式</strong>：吞掉异常只打 console；全量上报不限流；上报含 PII；不同 release 混在一起；只有错误没有性能与业务漏斗。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜采集设计</strong><p>设计一套前端观测方案，覆盖 JS 异常、Promise 拒绝、资源加载失败、白屏、Web Vitals 与后端链路关联，并说明如何防泄露与防打满。</p></div>
+<div class="answer"><strong>参考答案：</strong>采集层：window error（含资源错误捕获）、unhandledrejection、框架错误边界、白屏探针、PerformanceObserver(LCP/INP/CLS)；每条带 release/env/route/device/traceId（取自后端响应头）。传输层：统一 SDK 做采样、按错误指纹客户端限流、beforeSend 脱敏（去 header/PII、用户 ID 哈希）。存储层：错误平台关联私有 SourceMap 还原源码，指标进时序/OLAP 做 P75 看板。制度层：发布后观察窗口对比新旧 release 错误率与性能指标，超阈值告警/回滚，数据设保留期与访问权限。</div>
+<div class="exercise"><strong>题 2｜SourceMap</strong><p>既要能定位线上源码，又不能泄露源码，怎么做？</p></div>
+<div class="answer"><strong>参考答案：</strong>构建用 <code>sourcemap: 'hidden'</code>（生成 .map 但不写 <code>sourceMappingURL</code> 引用）；发布流程把 .map 与对应 release 上传到私有错误监控平台，静态站点/CDN 在上传前剔除 <code>**/*.map</code>，并在网关禁止 <code>.map</code> 直连；确保错误上报的 release 与上传的 SourceMap 版本一一对应，构建后校验上传成功再放量。</div>
+<div class="exercise"><strong>题 3｜发布回归</strong><p>如何自动判断「这次发布把页面变慢/变坏了」？</p></div>
+<div class="answer"><strong>参考答案：</strong>每条上报带 release；发布后设观察窗口（如 15~30 分钟），对比新 release 与上一稳定 release 的错误率、崩溃率、LCP/INP/CLS P75 与关键漏斗转化率；设相对阈值（如错误率增幅 &gt; X% 或指标恶化超预算）触发告警与暂停放量/回滚；用聚合与采样避免告警风暴；把结果与具体 commit 关联便于定位。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>前端可观测要覆盖哪四类信号？为什么都要带 release 版本？</li>
+  <li>为什么 <code>window.onerror</code> 之外还要捕获 unhandledrejection、框架错误边界与白屏？</li>
+  <li>SourceMap 如何在「可定位」和「不泄露源码」之间取得平衡？</li>
+  <li>如何把前端报错与后端链路通过 traceId 串起来？</li>
+  <li>为什么要采样、限流、脱敏？观测系统自身为什么会成为故障源？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>观测与质量门禁相辅相成：<a href="./12-前端测试与质量门禁.html">12 前端测试与质量门禁</a> 在发布前拦住问题；<a href="./08-前端性能优化与Core-Web-Vitals.html">08 性能优化</a> 定义被监控的指标。最后用 <a href="./13-微前端组件库与前端架构设计.html">13 微前端、组件库与前端架构设计</a> 把全部能力组织成架构判断。也可回 <a href="./00-前端架构师技能地图.html">技能地图</a>。</p>
+
+<footer>前端架构师学习手册 · 11/13 · 前端可观测性与错误追踪</footer>
+</div>
+</body>
+</html>

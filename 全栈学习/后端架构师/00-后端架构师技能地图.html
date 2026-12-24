@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>后端架构师技能地图｜8 大能力域 · 25 本实战手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">BACKEND ARCHITECT · SKILL MAP</span>
+  <h1>后端架构师技能地图</h1>
+  <p class="lead">后端架构师不是“会更多中间件的高级后端”，而是对系统结果负责的人：既能看懂业务目标与技术约束，把它翻译成容量、边界和取舍；也能让安全、稳定、交付与团队协作成为每个方案的一部分。这张地图用 8 个能力域、25 本独立手册，重建一套不依赖零散经验的后端架构师能力体系。</p>
+  <div class="pills">
+    <span class="pill pi">8 大能力域</span>
+    <span class="pill pg">25 本实战手册</span>
+    <span class="pill pa">4 个成长阶段</span>
+    <span class="pill pi">每本：场景 → 原理 → 实操 → 故障 → 取舍</span>
+  </div>
+  <nav>
+    <a href="#role">角色校准</a>
+    <a href="#arch">技能架构图</a>
+    <a href="#map">完整技能体系</a>
+    <a href="#level">能力分级</a>
+    <a href="#order">成长路线</a>
+    <a href="#how">怎么读</a>
+    <a href="#list">手册索引</a>
+  </nav>
+</header>
+
+<h2 id="role">一、先校准：后端架构师对什么负责</h2>
+<div class="scene">
+  <h4>一个不是技术问题的小故事</h4>
+  <p>团队要做会员积分系统。工程师的方案很“潮”：三个微服务、Kafka、Redis Cluster、分库分表、链路追踪，全部上云原生。上线半年后，老板问的是：每月云账单为什么翻了三倍？运营问的是：为什么改一个积分规则要排期两周？值班同学问的是：凌晨告警响了，到底该先看哪张图？安全同学问的是：积分能不能被脚本刷走？</p>
+  <p>方案里的每个组件都没错，但没有人回答“为什么需要、代价是什么、坏了怎么办、谁来维护”。架构师的价值不在于把图例画得更复杂，而在于<strong>用可接受的代价，让系统在业务、规模、故障和变化中持续成立</strong>。技术只是其中一部分。</p>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>技术深度 · 底层不虚</h4><p>知道索引为什么会失效、Full GC 卡在哪、TCP 超时如何放大成重试风暴、缓存和数据库为什么会不一致。不被名词牵着走，能下钻到日志、指标和代码。</p></div>
+  <div class="mini"><h4>系统设计 · 会做取舍</h4><p>把“高并发、高可用、可扩展”翻译成 QPS、P99、一致性窗口、RTO/RPO 和预算；能在缓存、异步、分库、一致性方案之间选出代价可接受的一种，也敢说“这个阶段不需要”。</p></div>
+  <div class="mini"><h4>稳定与安全 · 守住底线</h4><p>提前设计故障隔离、限流降级、容灾、鉴权、越权防护、密钥管理和审计；系统出问题时能定位、能恢复、能复盘，而不是靠重启和运气。</p></div>
+  <div class="mini"><h4>工程领导力 · 让别人做成</h4><p>把模糊需求变成清晰约束，用 ADR 留下决策依据，用数据影响产品和老板，推动跨团队落地，管理技术债务，培养能独立负责系统的工程师。</p></div>
+</div>
+<div class="note"><strong>一句话区分：</strong>只把前两项做深，是优秀的高级工程师；四项都能对最终结果负责，才是架构师。很多“架构师”卡住，不是中间件学少了，而是缺了稳定性、安全、成本与影响力。</div>
+
+<h2 id="arch">二、后端架构师技能架构图</h2>
+<p>这张图不是“中间件清单”，而是一张<strong>能力分层依赖图</strong>：顶部是对结果负责的判断与领导力；中间是请求从进入系统到交付运行要经过的五层；底部是支撑判断的内功；右侧是每一层都必须回答的横切验收项。点击图中的任意技能块，可以直接进入对应手册。</p>
+<p class="arch-hint">屏幕较窄时，可在下方图内左右滑动查看完整架构图。</p>
+<figure class="arch-figure">
+  <div class="arch-scroll">
+    <svg class="arch-svg" viewBox="0 0 1060 900" role="img" aria-labelledby="archTitle archDesc" xmlns="http://www.w3.org/2000/svg">
+      <title id="archTitle">后端架构师技能架构图</title>
+      <desc id="archDesc">从顶部的架构判断与工程领导力，到底部计算机与语言内功，中间按接入、应用、数据、分布式、交付五层组织，右侧为贯穿各层的安全、高可用容灾与可观测性能力。</desc>
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="#94a3b8" />
+        </marker>
+      </defs>
+
+      <rect x="1" y="1" width="1058" height="898" rx="16" fill="#ffffff" stroke="#e4e8f0" />
+
+      <!-- L1 治理与领导力 -->
+      <rect x="28" y="24" width="1004" height="112" rx="14" fill="#eef2ff" stroke="#c7d2fe" />
+      <text x="46" y="47" font-size="14" font-weight="800" fill="#3730a3">L1 · 架构判断与工程领导力</text>
+      <text x="1014" y="46" font-size="10.5" fill="#4f46e5" text-anchor="end">对结果负责：目标 → 约束 → 取舍 → 推动落地</text>
+      <rect x="44" y="62" width="234" height="58" rx="9" fill="#ffffff" stroke="#dcd8ff" />
+      <text x="56" y="84" font-size="12.2" font-weight="700" fill="#1f2430">需求拆解 · 容量估算</text>
+      <text x="56" y="102" font-size="10.5" fill="#6366f1">17 · 系统架构设计</text>
+      <rect x="290" y="62" width="234" height="58" rx="9" fill="#ffffff" stroke="#dcd8ff" />
+      <text x="302" y="84" font-size="12.2" font-weight="700" fill="#1f2430">技术选型 · 演进与 ADR</text>
+      <text x="302" y="102" font-size="10.5" fill="#6366f1">17 · 系统架构设计</text>
+      <rect x="536" y="62" width="234" height="58" rx="9" fill="#ffffff" stroke="#dcd8ff" />
+      <text x="548" y="84" font-size="12.2" font-weight="700" fill="#1f2430">跨团队沟通 · 推动落地</text>
+      <text x="548" y="102" font-size="10.5" fill="#6366f1">25 · 软技能与技术领导力</text>
+      <rect x="782" y="62" width="234" height="58" rx="9" fill="#ffffff" stroke="#dcd8ff" />
+      <text x="794" y="84" font-size="12.2" font-weight="700" fill="#1f2430">研发治理 · 技术债务</text>
+      <text x="794" y="102" font-size="10.5" fill="#6366f1">25 · 软技能与技术领导力</text>
+
+      <line x1="454" y1="137" x2="454" y2="151" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow)" />
+
+      <!-- L2 接入与交互 -->
+      <rect x="28" y="154" width="764" height="106" rx="12" fill="#eff6ff" stroke="#bfdbfe" />
+      <text x="42" y="176" font-size="11" font-weight="800" fill="#1d4ed8">L2</text>
+      <text x="42" y="194" font-size="12.2" font-weight="800" fill="#1d4ed8">接入与交互</text>
+      <a href="./01-计算机网络与HTTP.html"><title>01 计算机网络与 HTTP 基础</title>
+        <rect class="node-box" x="134" y="186" width="151" height="68" rx="9" fill="#ffffff" stroke="#c7dcf8" />
+        <rect x="247" y="196" width="27" height="18" rx="5" fill="#2563eb" /><text x="260.5" y="209" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">01</text>
+        <text x="146" y="208" font-size="11" font-weight="700" fill="#1f2430">网络与 HTTP</text>
+        <text x="146" y="228" font-size="10.2" fill="#64748b">TCP / TLS / HTTP2 · DNS</text>
+        <text x="146" y="244" font-size="10.2" fill="#64748b">超时、连接池与重试</text>
+      </a>
+      <a href="./09-微服务与RPC.html"><title>09 微服务与 RPC</title>
+        <rect class="node-box" x="297" y="186" width="151" height="68" rx="9" fill="#ffffff" stroke="#c7dcf8" />
+        <rect x="410" y="196" width="27" height="18" rx="5" fill="#2563eb" /><text x="423.5" y="209" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">09</text>
+        <text x="309" y="208" font-size="11" font-weight="700" fill="#1f2430">微服务与 RPC</text>
+        <text x="309" y="228" font-size="10.2" fill="#64748b">API 网关 · 注册发现</text>
+        <text x="309" y="244" font-size="10.2" fill="#64748b">限流熔断 · gRPC / REST</text>
+      </a>
+      <a href="./11-SSE与WebSocket.html"><title>11 SSE 与 WebSocket 实时通信</title>
+        <rect class="node-box" x="460" y="186" width="151" height="68" rx="9" fill="#ffffff" stroke="#c7dcf8" />
+        <rect x="573" y="196" width="27" height="18" rx="5" fill="#2563eb" /><text x="586.5" y="209" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">11</text>
+        <text x="472" y="208" font-size="10.4" font-weight="700" fill="#1f2430">SSE 与 WebSocket</text>
+        <text x="472" y="228" font-size="10.2" fill="#64748b">流式输出 · 长连接</text>
+        <text x="472" y="244" font-size="10.2" fill="#64748b">心跳、重连与广播</text>
+      </a>
+      <a href="./12-音视频推流与流媒体.html"><title>12 音视频推流与流媒体</title>
+        <rect class="node-box" x="623" y="186" width="151" height="68" rx="9" fill="#ffffff" stroke="#c7dcf8" />
+        <rect x="736" y="196" width="27" height="18" rx="5" fill="#2563eb" /><text x="749.5" y="209" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">12</text>
+        <text x="635" y="208" font-size="11" font-weight="700" fill="#1f2430">音视频与流媒体</text>
+        <text x="635" y="228" font-size="10.2" fill="#64748b">编码封装 · RTMP / HLS</text>
+        <text x="635" y="244" font-size="10.2" fill="#64748b">WebRTC 与带宽估算</text>
+      </a>
+
+      <line x1="454" y1="261" x2="454" y2="269" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow)" />
+
+      <!-- L3 应用与代码 -->
+      <rect x="28" y="272" width="764" height="106" rx="12" fill="#f5f3ff" stroke="#ddd6fe" />
+      <text x="42" y="294" font-size="11" font-weight="800" fill="#5b21b6">L3</text>
+      <text x="42" y="312" font-size="12.2" font-weight="800" fill="#5b21b6">应用与代码</text>
+      <a href="./04-Spring-Boot架构.html"><title>04 Spring Boot 与分层架构</title>
+        <rect class="node-box" x="134" y="304" width="151" height="68" rx="9" fill="#ffffff" stroke="#ded8fb" />
+        <rect x="247" y="314" width="27" height="18" rx="5" fill="#7c3aed" /><text x="260.5" y="327" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">04</text>
+        <text x="146" y="326" font-size="10.4" font-weight="700" fill="#1f2430">Spring Boot 架构</text>
+        <text x="146" y="346" font-size="10.2" fill="#64748b">IoC · 分层边界 · 事务</text>
+        <text x="146" y="362" font-size="10.2" fill="#64748b">全局异常 · 配置管理</text>
+      </a>
+      <a href="./21-设计模式与DDD代码架构.html"><title>21 设计模式、DDD 与代码架构</title>
+        <rect class="node-box" x="297" y="304" width="151" height="68" rx="9" fill="#ffffff" stroke="#ded8fb" />
+        <rect x="410" y="314" width="27" height="18" rx="5" fill="#7c3aed" /><text x="423.5" y="327" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">21</text>
+        <text x="309" y="326" font-size="11" font-weight="700" fill="#1f2430">设计模式与 DDD</text>
+        <text x="309" y="346" font-size="10.2" fill="#64748b">领域建模 · 六边形架构</text>
+        <text x="309" y="362" font-size="10.2" fill="#64748b">SOLID · 模块化 · 重构</text>
+      </a>
+      <a href="./06-MyBatis与动态SQL.html"><title>06 MyBatis 与动态 SQL</title>
+        <rect class="node-box" x="460" y="304" width="151" height="68" rx="9" fill="#ffffff" stroke="#ded8fb" />
+        <rect x="573" y="314" width="27" height="18" rx="5" fill="#7c3aed" /><text x="586.5" y="327" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">06</text>
+        <text x="472" y="326" font-size="10.4" font-weight="700" fill="#1f2430">MyBatis 动态 SQL</text>
+        <text x="472" y="346" font-size="10.2" fill="#64748b">映射 · 动态条件 · 批量</text>
+        <text x="472" y="362" font-size="10.2" fill="#64748b">#{} 防注入 · 排序白名单</text>
+      </a>
+      <a href="./03-Java并发与JVM.html"><title>03 Java 并发与 JVM</title>
+        <rect class="node-box" x="623" y="304" width="151" height="68" rx="9" fill="#ffffff" stroke="#ded8fb" />
+        <rect x="736" y="314" width="27" height="18" rx="5" fill="#7c3aed" /><text x="749.5" y="327" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">03</text>
+        <text x="635" y="326" font-size="11" font-weight="700" fill="#1f2430">Java 并发与 JVM</text>
+        <text x="635" y="346" font-size="10.2" fill="#64748b">线程池 · 锁 · 内存模型</text>
+        <text x="635" y="362" font-size="10.2" fill="#64748b">GC 日志 · 堆栈调优</text>
+      </a>
+
+      <line x1="454" y1="379" x2="454" y2="387" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow)" />
+
+      <!-- L4 数据与检索 -->
+      <rect x="28" y="390" width="764" height="106" rx="12" fill="#ecfdf5" stroke="#a7f3d0" />
+      <text x="42" y="412" font-size="11" font-weight="800" fill="#047857">L4</text>
+      <text x="42" y="430" font-size="12.2" font-weight="800" fill="#047857">数据与检索</text>
+      <a href="./05-数据库与SQL优化.html"><title>05 数据库设计与 SQL 优化</title>
+        <rect class="node-box" x="134" y="422" width="151" height="68" rx="9" fill="#ffffff" stroke="#bdebd7" />
+        <rect x="247" y="432" width="27" height="18" rx="5" fill="#059669" /><text x="260.5" y="445" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">05</text>
+        <text x="146" y="444" font-size="10.4" font-weight="700" fill="#1f2430">数据库与 SQL 优化</text>
+        <text x="146" y="464" font-size="10.2" fill="#64748b">B+ 树索引 · EXPLAIN</text>
+        <text x="146" y="480" font-size="10.2" fill="#64748b">事务锁 · 分库分表</text>
+      </a>
+      <a href="./07-Redis缓存与分布式锁.html"><title>07 Redis 缓存与分布式锁</title>
+        <rect class="node-box" x="297" y="422" width="151" height="68" rx="9" fill="#ffffff" stroke="#bdebd7" />
+        <rect x="410" y="432" width="27" height="18" rx="5" fill="#059669" /><text x="423.5" y="445" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">07</text>
+        <text x="309" y="444" font-size="11" font-weight="700" fill="#1f2430">Redis 缓存与锁</text>
+        <text x="309" y="464" font-size="10.2" fill="#64748b">穿透 / 击穿 / 雪崩</text>
+        <text x="309" y="480" font-size="10.2" fill="#64748b">一致性 · 锁 · 限流</text>
+      </a>
+      <a href="./22-搜索引擎与Elasticsearch.html"><title>22 搜索引擎与 Elasticsearch</title>
+        <rect class="node-box" x="460" y="422" width="151" height="68" rx="9" fill="#ffffff" stroke="#bdebd7" />
+        <rect x="573" y="432" width="27" height="18" rx="5" fill="#059669" /><text x="586.5" y="445" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">22</text>
+        <text x="472" y="444" font-size="11" font-weight="700" fill="#1f2430">Elasticsearch</text>
+        <text x="472" y="464" font-size="10.2" fill="#64748b">倒排索引 · Mapping</text>
+        <text x="472" y="480" font-size="10.2" fill="#64748b">聚合 · 深分页 · 同步</text>
+      </a>
+      <a href="./23-数据工程与实时计算.html"><title>23 数据工程与实时计算</title>
+        <rect class="node-box" x="623" y="422" width="151" height="68" rx="9" fill="#ffffff" stroke="#bdebd7" />
+        <rect x="736" y="432" width="27" height="18" rx="5" fill="#059669" /><text x="749.5" y="445" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">23</text>
+        <text x="635" y="444" font-size="10.4" font-weight="700" fill="#1f2430">数据工程与流计算</text>
+        <text x="635" y="464" font-size="10.2" fill="#64748b">OLAP · 数仓分层 · CDC</text>
+        <text x="635" y="480" font-size="10.2" fill="#64748b">Flink · 质量与回刷</text>
+      </a>
+
+      <line x1="454" y1="497" x2="454" y2="505" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow)" />
+
+      <!-- L5 分布式与异步 -->
+      <rect x="28" y="508" width="764" height="106" rx="12" fill="#fff7ed" stroke="#fed7aa" />
+      <text x="42" y="530" font-size="11" font-weight="800" fill="#c2410c">L5</text>
+      <text x="42" y="548" font-size="12.2" font-weight="800" fill="#c2410c">分布式与异步</text>
+      <a href="./08-消息队列.html"><title>08 消息队列：RabbitMQ 与 Kafka</title>
+        <rect class="node-box" x="134" y="540" width="314" height="68" rx="9" fill="#ffffff" stroke="#fbd7ae" />
+        <rect x="410" y="550" width="27" height="18" rx="5" fill="#ea580c" /><text x="423.5" y="563" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">08</text>
+        <text x="146" y="562" font-size="11" font-weight="700" fill="#1f2430">消息队列：RabbitMQ / Kafka</text>
+        <text x="146" y="582" font-size="10.2" fill="#64748b">异步解耦 · 削峰 · 手动 ack · 死信重试</text>
+        <text x="146" y="598" font-size="10.2" fill="#64748b">分区顺序 · 消费幂等 · 积压治理</text>
+      </a>
+      <a href="./10-分布式系统与一致性.html"><title>10 分布式系统与一致性</title>
+        <rect class="node-box" x="460" y="540" width="314" height="68" rx="9" fill="#ffffff" stroke="#fbd7ae" />
+        <rect x="736" y="550" width="27" height="18" rx="5" fill="#ea580c" /><text x="749.5" y="563" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">10</text>
+        <text x="472" y="562" font-size="11" font-weight="700" fill="#1f2430">分布式系统与一致性</text>
+        <text x="472" y="582" font-size="10.2" fill="#64748b">CAP / BASE · 幂等 · Outbox · TCC / SAGA</text>
+        <text x="472" y="598" font-size="10.2" fill="#64748b">重试去重 · 顺序 · 对账与补偿</text>
+      </a>
+
+      <line x1="454" y1="615" x2="454" y2="623" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow)" />
+
+      <!-- L6 交付与运行 -->
+      <rect x="28" y="626" width="764" height="106" rx="12" fill="#f0f9ff" stroke="#bae6fd" />
+      <text x="42" y="648" font-size="11" font-weight="800" fill="#0369a1">L6</text>
+      <text x="42" y="666" font-size="12.2" font-weight="800" fill="#0369a1">交付与运行</text>
+      <a href="./13-Docker容器化.html"><title>13 Docker 容器化</title>
+        <rect class="node-box" x="134" y="658" width="151" height="68" rx="9" fill="#ffffff" stroke="#bae0f7" />
+        <rect x="247" y="668" width="27" height="18" rx="5" fill="#0284c7" /><text x="260.5" y="681" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">13</text>
+        <text x="146" y="680" font-size="11" font-weight="700" fill="#1f2430">Docker 容器化</text>
+        <text x="146" y="700" font-size="10.2" fill="#64748b">镜像分层 · 多阶段构建</text>
+        <text x="146" y="716" font-size="10.2" fill="#64748b">Compose · 瘦身与安全</text>
+      </a>
+      <a href="./14-Jenkins与CICD.html"><title>14 Jenkins 与 CI/CD</title>
+        <rect class="node-box" x="297" y="658" width="151" height="68" rx="9" fill="#ffffff" stroke="#bae0f7" />
+        <rect x="410" y="668" width="27" height="18" rx="5" fill="#0284c7" /><text x="423.5" y="681" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">14</text>
+        <text x="309" y="680" font-size="10.4" font-weight="700" fill="#1f2430">Jenkins 与 CI/CD</text>
+        <text x="309" y="700" font-size="10.2" fill="#64748b">声明式流水线 · 质量门禁</text>
+        <text x="309" y="716" font-size="10.2" fill="#64748b">镜像推送 · 发布与回滚</text>
+      </a>
+      <a href="./15-Kubernetes云原生.html"><title>15 Kubernetes 与云原生</title>
+        <rect class="node-box" x="460" y="658" width="151" height="68" rx="9" fill="#ffffff" stroke="#bae0f7" />
+        <rect x="573" y="668" width="27" height="18" rx="5" fill="#0284c7" /><text x="586.5" y="681" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">15</text>
+        <text x="472" y="680" font-size="10.4" font-weight="700" fill="#1f2430">Kubernetes 云原生</text>
+        <text x="472" y="700" font-size="10.2" fill="#64748b">探针 · 调度 · HPA</text>
+        <text x="472" y="716" font-size="10.2" fill="#64748b">滚动更新 · 故障排查</text>
+      </a>
+      <a href="./24-基础设施即代码与配置管理.html"><title>24 基础设施即代码与配置管理</title>
+        <rect class="node-box" x="623" y="658" width="151" height="68" rx="9" fill="#ffffff" stroke="#bae0f7" />
+        <rect x="736" y="668" width="27" height="18" rx="5" fill="#0284c7" /><text x="749.5" y="681" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">24</text>
+        <text x="635" y="680" font-size="11" font-weight="700" fill="#1f2430">IaC 与配置管理</text>
+        <text x="635" y="700" font-size="10.2" fill="#64748b">Terraform · Ansible</text>
+        <text x="635" y="716" font-size="10.2" fill="#64748b">状态治理 · GitOps · 漂移</text>
+      </a>
+
+      <line x1="454" y1="733" x2="454" y2="741" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow)" />
+
+      <!-- L0 内功底座 -->
+      <rect x="28" y="746" width="764" height="100" rx="12" fill="#f8fafc" stroke="#cbd5e1" />
+      <text x="42" y="791" font-size="11" font-weight="800" fill="#334155">L0 · 内功底座</text>
+      <text x="42" y="808" font-size="10.2" fill="#64748b">判断力的来源</text>
+      <a href="./02-Linux与Shell.html"><title>02 Linux 与 Shell 运维</title>
+        <rect class="node-box" x="134" y="778" width="314" height="58" rx="9" fill="#ffffff" stroke="#d7dee8" />
+        <rect x="410" y="786" width="27" height="18" rx="5" fill="#475569" /><text x="423.5" y="799" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">02</text>
+        <text x="146" y="797" font-size="11" font-weight="700" fill="#1f2430">Linux 与 Shell</text>
+        <text x="146" y="817" font-size="10.2" fill="#64748b">进程、文件描述符、权限、日志、磁盘与性能排查</text>
+      </a>
+      <a href="./18-数据结构与算法思维.html"><title>18 数据结构与算法思维</title>
+        <rect class="node-box" x="460" y="778" width="314" height="58" rx="9" fill="#ffffff" stroke="#d7dee8" />
+        <rect x="736" y="786" width="27" height="18" rx="5" fill="#475569" /><text x="749.5" y="799" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">18</text>
+        <text x="472" y="797" font-size="11" font-weight="700" fill="#1f2430">数据结构与算法思维</text>
+        <text x="472" y="817" font-size="10.2" fill="#64748b">复杂度、哈希/树/堆、限流、布隆过滤器、一致性哈希</text>
+      </a>
+
+      <!-- 右侧横切能力 -->
+      <rect x="808" y="154" width="224" height="692" rx="14" fill="#f8fafc" stroke="#cbd5e1" />
+      <text x="828" y="181" font-size="13.5" font-weight="800" fill="#1e293b">横切能力 · 贯穿每一层</text>
+      <text x="828" y="199" font-size="10.4" fill="#64748b">不是某个模块，而是每个方案的验收项</text>
+
+      <rect x="822" y="212" width="196" height="198" rx="11" fill="#fff5f5" stroke="#fecaca" />
+      <rect x="836" y="226" width="28" height="19" rx="5" fill="#dc2626" /><text x="850" y="240" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">19</text>
+      <text x="872" y="241" font-size="13.2" font-weight="800" fill="#991b1b">安全架构</text>
+      <text x="836" y="268" font-size="10.8" fill="#475569">· 身份认证与细粒度授权</text>
+      <text x="836" y="291" font-size="10.8" fill="#475569">· 越权、注入、SSRF 防护</text>
+      <text x="836" y="314" font-size="10.8" fill="#475569">· 密钥与敏感数据保护</text>
+      <text x="836" y="337" font-size="10.8" fill="#475569">· 供应链安全与合规审计</text>
+      <text x="836" y="360" font-size="10.8" fill="#475569">· 攻击与泄露应急响应</text>
+      <text x="836" y="392" font-size="10" fill="#b91c1c">手册 19 · 从设计到上线</text>
+
+      <rect x="822" y="422" width="196" height="198" rx="11" fill="#fffbeb" stroke="#fde68a" />
+      <rect x="836" y="436" width="28" height="19" rx="5" fill="#d97706" /><text x="850" y="450" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">20</text>
+      <text x="872" y="451" font-size="13.2" font-weight="800" fill="#92400e">高可用与容灾</text>
+      <text x="836" y="478" font-size="10.8" fill="#475569">· 隔离、限流、熔断、降级</text>
+      <text x="836" y="501" font-size="10.8" fill="#475569">· 多副本与多可用区</text>
+      <text x="836" y="524" font-size="10.8" fill="#475569">· RTO / RPO 与容灾演练</text>
+      <text x="836" y="547" font-size="10.8" fill="#475569">· 超时预算与重试风暴</text>
+      <text x="836" y="570" font-size="10.8" fill="#475569">· 故障注入与无指责复盘</text>
+      <text x="836" y="602" font-size="10" fill="#b45309">手册 20 · 稳定性工程</text>
+
+      <rect x="822" y="632" width="196" height="198" rx="11" fill="#f5f3ff" stroke="#ddd6fe" />
+      <rect x="836" y="646" width="28" height="19" rx="5" fill="#7c3aed" /><text x="850" y="660" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">16</text>
+      <text x="872" y="661" font-size="13.2" font-weight="800" fill="#5b21b6">可观测性与性能</text>
+      <text x="836" y="688" font-size="10.8" fill="#475569">· 日志 / 指标 / 链路追踪</text>
+      <text x="836" y="711" font-size="10.8" fill="#475569">· SLO、告警与错误预算</text>
+      <text x="836" y="734" font-size="10.8" fill="#475569">· 压测、瓶颈定位与调优</text>
+      <text x="836" y="757" font-size="10.8" fill="#475569">· 容量水位与成本优化</text>
+      <text x="836" y="780" font-size="10.8" fill="#475569">· 发布后可观测性门禁</text>
+      <text x="836" y="812" font-size="10" fill="#6d28d9">手册 16 · 性能与稳定性</text>
+
+      <text x="530" y="876" font-size="10.8" fill="#64748b" text-anchor="middle">读图：L0 内功支撑 L1 的判断，L2–L6 是请求生命周期的五层；右侧三项横切能力必须在每一层被回答。</text>
+    </svg>
+  </div>
+  <figcaption><strong>图 1 · 后端架构师技能架构图。</strong>纵向是能力依赖与请求生命周期：底层内功支撑架构判断，判断指导接入、应用、数据、分布式与交付；横向是安全、高可用容灾、可观测性三项横切验收项。括号中的编号对应 25 本手册，模块可点击跳转。</figcaption>
+</figure>
+<div class="legend">
+  <div class="legend-item"><strong>纵向怎么读</strong>先有 L0 内功（Linux、算法、并发、网络），才能做 L2–L6 的具体设计；最终由 L1 的判断与领导力把技术组合成可落地的方案。</div>
+  <div class="legend-item"><strong>横向怎么读</strong>安全、高可用容灾、可观测性不是上线前补的检查项，而是每一层方案评审都要回答的约束：这里会怎么被攻击、怎么坏、怎么看见。</div>
+  <div class="legend-item"><strong>为什么顶部不是技术</strong>架构师的第一产出是“决定做什么、不做什么、为什么”，而不是组件图。技术判断与跨团队推动共同决定方案能否真正落地。</div>
+</div>
+
+<h2 id="map">三、完整技能体系：8 大能力域、25 项技能</h2>
+<p>下面按能力域展开。每一项都说明“学什么”和“为什么架构师必须会”，并链接到对应手册；带 <span class="badge-new">新增</span> 的 8 项是原清单遗漏、但架构师工作中绕不开的能力。</p>
+
+<h3>A. 架构判断与工程领导力</h3>
+<p class="domain-note"><strong>这一域决定“方向对不对、能不能落地”。</strong>技术再深，如果需求边界不清、决策没有记录、团队不认同，方案也会在落地时变形。</p>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./17-系统架构设计.html"><span class="idx">17</span><span><span class="ttl">系统架构设计<span class="badge-core">核心</span></span><span class="desc">需求拆解、容量估算、高可用与一致性组合、技术选型、灰度演进、ADR 与架构评审。为什么必须会：这是把 24 项技能组织成可评审、可验证、可演进方案的总纲。</span></span></a></li>
+  <li><a class="toc-item" href="./25-架构师软技能与技术领导力.html"><span class="idx">25</span><span><span class="ttl">架构师软技能与技术领导力<span class="badge-new">新增</span></span><span class="desc">利益相关方沟通、结构化表达、ADR、架构评审主持、无授权影响、技术债务治理、无指责复盘与带人。为什么必须会：架构方案只有被业务方和团队理解、认同并执行，才算真正成立。</span></span></a></li>
+</ul>
+
+<h3>B. 计算机与语言内功</h3>
+<p class="domain-note"><strong>这一域决定“能不能看穿现象”。</strong>线上问题不会按学科出题：一次超时可能同时涉及算法复杂度、锁竞争、GC、TCP 和连接池。内功越深，定位越快，方案越不容易拍脑袋。</p>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./01-计算机网络与HTTP.html"><span class="idx">01</span><span><span class="ttl">计算机网络与 HTTP 基础</span><span class="desc">TCP 握手与挥手、HTTP/HTTPS 报文、DNS、TLS、Keep-Alive、HTTP/2、连接池与超时。为什么必须会：线上性能与稳定性问题最后常落到网络层——超时、重试风暴、TIME_WAIT、证书过期、代理缓冲。</span></span></a></li>
+  <li><a class="toc-item" href="./02-Linux与Shell.html"><span class="idx">02</span><span><span class="ttl">Linux 与 Shell 运维</span><span class="desc">进程、端口、文件描述符、权限、systemd、日志、磁盘、管道与文本处理。为什么必须会：线上排查第一现场永远是服务器，不会 Linux 就只能靠猜。</span></span></a></li>
+  <li><a class="toc-item" href="./03-Java并发与JVM.html"><span class="idx">03</span><span><span class="ttl">Java 并发与 JVM</span><span class="desc">线程池、锁、内存模型、GC、堆栈与 OOM、JVM 调优。为什么必须会：高并发下接口变慢、CPU 飙高、频繁 Full GC，根因往往在并发模型和内存而不是 SQL。</span></span></a></li>
+  <li><a class="toc-item" href="./18-数据结构与算法思维.html"><span class="idx">18</span><span><span class="ttl">数据结构与算法思维<span class="badge-new">新增</span></span><span class="desc">复杂度分析、哈希与堆、TopK、布隆过滤器、滑动窗口与令牌桶、一致性哈希。为什么必须会：架构师不刷题，但要用对数据结构与算法边界判断容量、限流、去重、路由和“数据量涨十倍会不会崩”。</span></span></a></li>
+</ul>
+
+<h3>C. 应用架构与代码工程</h3>
+<p class="domain-note"><strong>这一域决定“变化能不能被关在局部”。</strong>代码是架构最终落地的形态。分层、边界、依赖方向和领域模型设计错了，加缓存、拆服务、换数据库都会变成全局手术。</p>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./04-Spring-Boot架构.html"><span class="idx">04</span><span><span class="ttl">Spring Boot 与分层架构</span><span class="desc">请求生命周期、IoC/DI、自动配置、分层职责、事务传播、全局异常、配置管理。为什么必须会：框架是团队协作的边界，事务与依赖设计错了，后续演进都会被拖垮。</span></span></a></li>
+  <li><a class="toc-item" href="./21-设计模式与DDD代码架构.html"><span class="idx">21</span><span><span class="ttl">设计模式、DDD 与代码架构<span class="badge-new">新增</span></span><span class="desc">SOLID、策略/工厂/适配器/仓储、领域驱动设计、限界上下文、聚合、六边形架构、模块化单体、ArchUnit 与重构。为什么必须会：架构师要能设计“改一处只影响一处”的代码边界，而不是堆设计模式。</span></span></a></li>
+  <li><a class="toc-item" href="./06-MyBatis与动态SQL.html"><span class="idx">06</span><span><span class="ttl">MyBatis 与动态 SQL</span><span class="desc">Mapper 映射、#{} 与 ${}、where/if/foreach/choose/trim、批量操作、注入防护与排序白名单。为什么必须会：后台系统大量复杂查询都在动态 SQL 里，写不好不是慢就是有注入漏洞。</span></span></a></li>
+</ul>
+
+<h3>D. 数据、搜索与数据工程</h3>
+<p class="domain-note"><strong>这一域决定“数据放在哪、怎么查、怎么流”。</strong>架构师要能区分事务库、缓存、搜索引擎、分析型存储和分析流水线各自的边界与一致性代价，而不是把所有查询都丢给 MySQL。</p>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./05-数据库与SQL优化.html"><span class="idx">05</span><span><span class="ttl">数据库设计与 SQL 优化</span><span class="desc">范式与反范式、B+ 树索引、回表与覆盖索引、EXPLAIN、事务隔离与 MVCC、锁、深分页、分库分表与归档。为什么必须会：数据模型定错，后面所有优化都是打补丁。</span></span></a></li>
+  <li><a class="toc-item" href="./07-Redis缓存与分布式锁.html"><span class="idx">07</span><span><span class="ttl">Redis 缓存与分布式锁</span><span class="desc">数据结构与淘汰、缓存穿透/击穿/雪崩、缓存一致性、分布式锁、限流、持久化与集群。为什么必须会：缓存用错会把数据库打死，锁用错会产生超卖和死锁。</span></span></a></li>
+  <li><a class="toc-item" href="./22-搜索引擎与Elasticsearch.html"><span class="idx">22</span><span><span class="ttl">搜索引擎与 Elasticsearch<span class="badge-new">新增</span></span><span class="desc">倒排索引、分词与 Mapping、相关性评分、过滤与聚合、深分页、索引别名、分片副本、MySQL 到 ES 的可靠同步与对账。为什么必须会：模糊搜索、多维筛选、排序和聚合不是给 MySQL 加索引就能解决的，搜索系统还要接受“近实时一致性”的代价。</span></span></a></li>
+  <li><a class="toc-item" href="./23-数据工程与实时计算.html"><span class="idx">23</span><span><span class="ttl">数据工程与实时计算<span class="badge-new">新增</span></span><span class="desc">OLTP 与 OLAP、数仓分层、批处理与流处理、CDC、Kafka/Flink、事件时间与水位线、Checkpoint、维表关联、数据质量与回刷。为什么必须会：报表、实时大屏、风控与对账都需要独立的数据链路，直接查业务库会把核心交易拖垮，重复事件还会让收入算错。</span></span></a></li>
+</ul>
+
+<h3>E. 分布式与集成</h3>
+<p class="domain-note"><strong>这一域决定“多个服务、多个数据库怎么可靠协作”。</strong>分布式不是把单体拆碎，而是显式承担网络不可靠、消息会重复、调用会超时、状态会不一致的代价。</p>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./08-消息队列.html"><span class="idx">08</span><span><span class="ttl">消息队列：RabbitMQ 与 Kafka</span><span class="desc">异步解耦、削峰、Exchange/分区模型、持久化、手动 ack、重试与死信、消息幂等、消息堆积。为什么必须会：异步能救接口，也会带来一致性、重复消费和排查难度。</span></span></a></li>
+  <li><a class="toc-item" href="./09-微服务与RPC.html"><span class="idx">09</span><span><span class="ttl">微服务与 RPC</span><span class="desc">服务拆分边界、注册发现、网关、负载均衡、超时重试、限流熔断、gRPC/REST、配置中心、链路治理。为什么必须会：拆错服务比单体更难维护，治理缺失会让一个慢服务拖垮全站。</span></span></a></li>
+  <li><a class="toc-item" href="./10-分布式系统与一致性.html"><span class="idx">10</span><span><span class="ttl">分布式系统与一致性</span><span class="desc">CAP/BASE、幂等设计、分布式事务（2PC/TCC/SAGA/本地消息表/Outbox）、重试去重、时钟与顺序、对账补偿。为什么必须会：跨服务写操作是线上脏数据的最大来源。</span></span></a></li>
+</ul>
+
+<h3>F. 稳定性与安全</h3>
+<p class="domain-note"><strong>这一域决定“最坏情况下会怎样”。</strong>它们不是上线前补的检查表，而是每个架构方案的验收底线：系统会怎么被攻击、会怎么坏、坏了能不能在可接受时间内恢复、能不能被看见。</p>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./19-安全架构与认证授权.html"><span class="idx">19</span><span><span class="ttl">安全架构与认证授权<span class="badge-new">新增</span></span><span class="desc">威胁建模、OAuth2/OIDC、JWT 与 Session、PKCE、RBAC/ABAC、对象级越权、CSRF/XSS/SSRF/SQL 注入、密钥管理、加密与脱敏、供应链与安全审计。为什么必须会：认证只回答“你是谁”，授权才决定“你能碰什么”；一次越权或密钥泄露足以抵消所有性能优化。</span></span></a></li>
+  <li><a class="toc-item" href="./20-高可用容灾与稳定性工程.html"><span class="idx">20</span><span><span class="ttl">高可用、容灾与稳定性工程<span class="badge-new">新增</span></span><span class="desc">SLO 与错误预算、故障域、超时预算、重试退避与抖动、舱壁隔离、熔断限流、优雅降级、多可用区与多活、RTO/RPO、备份恢复、混沌演练。为什么必须会：高可用不是“多部署两台”，而是知道哪一级会坏、坏多大范围、多久恢复、数据丢多少。</span></span></a></li>
+  <li><a class="toc-item" href="./16-可观测性与性能调优.html"><span class="idx">16</span><span><span class="ttl">可观测性与性能调优</span><span class="desc">日志、指标、链路追踪、告警、SLO、压测、瓶颈定位、容量规划。为什么必须会：没有可观测性的系统等于黑盒，架构师要用数据判断瓶颈和验证方案是否真的有效。</span></span></a></li>
+</ul>
+
+<h3>G. 实时与多媒体</h3>
+<p class="domain-note"><strong>这一域决定“服务端如何持续、低延迟地把数据推给客户端”。</strong>AI 流式输出、协同、IM、直播、监控都绕不开连接模型、协议选型、多实例广播与带宽成本。</p>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./11-SSE与WebSocket.html"><span class="idx">11</span><span><span class="ttl">SSE 与 WebSocket 实时通信</span><span class="desc">SSE 协议与 SseEmitter、心跳与断线重连、WebSocket 双向通信、Sticky Session、多实例广播、Nginx 配置与连接数。为什么必须会：AI 流式输出、进度推送、IM 都要选对协议，否则扩容和连接管理会失控。</span></span></a></li>
+  <li><a class="toc-item" href="./12-音视频推流与流媒体.html"><span class="idx">12</span><span><span class="ttl">音视频推流与流媒体</span><span class="desc">采集/编码/封装/传输/播放全链路、H.264/AAC、RTMP/HLS/WebRTC 对比、GOP 与延迟、FFmpeg、MediaMTX、hls.js、转码与带宽估算。为什么必须会：直播、监控、视频回放是常见需求，协议选型和带宽成本直接决定架构。</span></span></a></li>
+</ul>
+
+<h3>H. 交付与云原生</h3>
+<p class="domain-note"><strong>这一域决定“基础设施能否被复现、审计和快速恢复”。</strong>架构师不能只画应用图，还要让环境、发布、回滚和基础设施本身都版本化、可测试、可回滚。</p>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./13-Docker容器化.html"><span class="idx">13</span><span><span class="ttl">Docker 容器化</span><span class="desc">镜像分层、Dockerfile 与多阶段构建、镜像瘦身、数据卷、网络、docker compose、健康检查与资源限制。为什么必须会：容器是交付单元，镜像写不好会导致构建慢、体积大、漏洞多、环境不一致。</span></span></a></li>
+  <li><a class="toc-item" href="./14-Jenkins与CICD.html"><span class="idx">14</span><span><span class="ttl">Jenkins 与 CI/CD</span><span class="desc">声明式 Pipeline、Jenkinsfile、Agent、凭证管理、构建缓存、镜像推送、滚动部署、回滚、质量门禁。为什么必须会：发布流程决定交付速度和故障率，手工发布早晚出事故。</span></span></a></li>
+  <li><a class="toc-item" href="./15-Kubernetes云原生.html"><span class="idx">15</span><span><span class="ttl">Kubernetes 与云原生</span><span class="desc">Pod/Deployment/Service/Ingress/ConfigMap/Secret、探针、滚动更新、HPA、资源配额、调度与故障排查。为什么必须会：K8s 是当前部署底座，不会它就无法设计可自愈、可扩缩的服务。</span></span></a></li>
+  <li><a class="toc-item" href="./24-基础设施即代码与配置管理.html"><span class="idx">24</span><span><span class="ttl">基础设施即代码与配置管理<span class="badge-new">新增</span></span><span class="desc">Terraform 声明式资源、Provider 与 Module、远程 State 与锁、Plan/Apply、漂移治理；Ansible 幂等配置；GitOps、密钥管理、策略即代码与基础设施变更审计。为什么必须会：控制台点出来的环境无法复现、无法评审、无法审计；架构要能被版本化地重建和回滚。</span></span></a></li>
+</ul>
+
+<h2 id="level">四、能力分级：不是“学完 25 本”就叫架构师</h2>
+<p>技能是横向的，能力是纵向的。判断一个人是否达到某一级，看的不是“知道多少名词”，而是<strong>在多复杂、多大不确定性的场景下，能独立做出什么质量的决策并让结果发生</strong>。</p>
+<div class="table-scroll">
+<table class="compact">
+<tr><th>能力维度</th><th>L1 能交付</th><th>L2 能负责</th><th>L3 能设计</th><th>L4 能定方向</th></tr>
+<tr><td><strong>技术深度</strong></td><td>会用框架完成模块，能按文档排查常见问题</td><td>懂原理，能独立定位性能与故障根因</td><td>能定服务的技术标准与边界，判断方案风险</td><td>能判断技术代际与演进方向，建立技术标准体系</td></tr>
+<tr><td><strong>系统设计</strong></td><td>按既有架构实现需求，写出清晰接口</td><td>独立负责一个服务的模型、容量与稳定性</td><td>负责业务域或多服务方案，能完成容量估算与取舍</td><td>负责多业务域/企业级架构，设计演进路线与治理机制</td></tr>
+<tr><td><strong>稳定与安全</strong></td><td>遵守安全与发布规范，处理常规告警</td><td>设计监控、限流、降级与回滚，修复常见漏洞</td><td>定义 SLO、安全基线与容灾预案，主导复盘</td><td>建设组织级韧性、安全与合规体系，推动演练文化</td></tr>
+<tr><td><strong>数据与成本</strong></td><td>能写正确 SQL，理解缓存用途</td><td>会做索引优化、缓存一致性、容量与成本估算</td><td>能做存储/计算/一致性/预算的整体取舍</td><td>对技术资产、平台成本与数据战略负责</td></tr>
+<tr><td><strong>工程领导力</strong></td><td>主动同步进度，写清楚文档</td><td>能带小项目、做方案评审、辅导新人</td><td>跨团队推动复杂项目，写 ADR，处理冲突与技术债务</td><td>影响业务与技术战略，建机制、带梯队、培养架构师</td></tr>
+<tr><td><strong>业务影响</strong></td><td>理解需求背景，交付功能</td><td>对单个服务的质量与迭代效率负责</td><td>对业务域的稳定性、成本与交付结果负责</td><td>对业务方向的可行性与长期竞争力负责</td></tr>
+</table>
+</div>
+<div class="note"><strong>晋升陷阱：</strong>很多人把“用过更多中间件”当成晋升依据，但 L3 与 L4 的分水岭是<strong>能否在信息不完整、目标冲突时做出可解释的取舍，并让团队按这个取舍行动</strong>。25 本手册提供知识，真实项目里的决策、复盘和带人经历才把它变成能力。</div>
+
+<h2 id="order">五、推荐成长路线：四个阶段</h2>
+<div class="grid2">
+  <div class="mini"><h4>阶段一 · 筑基：能写、能查</h4><p><strong>01 → 02 → 18 → 03 → 04 → 06 → 13</strong></p><p>目标：把一台机器、一个 JVM、一个 Spring Boot 服务从构建到排查完整走通；能独立定位慢查询之外的大部分应用层问题。</p></div>
+  <div class="mini"><h4>阶段二 · 数据与分布式：能扛、能一致</h4><p><strong>05 → 07 → 22 → 08 → 09 → 10 → 23 → 21</strong></p><p>目标：能设计数据模型、缓存、搜索与异步链路；面对超时、重试、重复消费与跨服务写，能给出幂等、最终一致与对账方案。</p></div>
+  <div class="mini"><h4>阶段三 · 稳定与交付：能上、能救</h4><p><strong>19 → 20 → 11 → 12 → 14 → 15 → 24 → 16</strong></p><p>目标：能定义 SLO、安全基线与发布回滚流程；有流量、故障和安全事件时，系统可观测、可隔离、可降级、可恢复。</p></div>
+  <div class="mini"><h4>阶段四 · 架构与影响：能取舍、能带人</h4><p><strong>17 → 25</strong></p><p>目标：独立负责业务域架构，完成需求到方案的全链路推演，写好 ADR，主持评审，推动技术债务治理并培养骨干。</p></div>
+</div>
+<div class="note warn"><strong>两条阅读建议：</strong>① 17 和 25 不必等到最后才看——先粗读一遍建立全局坐标，遇到真实项目再回来精读。② 01 网络、05 数据库、19 安全、20 稳定性不要跳：线上 80% 的疑难问题和几乎全部重大事故，都落在这四个领域。</div>
+
+<h2 id="how">六、每本手册怎么读</h2>
+<ol>
+  <li><strong>一、这一章解决什么问题</strong>：先给一个真实场景，告诉你学它能解决什么、不学会在哪种事故里吃亏。</li>
+  <li><strong>二、心智模型</strong>：用比喻、数据流图和一张核心图讲清机制，后面的命令、代码和配置都挂在这张图上。</li>
+  <li><strong>三、从零跑通</strong>：完整示例 + 逐行拆解，解释为什么这么写、不这么写会怎样，以及关键数字怎么算。</li>
+  <li><strong>四、三个失败现场</strong>：现象、根因、修复三段式，先学会排错和防复发。</li>
+  <li><strong>五、名词对照</strong>：不背定义，回答“不用它会怎样”。</li>
+  <li><strong>六、架构师视角</strong>：容量估算、方案取舍、反模式、什么时候不该用。</li>
+  <li><strong>七、练习（附参考答案）</strong>：先自己做再看答案，答案给推理过程而不只是结论。</li>
+  <li><strong>八、自检</strong>：用概念问题检验是否真的能讲清楚。</li>
+  <li><strong>九、下一步</strong>：指出关联手册和回到真实项目的练习方式。</li>
+</ol>
+
+<h2 id="list">七、25 本手册总索引</h2>
+<div class="table-scroll">
+<table class="compact">
+<tr><th>编号</th><th>手册</th><th>能力域</th><th>核心产出</th></tr>
+<tr><td>01</td><td><a href="./01-计算机网络与HTTP.html">计算机网络与 HTTP 基础</a></td><td>计算机与语言内功</td><td>看懂请求链路与网络超时、连接问题</td></tr>
+<tr><td>02</td><td><a href="./02-Linux与Shell.html">Linux 与 Shell 运维</a></td><td>计算机与语言内功</td><td>在服务器现场定位进程、资源与日志问题</td></tr>
+<tr><td>03</td><td><a href="./03-Java并发与JVM.html">Java 并发与 JVM</a></td><td>计算机与语言内功</td><td>定位线程池、锁、GC 与内存故障</td></tr>
+<tr><td>04</td><td><a href="./04-Spring-Boot架构.html">Spring Boot 与分层架构</a></td><td>应用架构与代码工程</td><td>划清分层边界、事务边界与配置管理</td></tr>
+<tr><td>05</td><td><a href="./05-数据库与SQL优化.html">数据库设计与 SQL 优化</a></td><td>数据、搜索与数据工程</td><td>设计数据模型、索引与分库分表策略</td></tr>
+<tr><td>06</td><td><a href="./06-MyBatis与动态SQL.html">MyBatis 与动态 SQL</a></td><td>应用架构与代码工程</td><td>写出高效、可读、无注入的动态查询</td></tr>
+<tr><td>07</td><td><a href="./07-Redis缓存与分布式锁.html">Redis 缓存与分布式锁</a></td><td>数据、搜索与数据工程</td><td>设计缓存一致性、限流与可靠分布式锁</td></tr>
+<tr><td>08</td><td><a href="./08-消息队列.html">消息队列：RabbitMQ 与 Kafka</a></td><td>分布式与集成</td><td>设计可靠异步链路、幂等消费与积压治理</td></tr>
+<tr><td>09</td><td><a href="./09-微服务与RPC.html">微服务与 RPC</a></td><td>分布式与集成</td><td>划分服务边界与设计调用治理</td></tr>
+<tr><td>10</td><td><a href="./10-分布式系统与一致性.html">分布式系统与一致性</a></td><td>分布式与集成</td><td>设计幂等、Outbox、补偿与对账</td></tr>
+<tr><td>11</td><td><a href="./11-SSE与WebSocket.html">SSE 与 WebSocket 实时通信</a></td><td>实时与多媒体</td><td>选对推送协议并支撑多实例长连接</td></tr>
+<tr><td>12</td><td><a href="./12-音视频推流与流媒体.html">音视频推流与流媒体</a></td><td>实时与多媒体</td><td>完成直播链路协议选型与带宽估算</td></tr>
+<tr><td>13</td><td><a href="./13-Docker容器化.html">Docker 容器化</a></td><td>交付与云原生</td><td>构建安全、瘦身、可复现的应用镜像</td></tr>
+<tr><td>14</td><td><a href="./14-Jenkins与CICD.html">Jenkins 与 CI/CD</a></td><td>交付与云原生</td><td>搭建带质量门禁与回滚的发布流水线</td></tr>
+<tr><td>15</td><td><a href="./15-Kubernetes云原生.html">Kubernetes 与云原生</a></td><td>交付与云原生</td><td>设计自愈、可扩缩、可排查的部署单元</td></tr>
+<tr><td>16</td><td><a href="./16-可观测性与性能调优.html">可观测性与性能调优</a></td><td>稳定性与安全</td><td>用日志、指标、链路与压测定位瓶颈</td></tr>
+<tr><td>17</td><td><a href="./17-系统架构设计.html">系统架构设计</a></td><td>架构判断与工程领导力</td><td>完成容量估算、方案取舍、ADR 与评审</td></tr>
+<tr><td>18</td><td><a href="./18-数据结构与算法思维.html">数据结构与算法思维</a></td><td>计算机与语言内功</td><td>用复杂度与数据结构约束方案边界</td></tr>
+<tr><td>19</td><td><a href="./19-安全架构与认证授权.html">安全架构与认证授权</a></td><td>稳定性与安全</td><td>设计身份、权限、数据保护与安全防线</td></tr>
+<tr><td>20</td><td><a href="./20-高可用容灾与稳定性工程.html">高可用、容灾与稳定性工程</a></td><td>稳定性与安全</td><td>设计故障隔离、降级、容灾与恢复演练</td></tr>
+<tr><td>21</td><td><a href="./21-设计模式与DDD代码架构.html">设计模式、DDD 与代码架构</a></td><td>应用架构与代码工程</td><td>用领域边界与依赖规则控制变化成本</td></tr>
+<tr><td>22</td><td><a href="./22-搜索引擎与Elasticsearch.html">搜索引擎与 Elasticsearch</a></td><td>数据、搜索与数据工程</td><td>设计可扩展搜索、聚合与可靠同步</td></tr>
+<tr><td>23</td><td><a href="./23-数据工程与实时计算.html">数据工程与实时计算</a></td><td>数据、搜索与数据工程</td><td>设计批流数据链路、口径与数据质量</td></tr>
+<tr><td>24</td><td><a href="./24-基础设施即代码与配置管理.html">基础设施即代码与配置管理</a></td><td>交付与云原生</td><td>用 Terraform/Ansible/GitOps 管理环境与漂移</td></tr>
+<tr><td>25</td><td><a href="./25-架构师软技能与技术领导力.html">架构师软技能与技术领导力</a></td><td>架构判断与工程领导力</td><td>用 ADR、评审、沟通与复盘推动方案落地</td></tr>
+</table>
+</div>
+
+<div class="note"><strong>配套手册：</strong>数据库选型可配合 <code>./配套/常用数据库介绍与选型比较手册.html</code>，SQL 细节可配合 <code>./配套/SQL语句学习与优化手册.html</code>，缓存命令可配合 <code>./配套/Redis使用学习手册.html</code>，RPC 可配合 <code>./配套/RPC-tRPC与gRPC学习手册.html</code>。这些是工具层补充，本目录的 25 本负责建立架构师的完整能力结构。</div>
+
+<footer>后端架构师学习手册 · 技能地图 · 8 大能力域 · 25 本专题手册</footer>
+</div>
+</body>
+</html>

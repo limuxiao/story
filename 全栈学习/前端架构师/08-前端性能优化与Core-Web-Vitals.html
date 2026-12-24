@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>08 · 前端性能优化与 Core Web Vitals｜前端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">FRONTEND ARCHITECT · 08</span>
+  <h1>前端性能优化与 Core Web Vitals</h1>
+  <p class="lead">「优化一下首屏」是最容易变成无量纲口号的话：有人压了图片、有人加了缓存、有人拆了包，结果 LCP 还是 4 秒，点击按钮照样半秒才响应。性能优化的前提是<strong>用指标定义问题、用工具定位瓶颈、用预算防止回退</strong>。Core Web Vitals 把「快不快」变成可测量、可对比、可设门禁的工程指标。</p>
+  <div class="pills">
+    <span class="pill pi">前置：02 浏览器原理 · 07 工程化</span>
+    <span class="pill pg">产出：能建立性能预算、诊断与优化闭环</span>
+    <span class="pill pa">关键词：LCP · INP · CLS · 性能预算 · 长任务</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>一次「优化了个寂寞」</h4>
+  <p>看板首屏慢，团队先压缩了所有图片（省了 300KB），又给接口加了缓存，LCP 只从 4.1s 降到 3.8s。用 Performance 面板一看：真正的大头是 2.6MB 入口 JS 解析执行占用主线程 1.7s，加上首屏关键请求串行瀑布 1.2s。图片根本不是瓶颈。更糟的是没有性能预算，两个月后新同事引入一个图表库，指标又退回去了。</p>
+  <p>这一章给一套「指标 → 定位 → 优化 → 预算 → 门禁」的闭环，让优化有据可依、不反弹。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>说清 LCP / INP / CLS 分别衡量什么、常见归因是什么。</li>
+  <li>用 Performance、Waterfall、Lighthouse 与 RUM 数据定位真实瓶颈而非猜测。</li>
+  <li>针对加载、渲染、交互三类瓶颈选择正确优化手段并估算收益。</li>
+  <li>建立性能预算与 CI 门禁、线上监控，防止性能回退。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：三个指标对应「看到、点到、稳不稳」</h2>
+<div class="model">
+  <p>把 Core Web Vitals 想成<strong>用户对页面的三个直觉</strong>：<strong>LCP</strong>＝「主要内容出现了吗」（加载感），<strong>INP</strong>＝「我点它，它马上反应了吗」（交互感），<strong>CLS</strong>＝「页面有没有乱跳」（稳定感）。三者分别对应网络与渲染路径、主线程长任务、布局预留。优化不是「让它更快」，而是<strong>把瓶颈从关键路径上移走</strong>。</p>
+  <pre>指标 → 归因 → 优化手段地图
+
+  LCP (最大内容绘制，目标 ≤ 2.5s)
+    ├─ 首屏图片/字体慢   → 压缩、WebP/AVIF、preload、CDN
+    ├─ 关键请求瀑布      → 并行、BFF 聚合、SSR/流式、早发现(preload)
+    └─ 主线程被 JS 阻塞  → 入口分包、去掉阻塞脚本、SSR
+
+  INP (交互到下一帧，目标 ≤ 200ms)
+    ├─ 长任务 (>50ms)    → 拆任务(yield)、Web Worker、减少重渲染
+    ├─ 强制同步布局      → 读写分离(见 02)
+    └─ 大列表/DOM 过多   → 虚拟列表、memo、事件委托
+
+  CLS (累积布局偏移，目标 ≤ 0.1)
+    ├─ 图片/广告无尺寸   → 显式 width/height、aspect-ratio
+    ├─ 字体切换(FOUT)    → font-display: optional/swap + 尺寸匹配
+    └─ 动态插入顶部内容  → 预留占位骨架、不要在内容上方异步插入</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>实验室数据 vs 现场数据</h4><p>Lighthouse 是受控实验室数据，便于对比；RUM（真实用户监控）反映真实设备与网络分布。架构决策以 RUM P75 为准，实验室用于复现与回归。</p></div>
+  <div class="mini"><h4>看 P75 / P95，不看平均</h4><p>平均值会掩盖长尾。Core Web Vitals 用 P75 达标判定；重点用户场景看 P95，避免「大部分人快、少数人卡死」。</p></div>
+  <div class="mini"><h4>关键路径优先</h4><p>先优化阻塞首屏与主线程的部分，再优化非关键资源。把 90% 时间花在真正的 10% 瓶颈上。</p></div>
+  <div class="mini"><h4>性能是架构约束</h4><p>预算前置到 CI 与设计阶段（选框架、定分包、定图片策略），比上线后「冲刺优化」成本低一个量级。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.1 用 PerformanceObserver 采集真实指标</h3>
+<pre><code>// 采集 LCP 与 INP（简化示意，生产可接入 web-vitals 库或 RUM SDK）
+new PerformanceObserver((list) =&gt; {
+  const entries = list.getEntries();
+  const lcp = entries[entries.length - 1];
+  report('LCP', Math.round(lcp.startTime), { element: lcp.element?.tagName });
+}).observe({ type: 'largest-contentful-paint', buffered: true });
+
+new PerformanceObserver((list) =&gt; {
+  for (const e of list.getEntries()) {
+    if (e.duration &gt; 200) report('slow-interaction', Math.round(e.duration), { name: e.name });
+  }
+}).observe({ type: 'event', buffered: true, durationThreshold: 50 });
+
+// CLS：累加非近期用户输入导致的布局偏移
+let cls = 0;
+new PerformanceObserver((list) =&gt; {
+  for (const e of list.getEntries()) if (!e.hadRecentInput) cls += e.value;
+  reportOnPageHide('CLS', cls);
+}).observe({ type: 'layout-shift', buffered: true });</code></pre>
+<table>
+  <tr><th>指标</th><th>达标线 (P75)</th><th>采集要点</th></tr>
+  <tr><td>LCP</td><td>≤ 2.5s</td><td>取最后一条 largest-contentful-paint，记录关联元素便于归因</td></tr>
+  <tr><td>INP</td><td>≤ 200ms</td><td>观察最长交互的 event 条目，关注 &gt;200ms 的慢交互</td></tr>
+  <tr><td>CLS</td><td>≤ 0.1</td><td>排除用户输入后 500ms 内的偏移（hadRecentInput）</td></tr>
+  <tr><td>TTFB / FCP</td><td>辅助诊断</td><td>区分服务端慢还是前端渲染慢</td></tr>
+</table>
+
+<h3>3.2 把长任务切碎，给交互让路</h3>
+<pre><code>// 反例：一次处理 5000 条记录，主线程卡死 300ms，INP 爆表
+function processAll(items) { return items.map(heavyTransform); }
+
+// 正例：分批 + 让出主线程，让浏览器有机会响应用户输入与渲染
+async function processChunked(items, chunk = 200) {
+  const out = [];
+  for (let i = 0; i &lt; items.length; i += chunk) {
+    for (let j = i; j &lt; Math.min(i + chunk, items.length); j++) out.push(heavyTransform(items[j]));
+    await new Promise(r =&gt; setTimeout(r, 0));   // 或用 scheduler.yield()（支持时）
+  }
+  return out;
+}
+// 纯计算密集型（如图像处理/排序）更适合放 Web Worker，彻底不占主线程</code></pre>
+<table>
+  <tr><th>手段</th><th>适用</th><th>代价</th></tr>
+  <tr><td>分批 yield</td><td>遍历/转换等可中断任务</td><td>总耗时略增，换来交互流畅</td></tr>
+  <tr><td>Web Worker</td><td>纯 CPU 密集计算</td><td>不能直接操作 DOM，通信需结构化克隆</td></tr>
+  <tr><td>虚拟列表</td><td>超长列表 DOM 过多</td><td>实现复杂度与滚动定位处理</td></tr>
+  <tr><td>减少重渲染</td><td>React/Vue 交互卡顿</td><td>需 Profiler 定位，避免盲目 memo</td></tr>
+</table>
+
+<h3>3.3 性能预算与 CI 门禁</h3>
+<pre><code>// budget.json（Lighthouse CI 或自定义脚本）
+{
+  "resourceSizes": [
+    { "resourceType": "script", "budget": 200 },    // KB (gzip)
+    { "resourceType": "total",  "budget": 800 }
+  ],
+  "timings": [
+    { "metric": "largest-contentful-paint", "budget": 2500 },
+    { "metric": "interactive", "budget": 3800 }
+  ]
+}
+// CI：构建后对预览环境跑 Lighthouse，超预算则失败；线上用 RUM 看 P75 趋势并设告警</code></pre>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：图片压得很小，LCP 仍 4 秒</h4>
+  <p><span class="stage">现象</span>团队压缩图片后 LCP 几乎没变。</p>
+  <p><span class="stage">原因</span>Waterfall 显示 LCP 元素是首屏标题，但它要等 2.6MB 入口 JS 下载解析执行后才由客户端渲染出来（CSR），且首屏接口在 JS 执行后才发出，形成串行瀑布。</p>
+  <p><span class="stage">修复</span>把首屏静态内容 SSR/SSG 或骨架 HTML 直出，让 LCP 元素不依赖大 JS；入口分包降体积；首屏接口提前发起（preload/SSR 取数）。优化关键路径而非非关键的图片。</p>
+</div>
+<div class="debug">
+  <h4>现场二：点击筛选按钮半秒才有反应</h4>
+  <p><span class="stage">现象</span>INP 指标差，用户觉得「卡」。</p>
+  <p><span class="stage">原因</span>点击回调里同步对 5000 条数据做排序与格式化并一次性 setState，产生 300ms 长任务，浏览器无法在 200ms 内给出下一帧反馈。</p>
+  <p><span class="stage">修复</span>先立即给出点击态/loading 反馈；把大计算分批 yield 或移到 Web Worker；对海量列表分页/虚拟化，避免一次处理全量；用 Profiler 验证长任务降到 50ms 以内。</p>
+</div>
+<div class="debug">
+  <h4>现场三：页面加载时内容往下跳</h4>
+  <p><span class="stage">现象</span>CLS 0.28，用户点按钮时因内容位移点错。</p>
+  <p><span class="stage">原因</span>首屏图片未设尺寸、异步广告位顶部插入、字体加载后字形变宽。</p>
+  <p><span class="stage">修复</span>所有图片/视频给 <code>width/height</code> 或 <code>aspect-ratio</code>；为异步内容预留固定高度骨架；字体用 <code>font-display: optional</code> 并匹配回退字体度量；避免在已有内容上方动态插入元素。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">LCP</span></td><td>「首屏慢」无法量化</td><td>加载体验</td><td>以为压缩图片一定能降 LCP；瓶颈常在 JS 与瀑布</td></tr>
+<tr><td><span class="term">INP</span></td><td>交互卡顿无指标</td><td>交互体验</td><td>用 FID 代替（FID 只看首次输入，INP 覆盖全会话）</td></tr>
+<tr><td><span class="term">CLS</span></td><td>页面跳动、误点</td><td>视觉稳定性</td><td>以为只和图片有关，忽略字体与动态插入</td></tr>
+<tr><td><span class="term">长任务</span></td><td>主线程被占，输入无响应</td><td>INP 诊断</td><td>以为「异步」就不会阻塞主线程</td></tr>
+<tr><td><span class="term">RUM</span></td><td>只看实验室数据，忽略真实设备</td><td>线上性能监控</td><td>用办公室 MacBook 的数据代表全部用户</td></tr>
+<tr><td><span class="term">性能预算</span></td><td>优化后回退无人发现</td><td>CI 与研发规范</td><td>只写文档不设门禁</td></tr>
+<tr><td><span class="term">P75 / P95</span></td><td>平均值掩盖长尾</td><td>指标评估</td><td>用平均值汇报性能</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：把性能做成体系</h2>
+<ul>
+  <li><strong>分层优化</strong>：网络层（CDN、HTTP/2/3、缓存、压缩）→ 加载层（分包、SSR、资源提示）→ 渲染层（重排控制、虚拟列表）→ 交互层（长任务拆分、状态最小化）。按 Waterfall 与 Profiler 证据选层，不跳层瞎试。</li>
+  <li><strong>设备与网络分档</strong>：为低端设备与弱网提供降级（少动画、低分辨率图、懒加载、关闭非核心模块），并用 RUM 分档看指标，而不是只优化 flagship 机型。</li>
+  <li><strong>预算与门禁</strong>：体积预算进 CI，核心指标进线上告警与发布回滚条件；每次大版本评审附「性能影响评估」。</li>
+  <li><strong>反模式</strong>：没有测量就优化；只盯首屏不看交互；把性能当上线前一次冲刺；引入巨型依赖不评估体积；用平均响应时间汇报。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜归因</strong><p>LCP 3.9s、INP 320ms、CLS 0.22，请分别给出最可能的 2 个原因与对应验证工具。</p></div>
+<div class="answer"><strong>参考答案：</strong>LCP：入口 JS 过大阻塞首屏渲染、关键请求串行瀑布 → 用 Network Waterfall + Lighthouse 定位；INP：长任务、强制同步布局/大列表重渲染 → 用 Performance 面板看 Long Tasks 与 Profiler；CLS：图片无尺寸、字体切换、顶部动态插入 → 用 Layout Shift Regions 与 Performance 的 layout-shift 条目定位。先测后改，逐项消除。</div>
+<div class="exercise"><strong>题 2｜预算</strong><p>如何防止「这版优化好了，下个迭代又退回」？</p></div>
+<div class="answer"><strong>参考答案：</strong>建立三层防线：① CI 体积与 Lighthouse 预算门禁，超限阻断合并；② 预览环境自动跑核心路径性能回归；③ 线上 RUM 监控 LCP/INP/CLS 的 P75 趋势，恶化触发告警并关联发布版本，必要时回滚。预算值写进仓库配置并随业务目标评审调整，而非口头约定。</div>
+<div class="exercise"><strong>题 3｜长任务</strong><p>一个同步排序 8000 条记录的函数让点击后 300ms 无响应，有哪些解法？各适用什么情况？</p></div>
+<div class="answer"><strong>参考答案：</strong>① 若数据本就不需要全量展示，分页/服务端排序/虚拟列表从源头减少处理量（最优）；② 可中断的遍历用分批 + <code>setTimeout(0)</code>/<code>scheduler.yield()</code> 让出主线程，保持交互响应；③ 纯计算密集且无需频繁操作 DOM 的放 Web Worker；④ 先给即时视觉反馈（loading/点击态）降低感知延迟。选择顺序通常是「减少工作量 &gt; 分批让路 &gt; Worker &gt; 感知优化」。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>LCP / INP / CLS 分别衡量什么？为什么用 P75 而不是平均值？</li>
+  <li>实验室数据（Lighthouse）与现场数据（RUM）各自适合什么用途？</li>
+  <li>为什么「压缩图片」有时对 LCP 几乎没用？关键路径指什么？</li>
+  <li>长任务如何影响 INP？分批 yield 与 Web Worker 各适用什么场景？</li>
+  <li>性能预算应放在流程的哪个环节？如何防止优化回退？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>性能之外，实时与流式交互是当下最容易踩坑的场景：<a href="./09-流式交互与实时前端.html">09 流式交互与实时前端</a>；如何观测线上性能见 <a href="./11-前端可观测性与错误追踪.html">11 前端可观测性与错误追踪</a>。也可回 <a href="./00-前端架构师技能地图.html">技能地图</a>。</p>
+
+<footer>前端架构师学习手册 · 08/13 · 前端性能优化与 Core Web Vitals</footer>
+</div>
+</body>
+</html>

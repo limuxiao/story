@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>13 · 微前端、组件库与前端架构设计｜前端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">FRONTEND ARCHITECT · 13</span>
+  <h1>微前端、组件库与前端架构设计</h1>
+  <p class="lead">5 个团队共用一个巨无霸前端仓库，发版互相排队、一次构建 20 分钟；有人提议「上微前端解决一切」，结果拆出 5 个技术栈各异、样式互相打架、登录态不同步、包体积翻倍的「分布式单体」。另一边，组件库建了 300 个组件却没人用，因为 API 不一致、文档过期、改一处怕影响别人。这一章讲清<strong>什么时候该拆、怎么拆、组件库与设计系统怎么治理、架构决策怎么写</strong>——把前 12 项能力组织成可演进的前端架构。</p>
+  <div class="pills">
+    <span class="pill pi">前置：04/05 框架 · 06 状态 · 07 工程化 · 后端 25 软技能</span>
+    <span class="pill pg">产出：能做边界划分、技术选型与 ADR</span>
+    <span class="pill pa">关键词：模块化单体 · 微前端 · Module Federation · 设计系统 · ADR</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>「上微前端」解决不了组织问题</h4>
+  <p>一家公司有交易、营销、运营三个前端团队，共用一个 Vue 仓库。矛盾是：发版窗口互相阻塞、一个人改公共样式影响全站、技术栈升级无法分步。架构师拍板「拆微前端」，三个月后：三个子应用各自打包了 Vue、登录态靠 cookie 勉强同步、公共组件复制到三份、路由切换白屏 1 秒、排查一个问题要开三个仓库——复杂度从「代码耦合」变成了「运行时与运维耦合」，交付速度反而更慢。</p>
+  <p>微前端不是目的，是<strong>当「独立交付/技术栈异构/团队自治」的收益大于「运行时隔离与治理成本」时的手段</strong>。能不能先用模块化单体 + 清晰边界解决，是每个架构师必须先回答的问题。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>在模块化单体、Monorepo 多应用、微前端之间按组织与业务约束做选择。</li>
+  <li>理解微前端的隔离机制（JS 沙箱、样式隔离、路由、共享依赖、通信）与真实代价。</li>
+  <li>设计组件库与设计系统的分层、API 规范、版本与治理模式。</li>
+  <li>用 ADR、架构评审与演进路线推动跨团队落地，避免「为架构而架构」。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：先划「变化边界」，再决定「是否物理拆分」</h2>
+<div class="model">
+  <p>把前端架构想成<strong>城市规划</strong>：先定「哪块地归谁管、道路与管线怎么接」，再决定「是一栋楼里分楼层（模块化单体），还是分成几栋独立建筑（微前端）」。拆分的前提是边界已经清晰：数据所有权、路由所有权、组件归属、契约都明确。边界没清就物理拆分，只会把「接口不清」变成「跨应用扯皮」。</p>
+  <pre>前端架构演进路径（逐级加复杂，不跳级）
+
+  阶段 1 · 模块化单体（Monorepo 应用）
+    单一构建产物，按 domain 分包 + 依赖规则 + 路由懒加载
+    → 解决大多数中小团队的边界与复用问题
+                    │ 出现「独立发布节奏 / 独立扩缩容 / 技术栈异构」硬需求
+                    ▼
+  阶段 2 · Monorepo 多应用（多产物，共享 packages）
+    apps/admin、apps/portal 独立构建部署，共享 packages/ui、api-client
+    → 独立交付，构建缓存，契约统一，无运行时隔离成本
+                    │ 出现「多团队需在同一页面内独立交付各自区域」等强需求
+                    ▼
+  阶段 3 · 微前端（运行时组合）
+    主应用(基座) + 子应用，Module Federation / qiankun / 原生 Web Components
+    → 独立部署与运行隔离，但引入沙箱、样式、共享依赖、登录态与观测复杂度
+
+  横切：设计系统(Design Tokens + 组件库)贯穿所有阶段，是复用的地基。</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>微前端的四种典型成本</h4><p>① 运行时隔离（JS 沙箱、样式隔离）；② 共享依赖去重（Vue/React 单实例）；③ 跨应用通信与登录态；④ 构建、部署、观测与排障复杂度。收益必须明显大于这些成本。</p></div>
+  <div class="mini"><h4>组件库 ≠ 设计系统</h4><p>组件库是可复用 UI 组件集合；设计系统 = 设计令牌 + 组件 + 使用规范 + 设计工具协作 + 治理流程。后者才是「一致性」的完整答案。</p></div>
+  <div class="mini"><h4>康威定律同样适用前端</h4><p>前端架构会趋向团队沟通结构。想让边界清晰，就要让「代码所有权 + 发布权 + 评审责任」与团队对齐，而不是只画模块图。</p></div>
+  <div class="mini"><h4>渐进式演进，不搞大爆炸</h4><p>先模块化、再按需抽应用、最后才考虑微前端；每一步都可回滚、有指标验证，别停业务重写半年。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.1 模块化单体的依赖规则（用工具守边界）</h3>
+<pre><code>// eslint.config.js 片段：用 import 规则守住分层，防止跨层乱引用
+{
+  rules: {
+    'no-restricted-imports': ['error', {
+      patterns: [{
+        group: ['**/views/**', '**/pages/**'],
+        message: '业务组件/工具不得反向依赖页面',
+      }],
+    }],
+  },
+}
+// 或用 dependency-cruiser 定义依赖图规则：
+// api ← composables ← components/business ← components/ui
+// views 可依赖上层任意；禁止反向与循环依赖；CI 中校验违规即失败</code></pre>
+<table>
+  <tr><th>分层</th><th>可依赖</th><th>禁止</th></tr>
+  <tr><td>ui 基础组件</td><td>令牌、类型</td><td>业务组件、api、状态层</td></tr>
+  <tr><td>business 业务组件</td><td>ui、领域类型</td><td>api、views、全局 store</td></tr>
+  <tr><td>composables</td><td>api、状态层、类型</td><td>组件、views</td></tr>
+  <tr><td>views 页面</td><td>以上全部</td><td>被下层反向依赖</td></tr>
+</table>
+
+<h3>3.2 设计系统的分层与组件 API 规范</h3>
+<pre><code>设计系统 = 三层
+  1. 设计令牌层（见 03）：color/space/radius/font/z，设计与代码同源
+  2. 基础组件层（Button/Input/Modal/Table）：受控、可访问、主题令牌化
+  3. 业务模式层（筛选栏、表单布局、状态标签）：组合基础组件，带业务约定
+
+组件 API 规范（降低使用成本、减少破坏性变更）：
+  - Props 表达「是什么/什么状态」，少暴露内部实现开关
+  - 受控优先：value + onChange，必要时提供非受控默认值
+  - 组合优于大而全：提供插槽/children，而非几十个布尔 props
+  - 语义化命名与 TS 类型，破坏性变更走 major 版本 + 迁移指南 + codemod
+  - 每个组件配：用法示例、可访问性说明、Do/Don't、变更日志</code></pre>
+
+<h3>3.3 微前端选型与共享依赖（仅在确有必要）</h3>
+<pre><code>// Module Federation 示意（host 与 remote 共享单实例框架，避免多份 React/Vue）
+// host webpack/vite config
+federation({
+  name: 'host',
+  remotes: { orders: 'orders@/assets/remoteEntry.js' },
+  shared: { react: { singleton: true, requiredVersion: '^18' },
+            'react-dom': { singleton: true, requiredVersion: '^18' } },
+});
+// 主应用负责：路由注册、登录态与鉴权、全局错误与监控、设计令牌注入
+// 子应用负责：自身业务域页面，独立构建部署，暴露挂载/卸载生命周期</code></pre>
+<table>
+  <tr><th>微前端维度</th><th>要解决的问题</th><th>常见坑</th></tr>
+  <tr><td>JS 沙箱</td><td>子应用全局变量/事件不互相污染</td><td>沙箱不彻底，polyfill 与第三方库仍泄漏</td></tr>
+  <tr><td>样式隔离</td><td>CSS 不互相覆盖</td><td>CSS Modules/Shadow DOM 与全局主题令牌的兼容</td></tr>
+  <tr><td>共享依赖</td><td>框架单实例、体积不翻倍</td><td>版本不一致导致 singleton 警告或运行时错乱</td></tr>
+  <tr><td>路由与登录态</td><td>切换平滑、认证统一</td><td>子应用刷新 404、会话不同步、缓存串号</td></tr>
+  <tr><td>观测与错误</td><td>统一 traceId 与错误归因</td><td>各子应用 SDK 版本与 release 不一致</td></tr>
+</table>
+
+<h3>3.4 架构决策记录（ADR）</h3>
+<pre><code># ADR-0003：订单后台采用模块化单体，暂不引入微前端
+
+- 状态：已接受（2026-03-20）  Owner：前端架构组
+- 相关方：交易/营销/运营前端团队、SRE
+
+## 背景
+三个团队共用单一 Vue 仓库，发版互相阻塞，但业务边界尚在变化，
+团队均使用 Vue3 + 同一套构建链，暂无技术栈异构需求。
+
+## 决策
+采用 Monorepo 模块化单体 + 依赖规则 + 路由懒加载，按 domain 分包；
+发布按应用拆分产物（apps/admin、apps/portal），共享 packages/ui 与 api-client。
+
+## 备选方案
+A. 立即微前端：可独立部署，但引入沙箱/样式/共享依赖/观测成本，且边界未稳，
+   迁移与运维成本高（不选）。
+B. 模块化单体 + 多应用（选择）：成本可控，先解决边界与独立交付。
+C. 维持现状：发版阻塞与样式污染持续（不选）。
+
+## 后果与复审条件
+正面：统一构建缓存、类型与组件契约一致、无运行时隔离成本。
+负面：仍需团队遵守依赖规则（用 CI 校验）。
+复审触发：某模块需独立扩缩容/技术栈异构，或团队数超过 8 且发版阻塞持续 > 每月 5 天。</code></pre>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：为「独立交付」上微前端，结果更慢</h4>
+  <p><span class="stage">现象</span>拆成 3 个子应用后，发版没变快，还多了联调、样式冲突与白屏。</p>
+  <p><span class="stage">原因</span>边界未清就物理拆分，三个子应用各自打包框架、共享组件复制三份、登录态与路由切换处理不当，复杂度从编译期转移到运行时。</p>
+  <p><span class="stage">修复</span>退回 Monorepo 多应用 + 共享 packages，用依赖规则与路由懒加载先解决边界；只有当「独立部署/异构技术栈/同页独立交付」成为硬需求且边界稳定时，再以基座 + Module Federation 渐进拆分，并统一设计令牌、共享依赖与观测。</p>
+</div>
+<div class="debug">
+  <h4>现场二：组件库建了却没人用</h4>
+  <p><span class="stage">现象</span>组件库 300 个组件，业务团队仍各写各的。</p>
+  <p><span class="stage">原因</span>API 设计不一致、文档过期、bug 修复慢、版本升级破坏性变更多，业务团队「用它的成本比自己写还高」。</p>
+  <p><span class="stage">修复</span>把组件库当「内部产品」运营：明确 Owner 与 SLA、精简高频组件优先、完善示例与可访问性说明、语义化版本 + 迁移指南 + codemod、建立反馈与贡献流程、用使用率和 issue 响应衡量健康度，而非组件数量。</p>
+</div>
+<div class="debug">
+  <h4>现场三：技术选型「谁声音大听谁的」</h4>
+  <p><span class="stage">现象</span>先选 A 框架，半年后换 B，再过半年又想回 A，团队疲于重写。</p>
+  <p><span class="stage">原因</span>没有 ADR 记录当初取舍与约束，人员流动后反复争论；选型只看流行度不看团队能力、生态与迁移成本。</p>
+  <p><span class="stage">修复</span>关键选型必须写 ADR：背景约束、备选方案、代价、复审条件；决策前做小范围原型验证而非凭感觉；明确「可逆/不可逆」决策的评审强度，并把设计令牌、API 契约、组件边界等做成可迁移资产，降低未来切换成本。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">模块化单体</span></td><td>要么全乱、要么过早拆微服务/微前端</td><td>多数团队的默认起点</td><td>以为单体就等于「没有架构」</td></tr>
+<tr><td><span class="term">微前端</span></td><td>多团队独立交付受阻时无手段</td><td>强独立部署/异构/同页自治</td><td>当成解决一切耦合的银弹</td></tr>
+<tr><td><span class="term">Module Federation</span></td><td>运行时共享依赖困难、体积翻倍</td><td>需运行时组合与共享单实例</td><td>配好 shared 就不用管版本治理</td></tr>
+<tr><td><span class="term">JS 沙箱 / 样式隔离</span></td><td>子应用互相污染全局与样式</td><td>微前端运行时</td><td>以为一层隔离就万无一失</td></tr>
+<tr><td><span class="term">设计系统</span></td><td>视觉与交互不一致、重复造轮子</td><td>多页面/多团队</td><td>等于「一个组件库」</td></tr>
+<tr><td><span class="term">ADR</span></td><td>决策反复争论、原因失传</td><td>选型、边界、不可逆变更</td><td>写成几十页没人看</td></tr>
+<tr><td><span class="term">康威定律</span></td><td>架构与团队结构对抗，边界腐化</td><td>组织与架构协同设计</td><td>当成宿命而非可主动设计</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：演进路线与治理</h2>
+<ul>
+  <li><strong>默认选择顺序</strong>：模块化单体 → Monorepo 多应用 → 微前端，逐级加复杂度，每级都有明确的触发条件（独立发布、异构技术栈、独立扩缩容、同页独立交付），而不是按流行度选。</li>
+  <li><strong>边界与所有权</strong>：按业务域与团队所有权划边界，配依赖规则、表/接口所有权、评审责任；跨边界只用公开 API/契约/事件（呼应后端 21 DDD 与 25 软技能）。</li>
+  <li><strong>设计系统治理</strong>：令牌单一来源、组件语义化版本、文档与示例、Owner 与 SLA、贡献与反馈机制，把组件库当产品运营。</li>
+  <li><strong>度量架构健康</strong>：变更前置时间、发布频率、构建时长、组件复用率、跨模块缺陷占比、依赖违规数、on-call 负担；用数据判断演进是否真的改善了交付。</li>
+  <li><strong>反模式</strong>：为简历上「微前端经验」而拆；边界未清就物理拆分；组件库追数量不追采纳；选型靠拍板不留 ADR；只建平台不建规范与团队能力。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜选型</strong><p>3 个团队共用一个 Vue3 后台，发版常排队，但技术栈统一、业务边界仍在变、无独立扩缩容需求。该不该上微前端？给出方案与复审条件。</p></div>
+<div class="answer"><strong>参考答案：</strong>暂不上微前端。采用 Monorepo 模块化单体 + 多应用产物：按 domain 分包与依赖规则（CI 校验）、路由懒加载、独立构建缓存，共享 packages/ui 与 api-client；发版排队用「按应用拆分部署 + CI 增量构建」缓解。写 ADR 记录取舍。复审触发：某域需独立扩缩容或技术栈异构、团队数显著增加且发版阻塞持续超出阈值、出现「同一页面内多团队独立交付」的硬需求，届时再以基座 + Module Federation 渐进拆出一个子应用试点。</div>
+<div class="exercise"><strong>题 2｜设计系统</strong><p>组件库采纳率低，业务团队宁愿自己写。作为架构师如何诊断与改进？</p></div>
+<div class="answer"><strong>参考答案：</strong>先访谈业务团队找真实阻力（API 难用、文档不全、bug 修得慢、版本升级破坏性、可访问性/主题不满足）。改进：聚焦高频组件做深做稳而非堆数量；统一 Props 规范与 TS 类型、受控优先、组合优于布尔开关；按语义令牌支持主题；配套示例、Do/Don't、变更日志与 codemod；明确 Owner 与响应 SLA、开放贡献流程；用采纳率、issue 响应时长、复用带来的代码减少量衡量，而非组件总数。</div>
+<div class="exercise"><strong>题 3｜微前端治理</strong><p>若确需上微前端，列出必须提前统一的 6 项基础设施与规范。</p></div>
+<div class="answer"><strong>参考答案：</strong>① 统一设计令牌与基础组件，保证视觉一致；② 共享依赖单实例策略（singleton 版本契约）；③ 统一登录态与鉴权（会话/刷新、401 处理）；④ 统一路由注册与子应用生命周期（挂载/卸载、404、刷新）；⑤ 统一错误追踪、RUM 与 traceId（release 归因到子应用）；⑥ 统一 CI/CD、灰度回滚与独立部署规范。再加 JS 沙箱与样式隔离策略、跨应用通信契约。缺任一项，拆分后都会变成线上事故与跨团队扯皮。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>模块化单体、Monorepo 多应用、微前端各自的适用条件与代价是什么？</li>
+  <li>为什么「边界未清就上微前端」会把耦合从编译期变成运行时？</li>
+  <li>组件库与设计系统的区别是什么？如何提升组件库采纳率？</li>
+  <li>微前端为什么必须统一共享依赖、登录态、路由与观测？</li>
+  <li>一份有用的 ADR 应包含哪些内容？如何用康威定律主动设计团队与架构边界？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>前端架构师的 13 本手册到此闭环。建议结合 <code>../后端架构师/25-架构师软技能与技术领导力.html</code> 的 ADR、评审与技术债治理，以及 <code>../智能体架构师/</code> 的流式问答前端实践，在真实项目里完成一次「需求 → 架构 → 交付 → 观测 → 复盘」的完整循环。也可回 <a href="./00-前端架构师技能地图.html">技能地图</a> 或 <a href="../00-全栈学习总导航.html">总导航</a>。</p>
+
+<footer>前端架构师学习手册 · 13/13 · 微前端、组件库与前端架构设计</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>23 · 数据工程与实时计算｜后端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">BACKEND ARCHITECT · 23</span>
+  <h1>数据工程与实时计算</h1>
+  <p class="lead">老板要看“今天截至现在的实时 GMV”，财务第二天要对账，风控要识别异常交易，运营要按渠道看转化。第一版方案是写个定时任务每 5 分钟查一次订单库，结果大促时报表把核心交易库拖慢；第二个版本用 Kafka + Flink 算实时大屏，上线后一次作业重启让 GMV 翻倍，运营拿着错误数字开了半天会。数据工程不是“把数据搬来搬去”，而是<strong>把业务事实可靠地组织成分层数据，明确口径、延迟、重复与回刷的代价</strong>。</p>
+  <div class="pills">
+    <span class="pill pi">前置：05 数据库 / 08 消息队列 / 22 Elasticsearch</span>
+    <span class="pill pg">产出：能设计批流数据链路、口径、数据质量与回刷</span>
+    <span class="pill pa">关键词：OLTP/OLAP · 数仓分层 · CDC · Flink · 水位线 · Exactly-Once</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a>
+    <a href="#model">心智模型</a>
+    <a href="#walk">从零跑通</a>
+    <a href="#debug">失败现场</a>
+    <a href="#terms">名词对照</a>
+    <a href="#architect">架构师视角</a>
+    <a href="#exercise">练习</a>
+    <a href="#check">自检</a>
+    <a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>为什么“实时大屏”上线一周就被下线</h4>
+  <p>运营提需求：“大屏每 5 秒刷新今天的 GMV 和订单量，按渠道拆分。”团队最初用 MySQL 从库 + 每 5 秒聚合查询，数据量 5000 万行时查询要 20 秒，大屏卡顿，从库延迟也影响其他报表。随后架构师拍板上 Kafka + Flink：订单服务发 <code>order_created</code> 消息，Flink 做 1 分钟滚动窗口聚合写入 MySQL，BI 读取。</p>
+  <p>上线后连续出现三个问题：① 订单支付状态会变化（创建→支付→退款），第一版只按 <code>order_created</code> 金额算 GMV，导致未支付和已退款订单都被算进收入，口径和财务对不上；② Flink 作业因节点重启从 checkpoint 恢复，下游 MySQL 采用普通 INSERT，窗口结果重复写入，大屏 GMV 短时间翻倍，而且重启期间重复消费的事件没做去重；③ 运营发现某渠道数据少了，开发手动改了一条 MySQL 记录，但 Flink 的下一个窗口又把旧聚合覆盖回来，数据反复跳变。</p>
+  <p>根因不是 Flink 不会用，而是缺少<strong>数据架构</strong>：没有区分交易库（OLTP）与分析库（OLAP）；没有明确事实、维度、口径与事件时间；没有把去重、幂等写入与回刷当成一等公民；没有数据质量和对账。架构师需要能画出一条从业务事件到报表的完整链路，并说清楚每个环节的延迟、准确性和重放成本。</p>
+</div>
+<div class="card">
+  <h4>学完这一章，你能做到什么</h4>
+  <ul>
+    <li>区分 OLTP、OLAP、批处理、流处理与数据湖/湖仓，按业务延迟与成本选择架构。</li>
+    <li>设计 ODS→DWD→DWS→ADS 分层与统一口径，处理 CDC、去重、维表关联与乱序/迟到数据。</li>
+    <li>理解 Flink 的事件时间、Watermark、窗口、状态、Checkpoint 与端到端幂等/容错，不被“Exactly-Once”营销词误导。</li>
+    <li>设计数据质量校验、对账、回刷（Backfill）与成本/容量估算，知道什么时候只用批处理就够。</li>
+  </ul>
+</div>
+
+<h2 id="model">二、心智模型：数据链路是一条有「口径」的水系</h2>
+<div class="model">
+  <p>把数据系统想成城市供水：<strong>业务库是水源，CDC 是取水口，Kafka 是输水主管道，Flink 是实时净化厂，数仓分层是沉淀池与配水站，报表/大屏/风控是不同小区的出水口</strong>。如果直接从水源接一根管子给所有小区，水源会被各种查询抽干；如果净化标准不统一，不同小区拿到的水质（口径）就不一样。数据工程要做的是：统一取水、分层净化、按需配送、可追溯来源，并允许在下游发现污染时按批次回洗（回刷）。</p>
+  <p>另一个关键区分是两张时间线：<strong>事件时间（Event Time）</strong>是业务真正发生的时间（订单支付成功的那一刻）；<strong>处理时间（Processing Time）</strong>是计算引擎看到这条数据的时间。由于网络延迟、客户端离线补传、MQ 堆积，两者会错位。流计算必须选择：按事件时间窗口聚合（结果可能因迟到数据修正，需要 Watermark 容忍乱序），还是按处理时间（简单但口径会漂移：跨零点的订单算到处理日）。<strong>GMV 按自然日统计，必须按事件时间；运维监控“最近 1 分钟处理量”可以用处理时间。</strong></p>
+  <pre>电商数据平台参考架构（批流分层，各司其职）
+
+  交易库 MySQL（OLTP，强事务、行存、按主键/索引点查，不适合全表聚合）
+      │ binlog CDC（Debezium）或业务 Outbox → Kafka
+      ▼
+  Kafka：order-events（key = order_id，按分区有序，保留 3~7 天可重放）
+      │                                   │
+      │ 实时链路                          │ 离线/准实时链路（同源，避免双份口径）
+      ▼                                   ▼
+  Flink 实时作业                      批处理 / 微批（Spark/Flink/数仓 SQL）
+   · 去重（order_id + version）        · 每日全量/增量抽取 ODS
+   · 关联维表（用户/商品/渠道）          · 清洗、去重、维度退化
+   · 事件时间窗口 + Watermark            · 复杂关联、历史快照、回刷
+   · 幂等 upsert 到 OLAP/服务库          │
+      │                                   ▼
+      ▼                          数仓分层（存于数据湖/OLAP）
+  OLAP/ADS（Doris/ClickHouse）   ODS 原始事件 → DWD 明细事实 → DWS 汇总 → ADS 应用表
+      │                                   │
+      ├──▶ 实时大屏（分钟级）              ├──▶ 日报/财务报表（天级，与财务对账）
+      ├──▶ 风控特征（秒级）                └──▶ 经营分析/用户画像（历史回刷）
+      └──▶ 运营告警
+
+  横切：数据质量（完整性/唯一性/及时性/一致性）· 对账 · 血缘 · Schema 兼容 · 权限与脱敏</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>OLTP vs OLAP</h4><p>OLTP 面向交易：行存储、少量行读写、强事务、高并发点查；OLAP 面向分析：列存储、大批量扫描与聚合、压缩比高、少更新多追加。不要拿交易库当报表库，也不要拿 OLAP 做扣库存。</p></div>
+  <div class="mini"><h4>事实表与维度表</h4><p>事实是“发生了什么”（订单支付事件、金额、渠道、时间）；维度是“描述谁/什么”（用户、商品、渠道、活动）。事实表存 ID 与度量，分析时按口径关联维度；缓慢变化维（用户等级变更）要保留历史快照，否则昨日报表会被今天的等级改写。</p></div>
+  <div class="mini"><h4>Exactly-Once 的真实含义</h4><p>端到端“恰好一次”是指故障恢复后，<strong>状态与输出结果等价于每条事件处理一次</strong>，不是网络上只传一次。它依赖可重放源 + Checkpoint + 事务/幂等 Sink；上游业务重复发事件仍需要按业务键去重。</p></div>
+  <div class="mini"><h4>先问口径，再问技术</h4><p>GMV 是否含未支付？退款是冲减当天还是原订单日？渠道按下单渠道还是支付渠道？跨天订单算哪天？这些口径不写清楚，Flink 用得再熟也会和财务对不上。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<p>下面以实时 GMV 与离线 DWD 为例，从事件设计 → 去重 → Flink SQL 窗口聚合 → 幂等写入 → 数仓分层与回刷 → 数据质量，给出一条可落地的链路。示例使用 Flink SQL（1.17+ 语法，具体连接器参数按环境调整）。</p>
+
+<h3>3.1 先定事实与口径：订单事件怎么发</h3>
+<table>
+  <tr><th>字段</th><th>示例</th><th>说明</th></tr>
+  <tr><td><code>event_id</code></td><td>evt_01HZX...</td><td>事件唯一 ID，用于去重与回溯</td></tr>
+  <tr><td><code>order_id</code></td><td>202603220001</td><td>业务主键；Kafka 分区 key 用它，保证同一订单事件有序</td></tr>
+  <tr><td><code>event_type</code></td><td>ORDER_PAID / ORDER_REFUNDED / ORDER_CANCELLED</td><td>不是所有事件都算 GMV；不同事件对指标的影响不同</td></tr>
+  <tr><td><code>event_time</code></td><td>2026-03-22T12:00:05.123Z</td><td>业务发生时间（支付成功时间），不是发送时间；统一 UTC/带时区换算</td></tr>
+  <tr><td><code>version</code></td><td>17</td><td>同一订单状态版本号，单调递增；用于防旧事件覆盖新状态</td></tr>
+  <tr><td><code>amount</code> / <code>currency</code></td><td>199.00 / CNY</td><td>金额用 decimal/整数分，不用 double；退款为负向或独立类型，口径明确</td></tr>
+  <tr><td><code>channel</code> / <code>user_id</code> / <code>sku_id</code></td><td>APP_IOS / U123 / SKU9</td><td>维度 ID；渠道尽量存原始值，展示名通过维表关联</td></tr>
+</table>
+<p>事件应该由业务系统通过 <strong>Outbox</strong>（与业务写同一事务）或 CDC 捕获 binlog 产生，而不是业务代码“顺手发送”且无持久化（会丢）。消息格式用 Avro/Protobuf + Schema Registry 或带版本号的 JSON，保证新增字段向后兼容（先加可选字段，消费端忽略未知字段，禁止随意改字段类型/含义）。事件只追加，不修改历史消息；退款是新增一条 <code>ORDER_REFUNDED</code> 事件，而不是去改原来的支付事件。</p>
+
+<h3>3.2 Flink 实时聚合：事件时间、Watermark、窗口与幂等 Sink</h3>
+<pre><code>-- 1) Kafka 源表：按 order_id 分区，事件时间字段 event_time，允许 5 秒乱序
+CREATE TABLE order_events (
+  event_id     STRING,
+  order_id     STRING,
+  event_type   STRING,
+  event_time   TIMESTAMP(3),
+  amount       DECIMAL(10, 2),
+  channel      STRING,
+  version      INT,
+  WATERMARK FOR event_time AS event_time - INTERVAL '5' SECOND
+) WITH (
+  'connector' = 'kafka',
+  'topic' = 'order-events',
+  'properties.bootstrap.servers' = 'kafka:9092',
+  'properties.group.id' = 'gmv-realtime-v1',
+  'scan.startup.mode' = 'group-offsets',       -- 生产从 checkpoint/savepoint 恢复时由框架管理位点
+  'format' = 'json',
+  'json.fail-on-missing-field' = 'false'
+);
+
+-- 2) 关键：先去重并只保留每个订单的最新状态，避免重复/乱序事件算错
+CREATE VIEW order_latest AS
+SELECT order_id, event_type, event_time, amount, channel, version
+FROM (
+  SELECT *,
+         ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY version DESC, event_time DESC) AS rn
+  FROM order_events
+) WHERE rn = 1;
+
+-- 3) 1 分钟滚动窗口：按事件时间统计已支付金额与订单数
+CREATE TABLE ads_gmv_1m (
+  window_start TIMESTAMP(3),
+  window_end   TIMESTAMP(3),
+  channel      STRING,
+  gmv          DECIMAL(18, 2),
+  paid_orders  BIGINT,
+  PRIMARY KEY (window_start, channel) NOT ENFORCED
+) WITH (
+  'connector' = 'jdbc',
+  'url' = 'jdbc:mysql://olap-ads:3306/ads',
+  'table-name' = 'ads_gmv_1m',
+  'username' = 'flink_writer',
+  'password' = '${vault:flink/ads}',
+  'sink.buffer-flush.max-rows' = '500',
+  'sink.max-retries' = '3'
+);
+
+-- 4) 注意：WHERE 过滤要放在去重后，用最新状态判断；这里演示按支付事件聚合
+INSERT INTO ads_gmv_1m
+SELECT window_start, window_end, channel, SUM(amount), COUNT(*)
+FROM TABLE(
+  TUMBLE(TABLE order_latest, DESCRIPTOR(event_time), INTERVAL '1' MINUTE)
+)
+WHERE event_type = 'ORDER_PAID'
+GROUP BY window_start, window_end, channel;</code></pre>
+<table>
+  <tr><th>要点</th><th>为什么</th><th>做错会怎样</th></tr>
+  <tr><td>按 <code>order_id</code> 分区 + <code>ROW_NUMBER</code> 取最新 <code>version</code></td><td>同一订单可能产生多条事件且可能重投/乱序；按业务键收敛状态</td><td>用 COUNT(*) 统计事件数，重复事件导致订单数虚高；旧状态覆盖新状态</td></tr>
+  <tr><td><code>WATERMARK ... INTERVAL '5' SECOND</code></td><td>告诉引擎事件时间大致按序，最多容忍 5 秒乱序；Watermark 推进到窗口结束时间才触发计算</td><td>设 0 秒会因正常网络乱序丢数据/频繁触发；设太长导致结果延迟高、状态大</td></tr>
+  <tr><td>窗口表值函数 <code>TUMBLE</code></td><td>1 分钟滚动窗口写入 <code>ads_gmv_1m</code>，主键 <code>(window_start, channel)</code> 支持幂等 upsert</td><td>用普通 INSERT 追加表，作业重启重放会重复写同一窗口，造成 GMV 翻倍；需 unique 更新或事务 Sink</td></tr>
+  <tr><td>JDBC Sink + 主键 upsert</td><td>Flink 在 checkpoint 完成时提交输出；JDBC sink 以主键 upsert 实现至少一次写入下的结果幂等（需数据库支持 upsert，且 sink 配置与版本支持 exactly-once）</td><td>只保证“至少一次”写入但不幂等，故障恢复时结果重复；对账时无法自愈</td></tr>
+  <tr><td>口径：只统计 <code>ORDER_PAID</code></td><td>实时 GMV 只算已支付；退款单独指标并回冲</td><td>把创建未支付订单算入 GMV，和财务口径永远对不上</td></tr>
+</table>
+<p><strong>关于“Exactly-Once”</strong>：Flink 的 Checkpoint 保存算子状态与 Kafka 消费位点，故障恢复后从 checkpoint 重放，结果状态等价于处理一次；但端到端需要 Sink 配合：Kafka Sink 可开启事务性两阶段提交实现 exactly-once；JDBC/OLAP Sink 通常靠幂等 upsert（主键覆盖）达到等价效果；如果下游是只追加文件，则需要两阶段提交或幂等去重。上游业务仍可能重复发送同一事件，所以业务键去重（如上面的 <code>ROW_NUMBER</code>）不能省。生产还要设置 Checkpoint 间隔（如 10s~1min）、超时、并发、State Backend（RocksDB + 增量 checkpoint 到对象存储）与重启策略；低延迟作业要监控 Checkpoint 时长、失败次数、反压与消费 Lag。</p>
+
+<h3>3.3 数仓分层与批处理：ODS → DWD → DWS → ADS</h3>
+<pre>分层职责（越往下越贴近业务口径，越往上越贴近原始事实）
+
+  ADS（应用层）   ads_gmv_1m / ads_gmv_1d / ads_channel_conversion
+                  直接服务大屏、报表、接口；按查询场景建模，可冗余
+  DWS（汇总层）   dws_trade_order_1d（按日/渠道/类目汇总）
+                  轻度汇总、可复用指标，避免重复计算；保留粒度与口径
+  DWD（明细层）   dwd_order_paid_di / dwd_order_refund_di
+                  清洗、去重、标准化、维度退化；一行代表一次业务事实
+  ODS（贴源层）   ods_order_event（按 dt 分区，原始事件 + binlog 元数据）
+                  保留原始数据与来源，便于追溯与重算，不做业务口径加工</pre>
+<pre><code>-- DWD 示例：按订单取每个时刻最新有效状态，并标准化时间/金额（批 SQL，Hive/Spark/Flink 通用写法）
+INSERT OVERWRITE TABLE dwd_order_paid_di PARTITION (dt = '2026-03-22')
+SELECT order_id, user_id, channel, amount, event_time AS paid_time, version
+FROM (
+  SELECT e.*,
+         ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY version DESC, event_time DESC) AS rn
+  FROM ods_order_event e
+  WHERE e.dt = '2026-03-22'
+    AND e.event_type = 'ORDER_PAID'
+) t
+WHERE rn = 1;
+
+-- 维度快照：用户下单时的等级/渠道归属，避免用今天的维度解释昨天的成交
+-- （缓慢变化维 SCD2：生效时间 start_time / 失效时间 end_time，关联时按 event_time 落在区间）</code></pre>
+<table>
+  <tr><th>层</th><th>该做什么</th><th>不该做什么</th><th>对架构的价值</th></tr>
+  <tr><td>ODS</td><td>原样落地、按日期分区、记录来源与位点</td><td>在 ODS 直接改业务值、按报表口径过滤</td><td>可追溯、可重算，上游出问题能回到原始事实</td></tr>
+  <tr><td>DWD</td><td>去重、清洗异常值、统一时间/币种、维度退化、拆分事实</td><td>直接面向某个报表硬编码</td><td>形成可信、可复用的明细事实，口径只改一处</td></tr>
+  <tr><td>DWS</td><td>按主题和粒度预聚合（日/渠道/类目）</td><td>把不同粒度/口径混在一张宽表里</td><td>复用汇总、降低查询成本，保证多报表同口径</td></tr>
+  <tr><td>ADS</td><td>按接口/大屏/报表需求组织结果，可用 OLAP 或 KV</td><td>对每个报表都从 ODS 重新写一套逻辑</td><td>查询快、隔离分析负载，方便缓存与权限控制</td></tr>
+</table>
+
+<h3>3.4 回刷（Backfill）与数据质量：错了怎么修，且不再错</h3>
+<p>数据链路一定会遇到：上游 bug 导致某小时事件缺失、口径调整（退款要冲减原订单日）、维表晚到、Flink 作业逻辑升级需要重算历史。回刷必须像发布代码一样有流程：<strong>确定受影响分区 → 选新逻辑版本 → 写入新分区/新表 → 校验与旧数据对比 → 原子切换或覆盖 → 保留回滚版本</strong>。不要直接在线上 ADS 表 <code>UPDATE</code> 某一行：下次窗口计算/重跑会把它覆盖；也不要没有上游数据时“手工补一条结果”，消息重放时又重复计算。正确方式是回到 ODS/源事件层重放，或者通过 Flink Savepoint 从指定位点重跑并配合幂等 Sink。</p>
+<pre><code>-- Flink 升级/回刷：先保存状态，再停作业，从 Savepoint 或指定时间位点恢复
+# 触发 Savepoint 并停止（保留状态）
+flink stop --savepointPath s3://flink/savepoints/ --drain gmv-realtime-v1
+# 从 Savepoint 恢复新版本作业
+flink run -s s3://flink/savepoints/savepoint-xxxx \
+  -d gmv-realtime-v1.jar --checkpoint-dir s3://flink/checkpoints/
+
+-- 数据质量 SQL 示例：每日核对「订单库已支付金额」与「DWD 已付金额」
+-- 差异超过阈值（如 0.1% 或绝对金额 100 元）则阻断下游报表并告警
+SELECT
+  (SELECT SUM(pay_amount) FROM ods_order_pay_di WHERE dt = '2026-03-22') AS src_paid,
+  (SELECT SUM(amount) FROM dwd_order_paid_di WHERE dt = '2026-03-22')      AS dwd_paid,
+  (SELECT COUNT(*) FROM ods_order_event WHERE dt = '2026-03-22')            AS ods_events,
+  (SELECT COUNT(*) FROM ods_order_event WHERE dt = '2026-03-22' AND amount &lt; 0) AS negative_rows;</code></pre>
+<table>
+  <tr><th>质量维度</th><th>检查示例</th><th>发现异常后的动作</th></tr>
+  <tr><td>完整性</td><td>应有分区是否产出、事件量与业务库增量对比、关键字段空值率</td><td>阻断下游任务，告警并定位上游位点/分区</td></tr>
+  <tr><td>唯一性</td><td>DWD 主键/业务键重复条数、同一订单 version 冲突</td><td>检查去重逻辑与消息分区/重复生产，重刷分区</td></tr>
+  <tr><td>及时性</td><td>Kafka Lag、Flink 消费延迟、分区最新数据时间、作业 Checkpoint 是否卡住</td><td>扩容/重启作业/恢复位点，必要时切降级链路</td></tr>
+  <tr><td>有效性</td><td>金额为负/超大、时间在未来、渠道枚举越界、币种异常</td><td>隔离到脏数据表，不要静默丢弃，回查上游</td></tr>
+  <tr><td>一致性</td><td>实时 GMV 与离线日报对账、订单库与数仓总额核对、跨表订单数一致</td><td>按口径/延迟窗口解释差异；真实差异触发修复与复盘</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：Flink 作业重启后，大屏 GMV 翻倍</h4>
+  <p><span class="stage">现象</span>凌晨 Flink TaskManager 因节点维护重启，作业从 Checkpoint 恢复。恢复后大屏当天 GMV 在几分钟内比实际值高出一倍，之后慢慢回落；财务对账时发现离线报表正常，只有实时链路异常。</p>
+  <p><span class="stage">原因</span>作业从 Checkpoint 恢复后会重放最近一段 Kafka 数据（至少一次）；窗口聚合结果通过普通 <code>INSERT</code> 追加写入下游 MySQL，同一个 <code>(window_start, channel)</code> 被写了两次，查询用 <code>SUM(gmv)</code> 就把重复结果加在一起。另外上游订单服务在支付回调重试时可能重复发送同一订单的支付事件，而实时作业没有按业务键去重，COUNT 统计偏高。</p>
+  <p><span class="stage">修复</span>下游表建联合主键 <code>(window_start, channel)</code> 并配置 Flink JDBC Sink 的 upsert 语义（或使用支持事务的 Sink/两阶段提交）；在聚合前按 <code>order_id</code> 取最新 <code>version</code> 去重，事件生产侧使用 Outbox + 幂等键；明确查询端直接读 ADS 结果，不再对结果二次 SUM（除非设计为增量流水）；配 Checkpoint 监控与故障恢复演练，核对恢复前后结果一致。</p>
+</div>
+
+<div class="debug">
+  <h4>现场二：Watermark 只有 5 秒，晚到的支付回调让 GMV 少算</h4>
+  <p><span class="stage">现象</span>大屏 GMV 总是比离线日报少 1%~2%，且差异集中在支付回调慢的时段；离线批处理用同一批 Kafka 数据却能对上，只是延迟几个小时。</p>
+  <p><span class="stage">原因</span>移动端弱网/第三方支付回调重试/消息堆积导致部分事件到达 Flink 时，事件时间已落后当前 Watermark 超过 5 秒；Flink 默认认为这些事件“太晚”，在窗口触发后到达的迟到数据被丢弃（或默认只保留，未配置 allowed lateness 不会更新结果）。另外部分订单的 <code>event_time</code> 用的是服务端接收时间而非支付成功时间，跨零点订单归属错位。</p>
+  <p><span class="stage">修复</span>先把 <code>event_time</code> 统一为业务发生时间并规范时区；根据 P99 延迟与业务对时效的要求，把 Watermark 调大（如 30 秒~2 分钟）并接受窗口输出延迟；对超过容忍度的迟到数据配置 <code>allowed_lateness</code> 或 side output 到补偿表，由离线/微批任务修正；定义“实时 GMV 为估算、以 T+1 离线报表为准”的口径与对账机制，大屏显示延迟/更新时间，不用实时值直接做财务结算。</p>
+</div>
+
+<div class="debug">
+  <h4>现场三：凌晨报表任务把核心订单库拖慢，早高峰下单受影响</h4>
+  <p><span class="stage">现象</span>每天凌晨 2 点，报表任务从订单主库拉取前一天全量订单并做多表 JOIN，持续 40 分钟；早高峰前数据库连接数、I/O 仍未恢复，部分下单接口超时，DBA 收到慢查询告警。</p>
+  <p><span class="stage">原因</span>没有把分析负载与交易负载隔离：报表直接连主库，全表扫描 + 大 JOIN 占用 buffer pool 与 I/O；数据抽取没有增量/CDC；业务表与报表口径强耦合。把报表迁到从库只是缓解，若从库延迟或大查询仍会复制线程/网络影响，且从库不一定能承接复杂 OLAP 查询。</p>
+  <p><span class="stage">修复</span>引入 CDC/增量抽取到 ODS，把清洗与聚合放到离线数仓或列式 OLAP（ClickHouse/Doris/Spark 等），报表只读 ADS/DWS；抽取任务限制并行度与资源组，避开高峰并设超时；BI 查询走独立的 OLAP 资源与账号，禁止直连交易库；数据延迟与任务失败纳入调度依赖和告警，确保早高峰前核心报表已产出。</p>
+</div>
+
+<h2 id="terms">五、名词对照：它到底解决什么问题</h2>
+<table>
+  <tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+  <tr><td><span class="term">OLTP / OLAP</span></td><td>交易库被分析查询拖垮，或分析库不支持事务与高频点更新</td><td>交易与分析负载分离；选型时区分行存/列存</td><td>以为从库就能当数仓；把 OLAP 当强事务交易库用</td></tr>
+  <tr><td><span class="term">ETL / ELT</span></td><td>数据口径分散在各脚本里，无法治理与复用</td><td>抽取到数仓后统一做分层转换（ELT 更常见）</td><td>在抽取脚本里直接改业务口径；没有版本与调度依赖</td></tr>
+  <tr><td><span class="term">数仓分层 ODS/DWD/DWS/ADS</span></td><td>每个报表各写一套 SQL，口径不一致、重复计算、无法复用</td><td>需要多报表、多主题、可追溯的数据平台</td><td>层数越多越好；小团队 100 万行数据也上 5 层数仓，维护成本过高</td></tr>
+  <tr><td><span class="term">CDC</span></td><td>频繁全表扫描抽数，延迟高且影响业务库</td><td>通过 binlog 捕获增量变更（需权限、DDL 与位点管理）</td><td>以为 CDC 等于 exactly-once；binlog 顺序与业务事件顺序、schema 演进仍需处理</td></tr>
+  <tr><td><span class="term">批处理 / 流处理</span></td><td>用批处理做秒级监控延迟太高，用流处理做日终报表复杂又贵</td><td>按延迟、成本、口径复杂度选择；常见 Lambda/Kappa 架构</td><td>以为流处理一定比批处理好；忽略回刷、状态和运维成本</td></tr>
+  <tr><td><span class="term">事件时间 / 处理时间</span></td><td>跨天订单归属错误、迟到数据统计口径漂移</td><td>业务指标用事件时间；运维吞吐监控可用处理时间</td><td>把服务端接收时间当业务发生时间；时区不统一</td></tr>
+  <tr><td><span class="term">Watermark / 水位线</span></td><td>无限等待迟到数据导致窗口不输出，或过早关闭窗口丢数据</td><td>流计算中容忍一定乱序，触发窗口计算</td><td>以为 Watermark 是“删数据”；配置不考虑业务延迟分布与状态大小</td></tr>
+  <tr><td><span class="term">窗口 / 状态</span></td><td>无法按时间聚合，或每次计算都要回查全部历史</td><td>滚动/滑动/会话窗口；去重、关联、累计指标需要状态</td><td>状态无限增长不设 TTL；大 key 导致单并发热点</td></tr>
+  <tr><td><span class="term">Checkpoint / Savepoint</span></td><td>作业故障后只能从头重跑或丢状态，升级无法平滑迁移</td><td>Checkpoint 自动容错；Savepoint 用于升级/迁移/回刷</td><td>以为有 Checkpoint 就自动 exactly-once；忽略 Sink 幂等/事务与下游兼容</td></tr>
+  <tr><td><span class="term">Exactly-Once</span></td><td>重复写入导致指标翻倍，或害怕重复而丢数据</td><td>端到端：可重放源 + 状态 Checkpoint + 幂等/事务 Sink</td><td>理解成“每条消息只传输一次”；忽略业务层重复事件仍需去重</td></tr>
+  <tr><td><span class="term">缓慢变化维 SCD</span></td><td>用今天的用户等级解释历史订单，报表口径被追溯改写</td><td>维度属性会变化且历史分析需要快照（如渠道归属、会员等级）</td><td>只存当前维度不存历史；维表关联不按事件时间匹配生效区间</td></tr>
+  <tr><td><span class="term">回刷 / 重放</span></td><td>口径修正后旧数据无法更新，只能人工改结果表</td><td>上游修复、口径调整、逻辑升级、补数</td><td>直接 UPDATE 结果表，下次作业覆盖；没有新旧对比与回滚</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：延迟、成本与准确性的取舍</h2>
+<h3>6.1 延迟分档与架构选择</h3>
+<table>
+  <tr><th>时效要求</th><th>典型架构</th><th>延迟</th><th>代价</th><th>适用场景</th></tr>
+  <tr><td>秒级/分钟级</td><td>CDC/Outbox → Kafka → Flink → OLAP/Redis/ADS</td><td>秒~分钟</td><td>状态、Checkpoint、幂等、乱序与运维复杂</td><td>实时大屏、风控、实时推荐特征、库存预警</td></tr>
+  <tr><td>小时级/微批</td><td>定时增量抽取 / 小批流（如 5~15 分钟微批）→ 数仓</td><td>5~60 分钟</td><td>实现较简单，口径易与离线统一</td><td>运营日报、小时级看板、非强实时监控</td></tr>
+  <tr><td>天级</td><td>离线数仓 + 调度（Airflow/DolphinScheduler）+ 批 SQL</td><td>小时~天</td><td>资源集中、可回刷、生态成熟</td><td>财务报表、经营分析、T+1 用户画像</td></tr>
+</table>
+<p><strong>不要默认上 Flink。</strong>如果需求只是每天看一次销售报表，几千万行以内的数据用离线批处理甚至定时 SQL + 列式库就能稳定完成，运维成本低得多。流处理适合“必须秒~分钟级响应且业务价值足以覆盖复杂度”的场景；很多所谓“实时大屏”实际 1~5 分钟延迟完全可接受，用微批更稳。Lambda 架构（批处理保证准确 + 流处理保证时效，两套口径可能漂移）适合需要兼顾历史准确与实时；Kappa 架构（全流式，历史靠重放 Kafka/持久化日志）减少双套代码，但要求消息保留足够久、流作业可回放且成本可控。</p>
+
+<h3>6.2 容量估算：从事件量推到 Kafka、Flink 与 OLAP</h3>
+<pre>假设订单事件：
+  日均 5,000 万条，峰值 3,000 条/秒，平均 1,000 条/秒
+  每条事件平均 1KB（JSON；Avro/Protobuf 可压缩到 300~500B）
+  日均原始 50GB；Kafka 3 副本、压缩比 0.6、保留 3 天：
+    50GB/天 × 3 副本 × 0.6 × 3 天 ≈ 270GB，加 20% 余量 ≈ 324GB
+    峰值带宽：3,000/s × 1KB × 3 副本 ≈ 9MB/s（未压缩），网络与磁盘很轻松
+  分区数：峰值 3,000/s，单分区按 200~500 条/s 保守规划 → 6~15 分区；
+    按 order_id 做 key 保证同订单顺序；分区数是消费并行度上限，预留增长
+
+Flink：
+  并行度 4~8（按峰值与算子复杂度压测）；Checkpoint 10~30s 增量写 S3
+  去重状态：若保留 1 天 5,000 万订单，每 key 约 100B → 约 5GB 原始状态，
+     RocksDB 放大与元数据按 2~3 倍估 10~15GB，需留本地盘与 checkpoint 存储
+  窗口聚合状态：1 分钟窗口随 Watermark 过期清理，量级小
+  Sink 到 OLAP/MySQL ADS：每分钟 × 渠道数，行数很小，注意 upsert 与写放大
+
+OLAP（Doris/ClickHouse）明细：
+  50GB/天原始，列存压缩后约 10~20GB/天；3 年历史 ≈ 11~22TB（含索引/副本另算）
+  按天分区 + 热冷分层；查询按分区裁剪，避免全表扫描
+  若只保留 90 天明细 + 历史归档对象存储，成本大幅下降
+
+成本结论：Kafka 与计算不是最贵，长期存储与反复全量查询、以及出错重算才是大头；
+      先按保留周期、查询频率与 SLA 定存储层级，再谈选型。</pre>
+<table>
+  <tr><th>决策</th><th>关键问题</th><th>架构含义</th></tr>
+  <tr><td>消息保留多久</td><td>是否要回刷 7 天/30 天？下游故障恢复需要重放多久？</td><td>保留越久成本越高；关键链路可分层存 ODS 原始数据在对象存储，Kafka 保留 3~7 天</td></tr>
+  <tr><td>状态与 Checkpoint</td><td>去重/累计需要保留多长时间？能接受多大恢复时间？</td><td>状态 TTL 与业务口径对齐；增量 Checkpoint + 远端存储；大状态作业调优并行度与 RocksDB</td></tr>
+  <tr><td>口径以谁为准</td><td>实时值与离线报表是否允许差异？谁做最终结算？</td><td>实时是“快速估算/监控”，离线批处理与财务对账为权威；差异有解释与对账机制</td></tr>
+  <tr><td>自建 vs 托管</td><td>团队是否有 Kafka/Flink 运维能力？故障能否自愈？</td><td>小团队优先托管服务/云产品；自建要配监控、升级、容灾与值班</td></tr>
+</table>
+
+<h3>6.3 数据治理与方案评审清单</h3>
+<ul>
+  <li><strong>口径先行</strong>：每个指标有唯一负责人、业务定义、计算公式、时间口径、维度与过滤条件，写进指标字典；实时与离线共用同一套基础事件/DWD，避免各算各的。</li>
+  <li><strong>数据分级与隐私</strong>：手机号、地址、证件等敏感字段入湖前脱敏/加密，按角色限制访问，日志与导出审计；遵守保留期限与删除权（GDPR/个保法）。</li>
+  <li><strong>可回刷与可追溯</strong>：每个结果能追溯到 ODS 原始事件与作业版本；调度有依赖与补数机制；回刷先影子表对比再切，保留回滚。</li>
+  <li><strong>成本与责任</strong>：明确数据所有者（Owner）、SLA、质量门槛；定期清理无查询的表/分区与过期消息；把存储、计算、扫描量纳入成本看板，避免“先存下来再说”。</li>
+</ul>
+
+<h3>6.4 四个反模式</h3>
+<ul>
+  <li><strong>直接查交易库做报表</strong>：分析负载拖垮交易；即使从库也可能因延迟/大查询影响复制与资源，应走 CDC + 数仓/OLAP。</li>
+  <li><strong>把实时指标当财务口径</strong>：流处理受乱序、迟到、状态恢复影响，实时值适合监控与运营决策，最终结算以可对账的离线/批处理为准，并显示更新时间。</li>
+  <li><strong>双链路各写一套逻辑</strong>：实时和离线各自从业务库抽数、各自实现 GMV，结果口径漂移且修 bug 要改两处；应共享 ODS/DWD 事件与指标定义。</li>
+  <li><strong>没有幂等与去重就上流</strong>：以为 Kafka/Flink “保证不丢不重”，结果恢复后重复计数、下游覆盖、人工改数被作业冲掉，数据失去可信度。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise">
+  <strong>题 1｜实时与离线口径设计</strong>
+  <p>业务要求大屏每 10 秒刷新“今日支付 GMV”，财务日报按自然日统计“支付 GMV - 当日退款”。支付回调可能延迟 30 秒，退款可能发生在支付后 7 天内。请定义事件/口径、选择实时与离线架构，并说明差异如何对账。</p>
+</div>
+<div class="answer">
+  <strong>参考答案：</strong>
+  <p>事件：支付成功事件带上支付成功时间 <code>paid_time</code>、金额、渠道、order_id、version；退款事件带 <code>refund_time</code>、退款金额、原 order_id。口径：实时大屏 GMV = 按 <code>paid_time</code> 落在当日、状态为已支付且未全额退款的订单金额（或展示“支付金额、退款金额”分开，避免含义混淆）；财务日报 GMV = 当日 <code>paid_time</code> 支付金额，净收入 = 当日支付金额 - 当日发生的退款（或按原订单日冲减，需财务确认，二者必须在指标字典明确）。架构：业务库 Outbox/CDC → Kafka（key=order_id）→ Flink 基于事件时间 1 分钟窗口聚合、容忍 30~60s 乱序，按 (window_start, channel) 幂等 upsert 到 OLAP/ADS；离线用同一 ODS 事件每天批处理重算 DWD/DWS/ADS，支持退款事件。对账：实时与离线共用去重与口径逻辑，大屏标注更新时间与“以 T+1 报表为准”；每日对账任务比较总额、订单数，差异按“迟到/跨天/退款归属/逻辑 bug”分类，超阈值告警并回刷；实时延迟只能影响展示，不应直接用于结算。</p>
+</div>
+
+<div class="exercise">
+  <strong>题 2｜Flink 作业的乱序、重复与重启</strong>
+  <p>一个 Flink 作业消费订单事件，按 5 分钟滚动窗口统计各品类销量，写入普通 MySQL 表。生产环境可能出现：上游重复发送、网络乱序、作业重启从 Checkpoint 恢复。请分别说明如何保证结果正确，以及至少 3 个需要监控的指标。</p>
+</div>
+<div class="answer">
+  <strong>参考答案：</strong>
+  <p>上游重复：生产侧用 Outbox 与业务唯一键；Flink 侧按业务键（order_id/event_id）与版本去重，或在 DWD 取最新版本，确保重复事件不重复计数。网络乱序：按业务键作为 Kafka key 保证同 key 分区内有序（若 key 设计允许），设置合适 Watermark 容忍乱序，超过容忍的迟到数据走 allowed lateness/side output 补偿，结果可被后续修正。重启：开启 Checkpoint（增量、远端存储）并从 Checkpoint/Savepoint 恢复；Sink 使用主键 upsert（或事务 Sink）保证重放幂等，避免普通 INSERT 重复累加；MySQL 表以 (window_start, category) 为主键。监控指标：Kafka 消费 Lag、Checkpoint 时长/失败次数与最近成功时间、作业反压（backpressure/busy ratio）与吞吐、Watermark 滞后/迟到数据量、Sink 写入失败与重试、结果对账差异。还要监控状态大小与 GC/内存，定期演练重启恢复。</p>
+</div>
+
+<div class="exercise">
+  <strong>题 3｜是否该上 Flink</strong>
+  <p>一个 200 万用户的 SaaS 系统，每天产生 30 万条订单事件，运营每天早上 9 点看昨天各套餐续费/流失报表，偶尔按小时查看当天趋势。现有 MySQL 主库 100GB。请评估方案：直接查主库、只读从库+定时批处理、还是 Kafka+Flink 实时链路？说明理由。</p>
+</div>
+<div class="answer">
+  <strong>参考答案：</strong>
+  <p>数据量与时效都不需要 Flink：30 万条/天、日均约 3.5 条/秒，100GB 主库。直接查主库做复杂报表会影响交易，尤其全表扫描/大 JOIN，不推荐。推荐 CDC/定时增量抽取到独立分析库（如 PostgreSQL 只读实例/ClickHouse/托管数仓或列式存储），每天批处理产出日报表，白天按小时微批或定时增量刷新“今日趋势”；如数据量增长或需要秒级风控再评估 Kafka/Flink。关键是隔离交易与分析负载、统一口径、可回刷；为“偶发按小时看趋势”上 Flink 会增加状态、Checkpoint、幂等、消息运维与人力成本，收益不匹配。若未来有实时告警/秒级风控需求，可先从 CDC→Kafka 起步，再引入流计算。</p>
+</div>
+
+<h2 id="check">八、自检：你能用自己的话解释吗</h2>
+<ul>
+  <li>OLTP 与 OLAP 的核心差异是什么？为什么报表不能直接长期查交易主库？CDC 相比定时全表扫描好在哪、又新增了什么复杂度？</li>
+  <li>ODS、DWD、DWS、ADS 各层职责是什么？为什么指标口径要尽量在 DWD/DWS 统一定义，而不是每个报表各写一套？</li>
+  <li>事件时间和处理时间有什么区别？Watermark 与 allowed lateness 分别解决什么问题？设置太长或太短会怎样？</li>
+  <li>Flink 的 Exactly-Once 靠什么实现？为什么 Checkpoint + 普通 INSERT Sink 仍可能让 GMV 翻倍？业务层去重为什么不能省？</li>
+  <li>如果实时大屏与财务日报差异 1.5%，你会如何排查与治理？回刷（Backfill）应该遵循什么流程？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>数据链路的上游是业务库与消息队列，下游是搜索、报表与风控。接下来读 <a href="./08-消息队列.html">08 消息队列</a> 深入 Kafka 分区、位点与重放；读 <a href="./10-分布式系统与一致性.html">10 分布式系统与一致性</a> 看 Outbox、幂等与对账；读 <a href="./22-搜索引擎与Elasticsearch.html">22 搜索引擎与 Elasticsearch</a> 对比“搜索同步”与“分析链路”的不同 SLA；读 <a href="./17-系统架构设计.html">17 系统架构设计</a> 练习把批流方案放进整体架构与成本估算。最后回 <a href="./00-后端架构师技能地图.html">技能地图</a> 对照能力域。</p>
+
+<footer>后端架构师学习手册 · 23/25 · 数据工程与实时计算</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>13 · Docker 容器化｜后端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">BACKEND ARCHITECT · 13</span>
+  <h1>Docker 容器化</h1>
+  <p class="lead">本地能跑、测试环境却连不上数据库；改一行 Java 代码，CI 要重新下载 300MB 依赖；Spring Boot 镜像 1.2GB，里面还带着 Maven 和 root 用户。容器化真正要交付的不是「能启动的盒子」，而是体积可控、构建可缓存、数据可持久、权限可收敛的运行制品。</p>
+  <div class="pills">
+    <span class="pill pi">镜像分层</span>
+    <span class="pill pg">多阶段构建</span>
+    <span class="pill pa">Compose 编排</span>
+    <span class="pill pi">运行时安全</span>
+  </div>
+  <nav>
+    <a href="#problem">问题现场</a>
+    <a href="#model">心智模型</a>
+    <a href="#walk">从零跑通</a>
+    <a href="#debug">失败现场</a>
+    <a href="#terms">名词对照</a>
+    <a href="#architect">架构师视角</a>
+    <a href="#exercise">练习</a>
+    <a href="#check">自检</a>
+    <a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>周五 20:10，订单服务在测试环境「本地明明是好的」</h4>
+  <p>你负责的 <code>order-api</code> 是 Spring Boot 3.2 + Java 17 服务。仓库根目录的 Dockerfile 只有五行：从 <code>maven:3.9.9-eclipse-temurin-17</code> 开始，<code>COPY . .</code>，<code>RUN mvn package</code>，最后 <code>CMD java -jar target/order-api.jar</code>。本地构建一次 6 分 40 秒，产物 <code>docker images</code> 显示 1.2GB。每次只改一行 Controller，CI 仍然从头下载依赖。</p>
+  <p>晚上测试环境要用，运维执行 <code>docker compose up -d</code>。app 容器 2 秒后变成 <code>Exited (1)</code>，日志只有半行启动信息；原因是 MySQL 还没初始化完，HikariCP 报 <code>Communications link failure</code> 后进程退出。把 MySQL 等起来再启动，接口通了，但测试同事发现：<code>docker compose down</code> 再 <code>up</code> 之后，昨天造的订单全没了；定时报表任务在凌晨 0 点跑，实际却在早上 8 点才执行。容器里 <code>date</code> 显示 UTC，MySQL 的 <code>NOW()</code> 也是 UTC。</p>
+  <p><strong>学完这一章，你应该能做到：</strong>写出 200MB 以内的 Spring Boot 多阶段镜像；说清先拷 <code>pom.xml</code> 为何能保住缓存；用 Compose 编排 app + MySQL + RabbitMQ，配齐健康检查、数据卷、时区、资源限制和非 root；遇到镜像膨胀、容器秒退、数据丢失，能定位到镜像层、PID 1、卷或时区。</p>
+</div>
+
+<h2 id="model">二、心智模型</h2>
+<div class="model">
+  <p><strong>把镜像想成一摞只读透明胶片，容器是在最上面盖了一张可写草稿纸的放映台。</strong>每次修改文件，并不是擦掉底层胶片，而是把新文件写到最上面的草稿纸；底层胶片始终不动。namespace 决定容器「能看见哪些资源」，cgroup 决定容器「最多能用多少资源」，可写层决定容器「运行期间能改什么」。</p>
+<pre><code>Dockerfile + 构建上下文（.dockerignore 过滤后的目录）
+        │ docker build：每条指令生成一层；父层和内容不变就命中缓存
+        ▼
+┌──────────────────────────────────────────────┐
+│ 镜像（只读、按 digest 唯一标识）                │
+│  layer 4：app.jar（COPY --from=build）        │
+│  layer 3：JRE + tzdata + curl + 非 root 用户  │
+│  layer 2：依赖层（pom 不变就复用）              │
+│  layer 1：基础镜像                             │
+└───────────────────┬──────────────────────────┘
+                    │ docker run / docker compose up
+                    ▼
+┌──────────────────────────────────────────────┐
+│ 容器 = 镜像只读层 + 一层可写层（删除容器即消失）│
+│ namespaces：PID / 网络 / 挂载 / 主机名 / IPC   │
+│ cgroups：CPU、内存、进程数、磁盘 IO 的上限      │
+└─────────┬────────────────────────┬───────────┘
+          │ 挂载                   │ 网络
+          ▼                        ▼
+  named volume / bind      bridge 网络 → veth → 端口 DNAT → 宿主机
+  （数据活在容器之外）       （服务名 = 容器名，由内嵌 DNS 解析）</code></pre>
+  <p><strong>构建链和运行链不同。</strong>构建时 CLI 把上下文发给 dockerd，逐条执行 Dockerfile；<code>AS build</code> 只是同一构建过程中的中间阶段，最终只保留最后一个阶段（或 <code>--target</code> 指定的阶段）。运行时才按层去 registry 拉镜像，本地已有的层直接复用。</p>
+  <p><strong>容器里的进程不是普通后台程序。</strong>容器生命周期绑定 PID 1：PID 1 退出，容器就退出；它忽略 SIGTERM 时，<code>docker stop</code> 等 10 秒后补 SIGKILL。后台启动（<code>nohup ... &amp;</code>）加文件日志，会同时失去「容器保持运行」和「<code>docker logs</code> 可看」。</p>
+  <p><strong>namespace 和 cgroup 各管一件事。</strong>namespace 提供视图：独立的 PID 树（应用是 PID 1）、网卡和端口空间、根文件系统。cgroup 是配额：<code>cpu.max</code> 限 CPU 时间片，<code>memory.max</code> 超限触发 OOM，<code>pids.max</code> 防 fork 炸弹。<code>--cpus 1.5 --memory 1g</code> 是在写 cgroup，不是模拟一台 1.5 核机器。容器共享宿主机内核，不是虚拟机，也不是天然安全边界；<code>USER app</code>、<code>--read-only</code>、<code>--cap-drop ALL</code> 才是具体的降攻击面动作。</p>
+  <p><strong>角色协作：</strong>CLI 发指令；dockerd 管 API、网络、卷并调用 containerd；containerd 管镜像与容器生命周期；runc 按 OCI 规范写 namespace/cgroup 并拉起进程；registry 存层；内核执行隔离和限额。排查就沿这条链找证据：CLI 报错 → <code>docker inspect</code> 的退出码/挂载/网络 → 容器日志 → 宿主机 cgroup 记录。</p>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<p>下面以一个能运行的 Spring Boot 项目为例，目录约定为：<code>pom.xml</code>、<code>src/</code>、<code>Dockerfile</code>、<code>.dockerignore</code>、<code>docker-compose.yml</code>、<code>.env.example</code>、<code>sql/init.sql</code>，产物是 <code>target/order-api.jar</code>。示例假设 <code>pom.xml</code> 里的 <code>finalName</code> 是 <code>order-api</code>，MySQL 初始化脚本建好 <code>orderdb</code> 的表。</p>
+
+<h3>1. 多阶段 Dockerfile</h3>
+<pre><code># 阶段一：构建。固定 Maven + JDK 17，构建工具只存在于这一阶段
+FROM maven:3.9.9-eclipse-temurin-17 AS build
+WORKDIR /workspace
+
+# 先只拷 pom，再下载依赖；pom 不变时这一层永远命中缓存
+COPY pom.xml .
+RUN mvn -B -ntp dependency:go-offline
+
+# 再拷源码：改 Java 业务代码只重跑这一层及之后的打包
+COPY src ./src
+RUN mvn -B -ntp clean package -DskipTests
+
+# 阶段二：运行。只保留 JRE，构建工具和源码都不进最终镜像
+FROM eclipse-temurin:17-jre-jammy
+ENV TZ=Asia/Shanghai \
+    JAVA_OPTS="-XX:MaxRAMPercentage=75.0 -XX:+UseG1GC"
+RUN apt-get update \
+ &amp;&amp; apt-get install -y --no-install-recommends curl tzdata \
+ &amp;&amp; rm -rf /var/lib/apt/lists/* \
+ &amp;&amp; groupadd --system app \
+ &amp;&amp; useradd --system --gid app --uid 10001 --create-home app
+WORKDIR /app
+# 只复制 jar，并把属主改成非 root 用户
+COPY --from=build --chown=app:app /workspace/target/order-api.jar /app/app.jar
+USER app
+EXPOSE 8080
+# exec 让 java 替换 sh，成为 PID 1，直接接收 SIGTERM
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]</code></pre>
+
+<h3>2. 不把 Git、密钥和本地产物塞进构建上下文</h3>
+<pre><code># .dockerignore：构建上下文是当前目录，不是整台机器
+.git
+.idea
+target
+*.log
+.env
+.env.*
+!.env.example
+docker-compose.yml
+README.md</code></pre>
+<pre><code># .env.example：复制成 .env 后使用；.env 只参与 Compose 变量替换，不提交
+APP_VERSION=1.0.0
+MYSQL_ROOT_PASSWORD=change-me-root
+MYSQL_PASSWORD=change-me-order
+RABBITMQ_USER=order
+RABBITMQ_PASS=change-me-mq</code></pre>
+
+<h3>3. app + MySQL + RabbitMQ 的 docker-compose.yml</h3>
+<pre><code>services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: orderdb
+      MYSQL_USER: order
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      TZ: Asia/Shanghai
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./sql/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    ports:
+      - "127.0.0.1:3306:3306"       # 只给本机调试，不暴露到局域网
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS}
+      TZ: Asia/Shanghai
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    ports:
+      - "127.0.0.1:15672:15672"     # 管理台只给本机
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: registry.example.com/order/order-api:${APP_VERSION:-dev}
+    environment:
+      SPRING_DATASOURCE_URL: "jdbc:mysql://mysql:3306/orderdb?useUnicode=true&amp;characterEncoding=utf8&amp;serverTimezone=Asia/Shanghai"
+      SPRING_DATASOURCE_USERNAME: order
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASS}
+      MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+      TZ: Asia/Shanghai
+    depends_on:
+      mysql:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 1g
+        reservations:
+          memory: 512m
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/actuator/health/readiness"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 40s
+    restart: unless-stopped
+
+volumes:
+  mysql-data:
+  rabbitmq-data:</code></pre>
+<p>注意：<code>.env</code> 里的变量只用于 Compose 插值，没有整包塞进 app 容器；app 只拿到显式列出的数据源和 RabbitMQ 变量。生产密钥也不应写进镜像，而应由编排平台或密钥系统在运行时注入。</p>
+
+<h3>4. 构建、启动、验证、清理</h3>
+<pre><code># 1) 构建并查看体积；多阶段只把 JRE 层带进最终镜像
+docker build -t registry.example.com/order/order-api:1.0.0 .
+docker image ls registry.example.com/order/order-api
+
+# 2) 启动整套栈；mysql/rabbitmq 健康后 app 才会被创建
+cp .env.example .env                    # 本地填入真实口令，.env 不提交
+docker compose up -d --build
+docker compose ps
+
+# 3) 看日志、验证非 root、验证时区、看资源占用
+docker compose logs -f --tail=100 app
+docker compose exec app id
+docker compose exec app date
+docker compose exec mysql sh -c 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE" -e "SELECT NOW(), @@time_zone;"'
+docker stats --no-stream
+
+# 4) 只停容器不删命名卷；确认 mysql-data 还在
+docker compose down
+docker volume ls | grep mysql-data
+
+# 5) 连数据卷一起删（清空数据库，生产禁止随手执行）：docker compose down -v</code></pre>
+
+<h3>5. 逐块拆解：每一行为什么这么写</h3>
+<table>
+<tr><th>代码/命令</th><th>为什么这么写</th><th>不这么写会怎样</th></tr>
+<tr><td><code>FROM maven:3.9.9-eclipse-temurin-17 AS build</code></td><td>把构建工具链固定在第一个阶段，阶段名 <code>build</code> 供后面的 <code>COPY --from</code> 引用；同一份代码在任何机器上都用同一版本编译。</td><td>用宿主机的 Maven/JDK，开发、CI、同事之间版本漂移；所有工具留在最终镜像，体积多出几百 MB。</td></tr>
+<tr><td><code>COPY pom.xml .</code> + <code>dependency:go-offline</code></td><td>把「依赖解析」放在「源码复制」之前，建立独立缓存层；只改 Java 文件时该层命中，几秒跳过下载。</td><td>先 <code>COPY . .</code> 再下载依赖，任何文件改动都会让依赖层缓存失效，CI 每次重下依赖，构建从 40 秒变 6 分钟。</td></tr>
+<tr><td><code>mvn -B -ntp clean package -DskipTests</code></td><td>镜像构建只负责产出 jar；测试、覆盖率、静态检查由 CI 在固定阶段执行一次，多阶段构建时不重复跑。</td><td>在 Dockerfile 里跑全量测试会让镜像构建很慢，且多架构构建时每平台重复跑；完全不做测试则把缺陷带进镜像。</td></tr>
+<tr><td><code>FROM eclipse-temurin:17-jre-jammy</code></td><td>运行阶段只需要 JRE；与构建阶段同发行版家族，避免 glibc/musl 差异。</td><td>直接使用 Maven 镜像当运行镜像，带着 JDK、Maven、源码和缓存，攻击面大、拉取慢。</td></tr>
+<tr><td><code>apt-get update &amp;&amp; ... &amp;&amp; rm -rf /var/lib/apt/lists/*</code></td><td>安装、清理放在同一个 <code>RUN</code>；层一旦生成就只读，清理必须发生在提交这一层之前。</td><td>把清理拆成下一条 <code>RUN</code>，apt 索引仍留在上一层，镜像不会变小。</td></tr>
+<tr><td><code>groupadd ... &amp;&amp; useradd --uid 10001 ...</code> + <code>USER app</code></td><td>用固定 UID 的非 root 用户运行；固定 UID 便于 Kubernetes <code>runAsNonRoot</code> 和宿主机挂载卷权限对齐。</td><td>默认 root 运行，容器内进程被突破后权限更大；Kubernetes 的 <code>runAsNonRoot: true</code> 会直接拒绝启动。</td></tr>
+<tr><td><code>ENTRYPOINT ["sh","-c","exec java ..."]</code></td><td>JSON 形式避免额外 shell 解析；<code>exec</code> 让 java 替换 sh 成为 PID 1，能收到 SIGTERM 并优雅停机。</td><td>用后台命令或 shell 包裹且不 exec，PID 1 是脚本，脚本退出容器就退出；<code>docker stop</code> 只能等超时后 SIGKILL，事务和连接来不及收尾。</td></tr>
+<tr><td><code>.dockerignore</code> 排除 <code>.git</code>、<code>target</code>、<code>.env</code></td><td>缩小构建上下文、避免把密钥打进镜像、避免无关文件变化导致 <code>COPY</code> 层缓存失效。</td><td>整个目录（含历史、构建产物、本地配置）发给 daemon，构建变慢，甚至把密钥固化进镜像层，事后删文件也删不掉历史层。</td></tr>
+<tr><td><code>mysql-data:/var/lib/mysql</code> + 顶层 <code>volumes:</code></td><td>数据库文件落在命名卷，容器删除、重建、升级镜像都不影响数据；Compose 默认不会删命名卷。</td><td>数据写在容器可写层，重建容器或执行 <code>down -v</code> 后数据消失；备份也无从谈起。</td></tr>
+<tr><td><code>healthcheck</code> + <code>depends_on: condition: service_healthy</code></td><td>让「进程存在」升级为「服务可接受请求」；app 等到 MySQL、RabbitMQ 健康后再启动，避免启动瞬间连接失败。</td><td>普通 <code>depends_on</code> 只保证启动顺序，不保证就绪；MySQL 初始化要 20–30 秒，app 抢先启动直接退出或不断重连。</td></tr>
+<tr><td><code>SPRING_DATASOURCE_URL</code> 里主机名写 <code>mysql</code></td><td>同一 bridge 网络内，Compose 服务名由内嵌 DNS 解析到容器 IP；<code>serverTimezone=Asia/Shanghai</code> 明确 JDBC 会话时区。</td><td>写 <code>localhost</code> 指向 app 容器自己，必然 <code>Connection refused</code>；只改容器 <code>TZ</code> 而不改 JDBC 参数，读写时间仍可能按 UTC 解释。</td></tr>
+<tr><td><code>127.0.0.1:3306:3306</code>、<code>127.0.0.1:8080:8080</code></td><td>宿主机端口只绑回环地址，数据库和调试接口不暴露到局域网；容器间仍走 bridge 内网。</td><td>写 <code>"3306:3306"</code> 默认绑 <code>0.0.0.0</code>，同网段任何人都能尝试连接数据库；生产环境更不能把数据库端口发布到公网。</td></tr>
+<tr><td><code>read_only: true</code>、<code>tmpfs: [/tmp]</code>、<code>cap_drop: ALL</code>、<code>no-new-privileges</code></td><td>根文件系统只读，运行期必须写的临时文件放 tmpfs；丢弃 Linux capabilities，禁止提权，缩小被利用后的破坏面。</td><td>容器可随意改自己的文件系统、保留默认 capabilities；一旦应用有文件写入漏洞，攻击者可持久化落地或进一步提权。</td></tr>
+<tr><td><code>deploy.resources.limits: cpus 1.5 / memory 1g</code></td><td>用 cgroup 给容器设上限，避免一个内存泄漏实例把整台宿主机拖进 OOM；Compose v2 会应用该限制。</td><td>不设限制时，一个容器可以吃光 CPU 和内存，邻居容器被饿死或被内核 OOM 连坐。</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场 1｜改一行代码，CI 构建从 45 秒变成 6 分 40 秒，镜像 1.2GB</h4>
+  <p><span class="stage">现象</span>CI 每次全新构建都在 <code>Downloading from central</code> 卡 5 分钟以上；<code>docker images</code> 显示 1.2GB，<code>docker history</code> 里能看到 Maven、JDK 和巨大的 <code>COPY . .</code> 层。</p>
+  <p><span class="stage">原因</span>旧 Dockerfile 单阶段且顺序为 <code>FROM maven ... → COPY . . → RUN mvn package</code>。仓库里任意文件变化都会改变 <code>COPY . .</code> 层校验值，依赖和打包层全部失效；没有 <code>.dockerignore</code>，<code>.git</code> 和 <code>target/</code> 也进了上下文；运行阶段复用 Maven 镜像，JDK、Maven、源码全留在最终镜像。</p>
+  <p><span class="stage">修复</span>把依赖解析和源码复制拆层，使用多阶段构建，并加 <code>.dockerignore</code>：</p>
+<pre><code># 先用 docker history / 构建日志确认哪一层最大、哪一步重复执行
+docker history --no-trunc order-api:old | head -20
+docker build --progress=plain -t order-api:check .
+
+# 修复后的关键结构
+FROM maven:3.9.9-eclipse-temurin-17 AS build
+WORKDIR /workspace
+COPY pom.xml .
+RUN mvn -B -ntp dependency:go-offline
+COPY src ./src
+RUN mvn -B -ntp clean package -DskipTests
+
+FROM eclipse-temurin:17-jre-jammy
+WORKDIR /app
+COPY --from=build --chown=app:app /workspace/target/order-api.jar /app/app.jar
+USER app
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]</code></pre>
+  <p>同时增加 <code>.dockerignore</code>（至少排除 <code>.git</code>、<code>target</code>、<code>.env</code>、<code>*.log</code>）。之后源码改动只重跑打包和复制 jar，依赖层命中缓存，最终镜像只含 JRE 和 jar。</p>
+</div>
+<div class="debug">
+  <h4>现场 2｜容器启动 2 秒后变成 Exited (1)，日志只有半行</h4>
+  <p><span class="stage">现象</span><code>docker compose ps</code> 显示 app 为 <code>Exited (1) 2 seconds ago</code>；<code>docker compose logs app</code> 里只有启动脚本打印的 <code>starting order-api...</code>，没有 Spring Boot 启动日志；容器启动脚本最后一行是 <code>nohup java -jar /app/app.jar &gt; /app/app.log 2&gt;&amp;1 &amp;</code>。</p>
+  <p><span class="stage">原因</span>脚本把 Java 放到后台后自己退出，PID 1 退出，内核回收整个 PID namespace，后台 java 随之被杀。日志被重定向到文件，<code>docker logs</code> 读 stdout/stderr，自然看不到。不 <code>exec</code> 还会让 Java 收不到 <code>docker stop</code> 的 SIGTERM。</p>
+  <p><span class="stage">修复</span>容器里只跑一个前台主进程，并让主进程成为 PID 1；日志写 stdout/stderr：</p>
+<pre><code># 错误写法：后台运行 + 文件日志，容器退出且 docker logs 没内容
+# CMD nohup java -jar /app/app.jar &gt; /app/app.log 2&gt;&amp;1 &amp;
+
+# 正确写法：exec 让 java 替换 sh，日志默认走 stdout/stderr
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]
+
+# 排查命令
+docker compose logs --tail=100 app
+docker inspect --format '{{.State.ExitCode}} {{.State.Error}}' $(docker compose ps -q app)</code></pre>
+  <p>如果必须多进程（例如老应用带 sidecar），用 init 进程或拆成多个容器，不要用 <code>supervisord</code> 把「一个容器一个职责」糊过去。</p>
+</div>
+<div class="debug">
+  <h4>现场 3｜一次 down 之后订单表空了，报表时间还差 8 小时</h4>
+  <p><span class="stage">现象</span>测试同事执行 <code>docker compose down</code> 后重新 <code>up</code>，<code>orderdb.orders</code> 变成空表；同一天定时报表本应 00:00 生成，却到 08:00 才跑。进容器执行 <code>date</code> 输出 UTC，MySQL 里 <code>SELECT NOW(), @@time_zone;</code> 显示 UTC 和 <code>SYSTEM</code>。</p>
+  <p><span class="stage">原因</span>MySQL 数据目录没有挂命名卷，数据写在可写层，容器重建后整层消失（匿名卷遇 <code>down -v</code> 也会删）。时区上，官方 MySQL 镜像和 JRE 默认 UTC；只改 <code>@Scheduled(zone=...)</code> 或 JDBC 的 <code>serverTimezone</code> 不会改变操作系统和数据库会话时区。</p>
+  <p><span class="stage">修复</span>数据库目录使用命名卷；容器、MySQL、JDBC 三处都显式声明时区，并验证：</p>
+<pre><code>services:
+  mysql:
+    environment:
+      TZ: Asia/Shanghai
+    command: ["--default-time-zone=+08:00"]
+    volumes:
+      - mysql-data:/var/lib/mysql
+  app:
+    environment:
+      TZ: Asia/Shanghai
+      SPRING_DATASOURCE_URL: "jdbc:mysql://mysql:3306/orderdb?useUnicode=true&amp;characterEncoding=utf8&amp;serverTimezone=Asia/Shanghai"
+    restart: unless-stopped
+volumes:
+  mysql-data:
+
+# 验证
+docker compose exec app date
+docker compose exec mysql sh -c 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE" -e "SELECT NOW(), @@global.time_zone, @@session.time_zone;"'
+
+# 备份：数据卷不是备份，定期导出到宿主机或对象存储
+docker compose exec mysql sh -c 'exec mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction orderdb' &gt; backup.sql</code></pre>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td>镜像分层 / 构建缓存</td><td>每次构建从基础镜像重来，改一行代码也重新下载依赖、重新编译，CI 队列越排越长。</td><td>所有重复构建；尤其是依赖多、构建超过 1 分钟的 Java/Node 项目。</td><td>以为缓存只由命令字符串决定。实际还取决于父层、COPY 的文件内容校验和构建参数；<code>COPY . .</code> 会轻易击穿缓存。</td></tr>
+<tr><td>容器可写层</td><td>误以为容器里写的数据会跟着镜像保存，容器一重建数据就丢；或者镜像越用越大。</td><td>运行期临时文件、日志缓冲；任何需要跨重启保留的数据都不该放这里。</td><td>以为容器内修改会自动进入镜像。只有 <code>docker commit</code> 才会，但那样不可复现，生产禁止依赖它。</td></tr>
+<tr><td>namespace</td><td>容器能看到宿主机进程、端口或文件系统视图，隔离假设不成立，排查时也说不清「为什么容器里 localhost 不通」。</td><td>所有容器运行都依赖它；理解 PID 1、网络命名空间、挂载命名空间时。</td><td>以为 namespace 限制 CPU 和内存。namespace 管「看见什么」，限额由 cgroup 负责。</td></tr>
+<tr><td>cgroup</td><td>不设限制时一个内存泄漏容器能拖垮整台宿主机；也无法解释 OOMKilled 和 CPU 节流。</td><td>生产环境所有容器都要设 CPU/内存上限；排查容器被节流或被杀时。</td><td>以为限制 CPU 会导致进程被杀。CPU 是限流变慢，内存超限才会被 OOM 杀死。</td></tr>
+<tr><td>多阶段构建</td><td>最终镜像带着 Maven、JDK、源码、测试报告，体积大、漏洞多、拉取慢。</td><td>编译型语言、需要前端构建或代码生成的服务，例如 Java、Go、TypeScript。</td><td>以为 Dockerfile 里每个 <code>FROM</code> 都会成为最终镜像。默认只输出最后一个阶段。</td></tr>
+<tr><td>构建上下文 / .dockerignore</td><td>整目录（含 <code>.git</code>、<code>target</code>、<code>.env</code>）发给 daemon，构建慢、缓存频繁失效，甚至泄露密钥。</td><td>每次 <code>docker build</code>；仓库有本地产物、密钥文件或大目录时尤其必要。</td><td>以为被 ignore 的文件还能被 <code>COPY</code> 使用，或者以为只影响体积、不影响缓存。</td></tr>
+<tr><td>bridge 网络 / host 网络</td><td>容器里写 <code>localhost</code> 连数据库连到自己；端口冲突；数据库端口意外暴露到公网。</td><td>bridge 用于绝大多数容器与 Compose；host 只用于明确需要宿主机网络栈的场景。</td><td>以为同一 bridge 网络里的容器共享 <code>localhost</code>，或者以为 <code>-p</code> 是容器监听端口所必需的。容器内监听 0.0.0.0 即可，<code>-p</code> 是宿主机转发。</td></tr>
+<tr><td>volume / bind mount</td><td>数据库、上传文件在容器删除后丢失；也无法方便地备份和迁移。</td><td>数据库数据、消息队列数据、需要持久化的上传目录；开发时用 bind mount 挂源码。</td><td>以为 volume 就是可写层的一部分。volume 的生命周期独立于容器，且不受镜像构建影响；bind mount 还受宿主机权限和路径约束。</td></tr>
+<tr><td>健康检查</td><td>依赖容器还没初始化完，应用已经启动并报错；编排器也不知道该不该把流量切过来。</td><td>数据库、消息队列等有初始化时间的依赖；需要判断应用是否真的能接流量时。</td><td>以为 <code>depends_on</code> 会等到依赖就绪。默认只等启动；必须配健康检查和 <code>condition: service_healthy</code>，且应用本身仍应有重试和退避。</td></tr>
+<tr><td>镜像 tag / digest</td><td>用 <code>latest</code> 发布后无法说清线上跑的是哪次提交，回滚也不知道回哪个版本。</td><td>每次发布用不可变 tag（版本号 + 提交哈希），生产部署和审计用 digest。</td><td>以为 tag 一旦推送就不会变。tag 可以被覆盖，digest 才是内容寻址且不可变的身份。</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：取舍与容量</h2>
+<h3>取舍 1：基础镜像选小，还是选好排查</h3>
+<p>常见选项：<code>eclipse-temurin:17-jre-jammy</code>（约 250–300MB，glibc，带 shell/curl）、<code>17-jre-alpine</code>（更小，但 musl 可能让依赖本地库或 DNS 行为的应用踩坑）、<code>gcr.io/distroless/java17-debian12</code>（最小、无 shell，排障靠日志、HTTP 探针或临时 debug 容器）或 JDK 镜像。别只看体积：团队没有成熟的日志和指标体系时，distroless 会把「进容器看一眼」变成事故时长；安全合规压力大时最小镜像更合适。折中是保留 JRE + curl + tzdata，用非 root 和只读根文件系统控制风险。</p>
+<h3>取舍 2：构建缓存、可复现与 CI 成本</h3>
+<p>缓存快，但有失效边界：<code>pom.xml</code> 没变，Maven 插件和远程依赖仍可能变（SNAPSHOT、被覆盖的 tag 会让结果漂移）。所以缓存和可复现要同时设计：基础镜像固定 tag 或 digest，并定期重建吸收补丁；依赖版本锁定；CI 用 BuildKit registry cache 或持久化 agent 的 Maven 缓存，不要把整个 <code>target/</code> 缓存进仓库。多架构构建会让每条 <code>RUN</code> 在两个平台各跑一次，时间近似翻倍；是否值得看实际节点架构，别默认全开。</p>
+<h3>取舍 3：运行时隔离与可观测性的平衡</h3>
+<p>安全边界是「非 root + 最小权限 + 只读根文件系统 + seccomp/AppArmor + 不挂 docker.sock」。但加固过猛会让排障变难：去掉 shell 后 <code>docker exec</code> 进不去，靠 <code>curl localhost</code> 的健康检查也失效。原则是：探针走 HTTP，排障靠 stdout 日志、指标和只读 debug 容器，而不是常驻 sshd。Java 容器别写死 <code>-Xmx</code> 又不设内存限制；限制 <code>--memory 1g</code> 时用 <code>-XX:MaxRAMPercentage=65~75</code> 感知 cgroup，并给 Metaspace、线程栈、直接内存留余量。CPU 限制过低会频繁节流，出现「CPU 没跑满但 P99 抖动」时先查 <code>cpu.stat</code> 的 throttling。</p>
+<h3>容量与数量级估算</h3>
+<p>一台 16 vCPU / 64GiB 宿主机，<code>order-api</code> 限制 1.5 vCPU / 1GiB，预留 30% 后可用 11.2 vCPU、44.8GiB。按 CPU：<code>11.2 / 1.5 = 7.4</code>，最多 7 个实例；内存可放 44 个，瓶颈是 CPU。按 limit 预留很保守：实际只跑 100m 却给 1.5 vCPU 上限会浪费 CPU；按 P95 用量设 requests（如 0.5 vCPU）和突发上限，才能提高密度，同时接受高峰争抢。</p>
+<p>30 台机器同时拉镜像、registry 出口 1Gbps（理论 125MB/s）：180MB × 30 = 5.4GB，至少约 43 秒；1.2GB × 30 = 36GB，至少约 288 秒，还没算 TLS 和解压。共享层省流量，但每版独有层仍要传。保留 100 个版本、每个独有层 180MB 就要约 18GB，再加构建缓存、日志和 Maven 缓存；清理按「最近 N 个版本 + 缓存上限」定，别等磁盘告警。</p>
+<h3>取舍 4：镜像瘦身、仓库与安全扫描</h3>
+<p>瘦身靠多阶段、最小基础镜像、<code>--no-install-recommends</code> 和清 apt 索引，但删 shell 会牺牲排障便利。仓库按 <code>tag@sha256:digest</code> 固定内容，同一 digest 晋级生产，并做保留回收。CI 用 Trivy/Grype 扫描，阻断可修复的严重漏洞；新 CVE 持续披露，基础镜像要定期重建重扫。</p>
+<h3>三个反模式</h3>
+<div class="note danger"><strong>反模式 1：把容器当虚拟机。</strong>镜像里装 sshd、supervisord，一个容器塞应用 + 定时任务 + 日志收集；启动脚本后台化，日志写文件，排障靠 <code>docker exec</code> 改配置。结果是无法水平扩展、容器退出原因不明、镜像内配置漂移。</div>
+<div class="note danger"><strong>反模式 2：<code>latest</code> + root + 无限额 + 宿主机网络。</strong>为了「先跑起来」把安全选项全关掉，数据库端口发布到 0.0.0.0，容器以 root 运行且不设 memory limit。上线后一个内存泄漏就可能拖垮整台机器，回滚时也不知道 <code>latest</code> 对应哪个提交。</div>
+<div class="note danger"><strong>反模式 3：把 Compose 当生产高可用方案。</strong>单机 Compose 没有跨节点调度、没有控制器自愈、节点宕机就整体不可用。它适合开发和单机小服务；需要多副本、滚动更新、故障迁移时，应进入编排平台，而不是在同一台机器上多写几个 <code>restart: always</code> 自我安慰。</div>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜重构一份「能用但很糟」的 Dockerfile</strong> 团队现有的 Dockerfile 是：<br/><code>FROM maven:3.9.9-eclipse-temurin-17</code><br/><code>COPY . /app</code><br/><code>WORKDIR /app</code><br/><code>RUN mvn package</code><br/><code>CMD java -jar target/order-api.jar</code><br/>它每次 CI 从头下载依赖、最终镜像接近 1GB、以 root 运行且容器停止很慢。请指出至少四个问题并重写，要求：运行镜像只含 JRE、非 root、依赖层可缓存、测试仍由 CI 执行、日志可被 <code>docker logs</code> 看到。</div>
+<div class="answer"><strong>参考答案：</strong><p>问题：① <code>COPY . /app</code> 在打包前，任何文件变化都让依赖和编译缓存失效；② 没有 <code>.dockerignore</code>，<code>.git</code>、<code>target</code> 进入上下文；③ 单阶段，Maven/JDK/源码留在最终镜像；④ 默认 root；⑤ shell 形式 <code>CMD</code> 下 <code>java</code> 不一定是 PID 1，SIGTERM 可能收不到；⑥ 镜像构建时跑测试，多平台会重复执行。</p><p>把稳定的依赖放前面、易变的源码放后面，再用 JRE 阶段只复制产物：</p>
+<pre><code>FROM maven:3.9.9-eclipse-temurin-17 AS build
+WORKDIR /workspace
+COPY pom.xml .
+RUN mvn -B -ntp dependency:go-offline
+COPY src ./src
+RUN mvn -B -ntp clean package -DskipTests
+
+FROM eclipse-temurin:17-jre-jammy
+ENV TZ=Asia/Shanghai \
+    JAVA_OPTS="-XX:MaxRAMPercentage=75.0 -XX:+UseG1GC"
+RUN groupadd --system app \
+ &amp;&amp; useradd --system --gid app --uid 10001 --create-home app
+WORKDIR /app
+COPY --from=build --chown=app:app /workspace/target/order-api.jar /app/app.jar
+USER app
+EXPOSE 8080
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]</code></pre><p>再补 <code>.dockerignore</code> 排除 <code>.git</code>、<code>target</code>、<code>.env</code>、<code>*.log</code>；CI 在构建镜像前执行 <code>mvn verify</code>。镜像构建只做打包，测试失败在 CI 门禁直接拦截。</p></div>
+<div class="exercise"><strong>题 2｜depends_on 为什么没挡住启动失败，时区该改哪几处</strong> 新同事把 app 的依赖写成 <code>depends_on: [mysql]</code>，启动时仍偶发 <code>Communications link failure</code>。同时容器内 <code>date</code> 是 UTC，MySQL <code>SELECT NOW()</code> 也是 UTC。请给出 Compose 修复片段、应用侧仍应做什么，以及两条验证命令。</div>
+<div class="answer"><strong>参考答案：</strong><p>默认 <code>depends_on</code> 只控制启动顺序：Compose 先创建 mysql，再创建 app，但 mysql 进程启动不等于数据目录初始化完成、端口开始监听。「先启动」和「可服务」之间差一个健康检查。给 mysql 配 healthcheck（<code>mysqladmin ping</code>），app 用 <code>condition: service_healthy</code>，并保留重启策略。</p><p>应用侧不能把启动顺序当分布式保证：数据库会重启、网络会抖动。要设置连接池获取超时、启动重试与退避，并把连接失败暴露为日志和指标，而不是假设依赖永远先就绪。</p><p>时区要同时处理三层：容器 <code>TZ=Asia/Shanghai</code>；MySQL 服务端 <code>--default-time-zone=+08:00</code>；JDBC URL 的 <code>serverTimezone=Asia/Shanghai</code>。JDBC 参数只影响驱动解释时间，不会改变 MySQL 的 <code>NOW()</code>。</p>
+<pre><code>services:
+  mysql:
+    image: mysql:8.4
+    command: ["--default-time-zone=+08:00"]
+    environment:
+      TZ: Asia/Shanghai
+      # MYSQL_ROOT_PASSWORD / MYSQL_DATABASE 等同前文
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      retries: 10
+      start_period: 30s
+  app:
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      TZ: Asia/Shanghai
+      SPRING_DATASOURCE_URL: "jdbc:mysql://mysql:3306/orderdb?useUnicode=true&amp;characterEncoding=utf8&amp;serverTimezone=Asia/Shanghai"
+    restart: unless-stopped
+volumes:
+  mysql-data:
+
+# 验证：应用容器系统时间 + MySQL 会话时间
+docker compose exec app date
+docker compose exec mysql sh -c 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE" -e "SELECT NOW(), @@global.time_zone, @@session.time_zone;"'</code></pre></div>
+<div class="exercise"><strong>题 3｜一台机器能放几个实例，镜像变大要多等多久</strong> 一台 16 vCPU / 64GiB 宿主机，<code>order-api</code> 限制 1.5 vCPU / 1GiB，系统预留 30%。最多能放多少个实例？若镜像从 180MB 涨到 1.2GB，30 台机器同时发布、registry 出口 1Gbps，理论上多等多久？再给出三条不牺牲可观测性的运行时加固措施。</div>
+<div class="answer"><strong>参考答案：</strong><p>可用 <code>16 × 0.7 = 11.2 vCPU</code>、<code>64 × 0.7 = 44.8GiB</code>。按 CPU：<code>floor(11.2 / 1.5) = 7</code>；按内存：<code>floor(44.8 / 1) = 44</code>。CPU 是瓶颈，最多 7 个。这是按 limit 预留的保守值；按 P95 用量设 requests 能提高密度，但要压测突发争抢。</p><p>1Gbps 约 125MB/s：180MB × 30 = 5.4GB，至少约 43 秒；1.2GB × 30 = 36GB，至少约 288 秒。理论多等约 4 分钟，实际还要加 TLS、解压开销；共享层省流量，但每版独有层仍要传。</p><p>加固可选：非 root + 只读根文件系统 + tmpfs 挂 <code>/tmp</code> + <code>--cap-drop ALL</code> + <code>no-new-privileges:true</code> + 端口只绑 <code>127.0.0.1</code>；日志仍走 stdout/stderr、保留 HTTP 健康端点，排障靠日志而不是 sshd。对应命令：</p>
+<pre><code>docker run -d --name order-api \
+  --read-only --tmpfs /tmp:rw,nosuid,size=64m \
+  --cap-drop ALL --security-opt no-new-privileges:true \
+  --cpus 1.5 --memory 1g --memory-swap 1g \
+  -p 127.0.0.1:8080:8080 \
+  registry.example.com/order/order-api:1.0.0</code></pre></div>
+
+<h2 id="check">八、自检：你能用自己的话解释吗</h2>
+<ul>
+  <li>为什么「镜像分层 + 可写层」意味着容器删除后数据会丢？什么情况下数据能活下来，什么情况下命名卷也会被删？</li>
+  <li>为什么 <code>COPY . .</code> 放到 <code>mvn dependency:go-offline</code> 前面会让缓存几乎完全失效？除了命令本身，缓存 key 还受什么影响？</li>
+  <li>namespace 和 cgroup 各自解决什么问题？为什么「CPU 被限制」通常表现为变慢，而「内存被限制」可能表现为进程被杀？</li>
+  <li>为什么容器里的主进程必须是前台进程，并且最好 <code>exec</code> 成 PID 1？后台启动 + 文件日志会同时破坏哪两件事？</li>
+  <li>bridge 网络、<code>-p 127.0.0.1:8080:8080</code>、Compose 服务名 DNS、容器内 <code>localhost</code> 四者是什么关系？为什么数据库端口不应该写成 <code>3306:3306</code>？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>Docker 解决了制品的一致构建与运行隔离，但手工执行 <code>docker build</code>、<code>docker push</code> 和上机重启仍不可审计、不可回滚，也无法在合入代码时自动拦截测试失败。下一本把这条交付链写进流水线：<a href="./14-Jenkins与CICD.html">14 · Jenkins 与 CI/CD</a>，包括单测与静态检查门禁、凭证隔离、推送不可变 tag、滚动部署与失败回滚。</p>
+
+<footer>后端架构师学习手册 · 13/25 · Docker 容器化</footer>
+</div>
+</body>
+</html>

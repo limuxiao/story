@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>后端架构师学习手册 · 目录索引</title>
+<link rel="stylesheet" href="./manual.css"/>
+<style>
+  .index-nav{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+  .index-nav a{font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 10px;color:var(--accent-deep)}
+  .index-nav a:hover{border-color:var(--accent);background:var(--accent-soft);text-decoration:none}
+  .index-foot{margin-top:48px;padding-top:16px;border-top:1px solid var(--line);color:var(--muted);font-size:12.5px;text-align:center}
+  .domain-jump{margin-left:6px;font-size:12px;color:var(--muted);font-weight:500}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">BACKEND ARCHITECT · INDEX</span>
+  <h1>后端架构师学习手册</h1>
+  <p class="lead">25 本实战手册 + 1 张技能地图，按 8 大能力域分组。点击任意卡片进入对应页面。</p>
+  <div class="pills">
+    <span class="pill pi">8 大能力域</span>
+    <span class="pill pg">25 本实战手册</span>
+    <span class="pill pa">建议先读 00 技能地图</span>
+  </div>
+  <nav>
+    <a href="#start">开始</a>
+    <a href="#domain-a">A 架构判断</a>
+    <a href="#domain-b">B 计算机内功</a>
+    <a href="#domain-c">C 应用架构</a>
+    <a href="#domain-d">D 数据与搜索</a>
+    <a href="#domain-e">E 分布式与集成</a>
+    <a href="#domain-f">F 稳定性与安全</a>
+    <a href="#domain-g">G 实时与多媒体</a>
+    <a href="#domain-h">H 交付与云原生</a>
+  </nav>
+</header>
+
+<h2 id="start">开始</h2>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./00-后端架构师技能地图.html">
+    <span class="idx">00</span>
+    <span>
+      <span class="ttl">后端架构师技能地图<span class="badge-core">建议先读</span></span>
+      <span class="desc">8 大能力域、25 本手册的总览：能力分层依赖、成长路线、手册索引与阅读顺序。</span>
+    </span>
+  </a></li>
+</ul>
+
+<h2 id="domain-a">A. 架构判断与工程领导力</h2>
+<p class="domain-note">这一域决定“方向对不对、能不能落地”。</p>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./17-系统架构设计.html">
+    <span class="idx">17</span>
+    <span>
+      <span class="ttl">系统架构设计<span class="badge-core">核心</span></span>
+      <span class="desc">需求拆解、容量估算、高可用与一致性组合、技术选型、灰度演进、ADR 与架构评审。</span>
+    </span>
+  </a></li>
+  <li><a class="toc-item" href="./25-架构师软技能与技术领导力.html">
+    <span class="idx">25</span>
+    <span>
+      <span class="ttl">架构师软技能与技术领导力<span class="badge-new">新增</span></span>
+      <span class="desc">利益相关方沟通、结构化表达、ADR、架构评审主持、技术债务治理与带人。</span>
+    </span>
+  </a></li>
+</ul>
+
+<h2 id="domain-b">B. 计算机与语言内功</h2>
+<p class="domain-note">这一域决定“能不能看穿现象”。</p>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./01-计算机网络与HTTP.html">
+    <span class="idx">01</span>
+    <span>
+      <span class="ttl">计算机网络与 HTTP 基础</span>
+      <span class="desc">TCP 握手与挥手、HTTP/HTTPS 报文、DNS、TLS、Keep-Alive、HTTP/2、连接池与超时。</span>
+    </span>
+  </a></li>
+  <li><a class="toc-item" href="./02-Linux与Shell.html">
+    <span class="idx">02</span>
+    <span>
+      <span class="ttl">Linux 与 Shell 运维</span>
+      <span class="desc">进程、端口、文件描述符、权限、systemd、日志、磁盘、管道与文本处理。</span>
+    </span>
+  </a></li>
+  <li><a class="toc-item" href="./03-Java并发与JVM.html">
+    <span class="idx">03</span>
+    <span>
+      <span class="ttl">Java 并发与 JVM</span>
+      <span class="desc">线程池、锁、内存模型、GC、堆栈与 OOM、JVM 调优。</span>
+    </span>
+  </a></li>
+  <li><a class="toc-item" href="./18-数据结构与算法思维.html">
+    <span class="idx">18</span>
+    <span>
+      <span class="ttl">数据结构与算法思维<span class="badge-new">新增</span></span>
+      <span class="desc">复杂度分析、哈希与堆、TopK、布隆过滤器、滑动窗口与令牌桶、一致性哈希。</span>
+    </span>
+  </a></li>
+</ul>
+
+<h2 id="domain-c">C. 应用架构与代码工程</h2>
+<p class="domain-note">这一域决定“变化能不能被关在局部”。</p>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./04-Spring-Boot架构.html">
+    <span class="idx">04</span>
+    <span>
+      <span class="ttl">Spring Boot 与分层架构</span>
+      <span class="desc">请求生命周期、IoC/DI、自动配置、分层职责、事务传播、全局异常、配置管理。</span>
+    </span>
+  </a></li>
+  <li><a class="toc-item" href="./21-设计模式与DDD代码架构.html">
+    <span class="idx">21</span>
+    <span>
+      <span class="ttl">设计模式、DDD 与代码架构<span class="badge-new">新增</span></span>
+      <span class="desc">SOLID、策略/工厂/适配器/仓储、领域驱动设计、限界上下文、六边形架构、模块化单体。</span>
+    </span>
+  </a></li>
+  <li><a class="toc-item" href="./06-MyBatis与动态SQL.html">
+    <span class="idx">06</span>
+    <span>
+      <span class="ttl">MyBatis 与动态 SQL</span>
+      <span class="desc">Mapper 映射、#{} 与 ${}、动态 SQL 标签、批量操作、注入防护与排序白名单。</span>
+    </span>
+  </a></li>
+</ul>
+
+<h2 id="domain-d">D. 数据、搜索与数据工程</h2>
+<p class="domain-note">这一域决定“数据放在哪、怎么查、怎么流”。</p>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./05-数据库与SQL优化.html">
+    <span class="idx">05</span>
+    <span>
+      <span class="ttl">数据库设计与 SQL 优化</span>
+      <span class="desc">范式与反范式、B+ 树索引、回表与覆盖索引、EXPLAIN、事务隔离与 MVCC、锁、深分页、分库分表。</span>
+    </span>
+  </a></li>
+  <li><a class="toc-item" href="./07-Redis缓存与分布式锁.html">
+    <span class="idx">07</span>
+    <span>
+      <span class="ttl">Redis 缓存与分布式锁</span>
+      <span class="desc">数据结构与淘汰、缓存穿透/击穿/雪崩、缓存一致性、分布式锁、限流、持久化与集群。</span>
+    </span>
+  </a></li>
+  <li><a class="toc-item" href="./22-搜索引擎与Elasticsearch.html">
+    <span class="idx">22</span>
+    <span>
+      <span class="ttl">搜索引擎与 Elasticsearch<span class="badge-new">新增</span></span>
+      <span class="desc">倒排索引、分词与 Mapping、相关性评分、深分页、索引别名、分片副本、MySQL 到 ES 同步与对账。</span>
+    </span>
+  </a></li>
+  <li><a class="toc-item" href="./23-数据工程与实时计算.html">
+    <span class="idx">23</span>
+    <span>
+      <span class="ttl">数据工程与实时计算<span class="badge-new">新增</span></span>
+      <span class="desc">OLTP 与 OLAP、数仓分层、批处理与流处理、CDC、Kafka/Flink、事件时间与水位线、Checkpoint。</span>
+    </span>
+  </a></li>
+</ul>
+
+<h2 id="domain-e">E. 分布式与集成</h2>
+<p class="domain-note">这一域决定“多个服务、多个数据库怎么可靠协作”。</p>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./08-消息队列.html">
+    <span class="idx">08</span>
+    <span>
+      <span class="ttl">消息队列：RabbitMQ 与 Kafka</span>
+      <span class="desc">异步解耦、削峰、Exchange/分区模型、持久化、手动 ack、重试与死信、消息幂等、消息堆积。</span>
+    </span>
+  </a></li>
+  <li><a class="toc-item" href="./09-微服务与RPC.html">
+    <span class="idx">09</span>
+    <span>
+      <span class="ttl">微服务与 RPC</span>
+      <span class="desc">服务拆分边界、注册发现、网关、负载均衡、超时重试、限流熔断、gRPC/REST、配置中心、链路治理。</span>
+    </span>
+  </a></li>
+  <li><a class="toc-item" href="./10-分布式系统与一致性.html">
+    <span class="idx">10</span>
+    <span>
+      <span class="ttl">分布式系统与一致性</span>
+      <span class="desc">CAP/BASE、幂等设计、分布式事务（2PC/TCC/SAGA/本地消息表/Outbox）、重试去重、对账补偿。</span>
+    </span>
+  </a></li>
+</ul>
+
+<h2 id="domain-f">F. 稳定性与安全</h2>
+<p class="domain-note">这一域决定“最坏情况下会怎样”。</p>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./19-安全架构与认证授权.html">
+    <span class="idx">19</span>
+    <span>
+      <span class="ttl">安全架构与认证授权<span class="badge-new">新增</span></span>
+      <span class="desc">威胁建模、OAuth2/OIDC、JWT 与 Session、RBAC/ABAC、对象级越权、CSRF/XSS/SSRF、密钥管理与审计。</span>
+    </span>
+  </a></li>
+  <li><a class="toc-item" href="./20-高可用容灾与稳定性工程.html">
+    <span class="idx">20</span>
+    <span>
+      <span class="ttl">高可用、容灾与稳定性工程<span class="badge-new">新增</span></span>
+      <span class="desc">SLO 与错误预算、故障域、超时预算、重试退避与抖动、舱壁隔离、熔断限流、多活、RTO/RPO、备份恢复、混沌演练。</span>
+    </span>
+  </a></li>
+  <li><a class="toc-item" href="./16-可观测性与性能调优.html">
+    <span class="idx">16</span>
+    <span>
+      <span class="ttl">可观测性与性能调优</span>
+      <span class="desc">日志、指标、链路追踪、告警、SLO、压测、瓶颈定位、容量规划。</span>
+    </span>
+  </a></li>
+</ul>
+
+<h2 id="domain-g">G. 实时与多媒体</h2>
+<p class="domain-note">这一域决定“服务端如何持续、低延迟地把数据推给客户端”。</p>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./11-SSE与WebSocket.html">
+    <span class="idx">11</span>
+    <span>
+      <span class="ttl">SSE 与 WebSocket 实时通信</span>
+      <span class="desc">SSE 协议与 SseEmitter、心跳与断线重连、WebSocket 双向通信、Sticky Session、多实例广播、Nginx 配置与连接数。</span>
+    </span>
+  </a></li>
+  <li><a class="toc-item" href="./12-音视频推流与流媒体.html">
+    <span class="idx">12</span>
+    <span>
+      <span class="ttl">音视频推流与流媒体</span>
+      <span class="desc">采集/编码/封装/传输/播放全链路、H.264/AAC、RTMP/HLS/WebRTC 对比、GOP 与延迟、FFmpeg、MediaMTX、带宽估算。</span>
+    </span>
+  </a></li>
+</ul>
+
+<h2 id="domain-h">H. 交付与云原生</h2>
+<p class="domain-note">这一域决定“基础设施能否被复现、审计和快速恢复”。</p>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./13-Docker容器化.html">
+    <span class="idx">13</span>
+    <span>
+      <span class="ttl">Docker 容器化</span>
+      <span class="desc">镜像分层、Dockerfile 与多阶段构建、镜像瘦身、数据卷、网络、docker compose、健康检查与资源限制。</span>
+    </span>
+  </a></li>
+  <li><a class="toc-item" href="./14-Jenkins与CICD.html">
+    <span class="idx">14</span>
+    <span>
+      <span class="ttl">Jenkins 与 CI/CD</span>
+      <span class="desc">声明式 Pipeline、Jenkinsfile、Agent、凭证管理、构建缓存、镜像推送、滚动部署、回滚、质量门禁。</span>
+    </span>
+  </a></li>
+  <li><a class="toc-item" href="./15-Kubernetes云原生.html">
+    <span class="idx">15</span>
+    <span>
+      <span class="ttl">Kubernetes 与云原生</span>
+      <span class="desc">Pod/Deployment/Service/Ingress/ConfigMap/Secret、探针、滚动更新、HPA、资源配额、调度与故障排查。</span>
+    </span>
+  </a></li>
+  <li><a class="toc-item" href="./24-基础设施即代码与配置管理.html">
+    <span class="idx">24</span>
+    <span>
+      <span class="ttl">基础设施即代码与配置管理<span class="badge-new">新增</span></span>
+      <span class="desc">Terraform 声明式资源、Provider 与 Module、远程 State、Ansible 幂等配置、GitOps、密钥管理与变更审计。</span>
+    </span>
+  </a></li>
+</ul>
+
+<div class="index-foot">共 26 个页面：00 技能地图 + 01–25 实战手册。点击卡片进入对应页面。</div>
+</div>
+</body>
+</html>

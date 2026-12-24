@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>01 · 计算机网络与 HTTP 基础｜后端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css"/>
+</head>
+<body>
+<div class="wrap">
+<header>
+<span class="tag">BACKEND ARCHITECT · 01</span>
+<h1>计算机网络与 HTTP 基础</h1>
+<p class="lead">晚高峰订单查询 P99 从 120ms 涨到 3.2s，CPU、GC、MySQL 都正常——真正的原因藏在 TIME_WAIT、连接池和层层叠加的超时重试里。</p>
+<div class="pills">
+<span class="pill pi">TCP / IP</span>
+<span class="pill pi">HTTP/1.1 · 2 · 3</span>
+<span class="pill pi">TLS / DNS</span>
+<span class="pill pg">curl · ss · openssl · tcpdump</span>
+<span class="pill pa">超时预算 · 重试 · 连接池</span>
+</div>
+<nav>
+<a href="#problem">问题现场</a>
+<a href="#model">心智模型</a>
+<a href="#walk">从零跑通</a>
+<a href="#debug">失败现场</a>
+<a href="#terms">名词对照</a>
+<a href="#architect">架构取舍</a>
+<a href="#exercise">练习</a>
+<a href="#check">自检</a>
+<a href="#next">下一步</a>
+</nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+<h4>晚高峰，订单查询 P99 从 120ms 涨到 3.2s</h4>
+<p>电商的 <code>order-query</code> 有 12 个实例，前面是 Nginx 网关，后面同步调用库存 <code>stock-api</code> 和支付渠道 <code>pay-gateway</code>。压测时单实例 200 QPS、P99 130ms；真实大促 20:05 流量只涨到压测的 1.3 倍，网关却成片 502/504，比例从 0.1% 升到 4.7%。</p>
+<p>值班同学查了一圈：CPU 18%，GC 8ms，MySQL 无慢查询，stock-api 正常。故障却「不在任何一台机器上」。卡住人的是三个问题：</p>
+<ul>
+<li>流量只涨 30%，为什么连接突然不够用？<code>ss -s</code> 里 2.8 万个 <code>TIME_WAIT</code> 从哪来？</li>
+<li>pay-gateway 从 200ms 抖到 2s，为什么 200 个 Tomcat 线程全部卡住，连不调支付的「订单详情」也超时？</li>
+<li>零点整一批请求报 <code>SSLHandshakeException</code>，同实例另一批却正常，为什么故障像「随机」的？</li>
+</ul>
+<p>它们对应本章三块内容：<strong>连接生命周期</strong>（TIME_WAIT 与临时端口）、<strong>超时与重试</strong>（连接池与重试风暴）、<strong>HTTPS 与证书</strong>（TLS 握手与长连接）——平时看不见，一出问题就是「机器都没问题，服务却不可用」。</p>
+</div>
+<p>学完这一章，你应该能做到：</p>
+<ul>
+<li>用 <code>curl -w</code>、<code>ss</code>、<code>openssl s_client</code>、<code>tcpdump</code> 把慢请求定位到 DNS、TCP、TLS、HTTP 或客户端治理中的具体一层，而不是靠重启和猜；</li>
+<li>讲清三次握手 / 四次挥手、TIME_WAIT、滑动窗口与拥塞控制、Keep-Alive，以及 HTTP/1.1、2、3 各自解决什么；</li>
+<li>写出自洽的<strong>超时预算</strong>，决定哪些请求能重试、几次、怎么退避，并用连接池与容量估算兜住最坏情况；</li>
+<li>在架构评审中取舍长连接、重试与快速失败、HTTP/2 与 HTTP/3、网关终止 TLS 与 mTLS。</li>
+</ul>
+
+<h2 id="model">二、心智模型</h2>
+<div class="model">
+<h4>一个比喻：给仓库打一通专线电话</h4>
+<ul>
+<li><strong>DNS 是查号台</strong>：告诉你 <code>order.shop.com</code> 的号码是 <code>10.20.3.11</code>，并把结果记一阵子（TTL）；号码换了但记录没过期，你就一直打给旧号码。</li>
+<li><strong>TCP 是「先确认双方都在」的线路</strong>：先问「听得到吗」（SYN），对方答「听得到，你呢」（SYN+ACK），你再答「也听得到」（ACK）；挂断也要各自确认（FIN / ACK），<b>先挂的人</b>还要等一会儿（2MSL）才拆线，防止最后一句确认丢了、对方重拨时没人接。</li>
+<li><strong>TLS 是对暗号、换加密话筒</strong>：亮明身份（证书）、协商出只有彼此知道的密钥，之后全程加密；TLS 1.2 要 2 个往返，TLS 1.3 只要 1 个。</li>
+<li><strong>HTTP 是对话语法，连接池是公司总机</strong>：每次都是「请求行 + 头 + 正文」对「状态行 + 头 + 正文」。1.1 是单车道，2 把货拆成带编号的小包同时发，3 换了一条不排队的路（UDP）。总机预先接通几条线路反复用，但要管好「线路被慢请求占住」「空闲太久被对端挂断」。</li>
+</ul>
+<pre>
+一次 HTTPS 请求的生命周期（也是排障的检查顺序）
+
+  客户端                             服务端
+    │ ① DNS: order.shop.com → 10.20.3.11（按 TTL 缓存）
+    │ ② SYN ──────────────────────────────►│ SYN_RCVD
+    │   ◄────────────────────── SYN + ACK  │
+    │   ACK ──────────────────────────────►│ ESTABLISHED
+    │ ③ TLS 1.3 握手（1-RTT）
+    │   ClientHello(SNI, key_share) ──────►│
+    │   ◄───── ServerHello + 证书 + Finished
+    │ ④ HTTP 请求 / 响应：GET /orders/1001 → 200 OK + body（同一连接可复用多次）
+    │ 空闲 keepalive_timeout 后由一方发 FIN 关闭
+</pre>
+</div>
+<p>各层分工：<strong>DNS 找地址，TCP 保可靠，TLS 保安全，HTTP 定语义</strong>，客户端治理（连接池 / 超时 / 重试 / 熔断）决定故障时是「快速失败」还是「全站雪崩」。</p>
+
+<h3>TCP：为什么握手三次、挥手四次</h3>
+<p>三次握手是交换并确认双方的初始序列号（ISN）：客户端说「起始编号是 x」，服务端确认 x 并给出 y，客户端再确认 y。只握两次，服务端无法确认客户端收到了 y，失效的重复 SYN 还会让它白建连接——第三次证明的是<strong>双向可达</strong>。四次挥手是因为 TCP <strong>全双工</strong>：一方发 FIN 只表示「我不再发数据」，另一方可能还有数据，所以先回 ACK、发完再发 FIN。<strong>先发 FIN 的一方</strong>进入 <code>TIME_WAIT</code> 等 2MSL（Linux 固定 60 秒），既能在最后 ACK 丢失时接住重发的 FIN，也让旧报文消亡。它在<strong>主动关闭方</strong>，与谁是服务端无关；<code>tcp_fin_timeout</code> 管的是 <code>FIN_WAIT_2</code>，改不了它。</p>
+
+<h3>滑动窗口与拥塞控制：两个「别发太快」</h3>
+<p>实际可发送量是 <code>min(rwnd, cwnd)</code>。<strong>rwnd 由接收方通告</strong>（「我缓冲区还剩 64KB」），处理不过来就缩小，是端到端流控，保护<strong>接收方内存</strong>。<strong>cwnd 由发送方维护</strong>：慢启动每 RTT 翻倍（约 10 个 MSS 起步），到 ssthresh 后每 RTT 只加约 1 个 MSS；丢包时（3 个重复 ACK 快重传，超时则 cwnd 归 1）减半或归零，保护的是<strong>整条网络</strong>。新连接的头几批数据要花若干 RTT 把 cwnd「暖」起来，所以高延迟链路上每请求新建连接特别吃亏。</p>
+
+<h3>HTTP/1.1、HTTP/2、HTTP/3</h3>
+<ul>
+<li><strong>1.1</strong>：默认持久连接，<code>Host</code> 头做虚拟主机；同连接上响应必须按序返回，有<strong>队头阻塞</strong>，浏览器只能每域名开 6 条左右连接。</li>
+<li><strong>2</strong>：二进制分帧 + <strong>流多路复用</strong>，一条 TCP 连接并发交错多个请求，HPACK 压缩头部，ALPN 协商出 <code>h2</code>。它消灭了 HTTP 层队头阻塞，没消灭 TCP 层的：丢一个包所有流都等重传。适合内网、请求密集、头部大的调用（gRPC 就跑在 HTTP/2 上）。</li>
+<li><strong>3</strong>：传输层换成基于 UDP 的 <strong>QUIC</strong>，每个流独立重传；TLS 1.3 内置于握手，1-RTT 建连、会话恢复可 0-RTT；Connection ID 让切网不断连。代价是部分网络限速或封禁 UDP。公网移动端、弱网是它的主场。</li>
+</ul>
+
+<h3>报文、状态码与会用错的头</h3>
+<p>请求首行如 <code>POST /api/orders HTTP/1.1</code>，常用头 <code>Host</code>、<code>Content-Length</code>、<code>Idempotency-Key</code>（重试去重）、<code>X-Request-Id</code>（追踪）；空行后是正文，响应首行是 <code>HTTP/1.1 201 Created</code> 状态行。<code>502</code> 是代理连上了上游但回的不是合法响应，<code>504</code> 是代理等上游超时，<code>503</code> 是暂时不可用（常带 <code>Retry-After</code>），<code>429</code> 被限流——看到 502/504 先查代理到上游这一段。<code>Content-Length</code> 与 <code>chunked</code> 二选一；<code>X-Forwarded-For</code> 取<strong>可信代理追加的那一段</strong>，第一个值可伪造。</p>
+
+<h3>TLS、证书与 DNS</h3>
+<p>TLS 握手同时完成：<strong>协商算法</strong>、<strong>验证身份</strong>（逐级验签到受信任根证书，检查域名与有效期）、<strong>交换密钥</strong>（TLS 1.3 在 ClientHello 里直接带 key_share，1-RTT 完成）。SNI 是 ClientHello 里的域名（让一台 IP 托管多个站点），ALPN 谈好用 <code>h2</code> 还是 <code>http/1.1</code>，两者都能用 <code>openssl s_client</code> 看到。证书事故基本是三个低级错误：<strong>忘了续期</strong>（免费证书常见 90 天）、<strong>只配叶证书没下发中间证书</strong>（浏览器可能靠缓存补全，Java 客户端直接失败）、<strong>客户端 truststore 太旧</strong>。排查顺序：对端证书 → 链是否完整 → 本机时间 → 信任库。</p>
+<p>DNS 先查 hosts 再查 DNS 服务器，递归解析器按 TTL 缓存，失败也有<strong>负缓存</strong>；JVM 进程内还会再缓存（默认正缓存 30 秒）。所以「DNS 切了 Java 还在连旧 IP」很正常——别指望 DNS 做秒级切换。</p>
+
+<h2 id="walk">三、从零跑通</h2>
+<pre><code># /opt/lab/upstream.py：说 HTTP/1.1 并支持长连接的最小上游；运行：python3 /opt/lab/upstream.py &amp;
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"          # 默认是 HTTP/1.0，一请求一断开，长连接无从谈起
+    def do_GET(self):
+        body = b'{"status":"UP"}'
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))  # HTTP/1.1 靠它划分消息边界
+        self.end_headers()
+        self.wfile.write(body)
+        print(f"served {self.path} from {self.client_address}", flush=True)  # 看客户端端口是否相同
+ThreadingHTTPServer(("127.0.0.1", 8081), Handler).serve_forever()
+</code></pre>
+<pre><code># ① 自签证书：-addext subjectAltName 不能省，现代客户端只认 SAN 不认 CN
+sudo openssl req -x509 -newkey rsa:2048 -nodes -days 30 \
+  -keyout /etc/nginx/certs/shop.key -out /etc/nginx/certs/shop.crt \
+  -subj "/CN=order.shop.local" -addext "subjectAltName=DNS:order.shop.local"
+# ② 启动上游；③ 把域名指向本机（实验用 hosts，生产靠 DNS）
+nohup python3 /opt/lab/upstream.py &gt; /tmp/upstream.log 2&gt;&amp;1 &amp;
+grep -q order.shop.local /etc/hosts || echo "127.0.0.1 order.shop.local" | sudo tee -a /etc/hosts
+</code></pre>
+<pre><code># /etc/nginx/conf.d/order-lab.conf
+upstream order_backend {
+    server 127.0.0.1:8081;
+    keepalive 32;               # 每个 worker 保留 32 条空闲回源连接
+    keepalive_timeout 60s;      # 空闲 60s 关闭；要小于上游自己的 keepalive 超时
+}
+server {
+    listen 443 ssl;
+    http2 on;                   # nginx &gt;= 1.25；更早版本写 listen 443 ssl http2;
+    server_name order.shop.local;
+    ssl_certificate     /etc/nginx/certs/shop.crt;
+    ssl_certificate_key /etc/nginx/certs/shop.key;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    location = /health { access_log off; return 200 "ok\n"; }
+    location / {
+        proxy_pass http://order_backend;
+        proxy_http_version 1.1;             # 默认 1.0，必须改 1.1 才能复用
+        proxy_set_header Connection "";     # 清掉默认的 Connection: close，否则一请求一断
+        proxy_set_header Host $host;
+        proxy_connect_timeout 1s;           # 建连快速失败，不拖住 worker
+        proxy_read_timeout    2s;           # 等上游响应最多 2s，必须小于入口总超时
+        proxy_next_upstream error timeout http_502;
+        proxy_next_upstream_tries 2;        # 最多换一台重试 1 次；默认不重试非幂等请求
+    }
+}
+sudo nginx -t &amp;&amp; sudo nginx -s reload   # 先验语法再平滑重载，不中断在途连接
+</code></pre>
+<pre><code># ④ 分层看一次请求：curl -v 的 * 行就是握手，&gt; 是请求，&lt; 是响应
+curl -v --cacert /etc/nginx/certs/shop.crt https://order.shop.local/health -o /dev/null
+# * Connected to order.shop.local (127.0.0.1) port 443 (#0)
+# * SSL connection using TLSv1.3 / TLS_AES_256_GCM_SHA384
+# * Server certificate: subject: CN=order.shop.local ; expire date: Jan 21 08:00:00 2027 GMT
+# &gt; GET /health HTTP/1.1                      &lt; HTTP/1.1 200 OK    &lt; Connection: keep-alive
+
+# ⑤ 客户端连接复用：3 个 URL 只建一次连接，后两个出现 Re-using
+curl -sv --cacert /etc/nginx/certs/shop.crt \
+  https://order.shop.local/orders/1 https://order.shop.local/orders/2 https://order.shop.local/orders/3 \
+  -o /dev/null 2&gt;&amp;1 | grep -E 'Re-using|Connected to'
+# * Connected to order.shop.local (127.0.0.1) port 443 (#0) / * Re-using existing connection ...
+
+# ⑥ 回源侧：3 次请求只应有 1 条到 8081 的 ESTABLISHED 连接
+ss -tan state established '( dport = :8081 )'     # ESTAB  0  0  127.0.0.1:51344  127.0.0.1:8081
+
+# ⑦ 脱离 HTTP 单独看 TLS：版本、套件、ALPN、校验码；-servername 就是 SNI
+openssl s_client -connect order.shop.local:443 -servername order.shop.local -alpn h2,http/1.1 &lt;/dev/null 2&gt;/dev/null \
+  | grep -E 'Protocol|Cipher is|ALPN protocol|Verify return code'
+# Protocol: TLSv1.3 / Cipher is TLS_AES_256_GCM_SHA384 / ALPN protocol: h2 / Verify return code: 0 (ok)
+
+# ⑧ 抓包只看 SYN / FIN / RST：握手顺序、谁先挂断一清二楚
+sudo tcpdump -i any -nn -c 4 'tcp port 443 and (tcp[tcpflags] &amp; (tcp-syn|tcp-fin|tcp-rst) != 0)'
+# SYN 127.0.0.1.51512 &gt; 127.0.0.1.443  |  SYN-ACK 443 &gt; 51512  |  ACK 51512 &gt; 443
+# FIN 127.0.0.1.443 &gt; 127.0.0.1.51512: Flags [F.]   ← 443 先关，TIME_WAIT 落在这一侧
+</code></pre>
+
+<table>
+<tr><th>代码 / 命令</th><th>为什么这么写</th><th>不这么写会怎样</th></tr>
+<tr><td><code>protocol_version = "HTTP/1.1"</code> + <code>Content-Length</code></td><td>1.1 复用连接的前提是消息有明确边界，接收方才知道响应何时结束。</td><td>上游一请求一断，或没有长度只能读到关闭，keepalive 失效。</td></tr>
+<tr><td><code>-addext "subjectAltName=…"</code></td><td>现代客户端只按 SAN 校验证书主机名，不再回退到 CN。</td><td>CN 写对仍报 <code>no alternative certificate subject name matches</code>。</td></tr>
+<tr><td><code>upstream keepalive 32; keepalive_timeout 60s;</code></td><td>每个 worker 留一池空闲回源连接；空闲超时比上游短，由 Nginx 先关。</td><td>每条回源新建 TCP；设得比上游长会拿到半死连接，偶发 502。</td></tr>
+<tr><td><code>proxy_http_version 1.1;</code> 与 <code>proxy_set_header Connection "";</code></td><td>Nginx 默认用 1.0 回源并带 <code>Connection: close</code>，两行缺一不可。</td><td>只配 keepalive 不配这两行，回源仍是短连接。</td></tr>
+<tr><td><code>proxy_connect_timeout 1s; proxy_read_timeout 2s;</code></td><td>这一跳独立短超时，快速释放 worker；2s 必须小于入口总预算。</td><td>默认 60s：上游一卡 worker 被占满，Nginx 自己先瘫痪，全站 504。</td></tr>
+<tr><td><code>proxy_next_upstream_tries 2;</code></td><td>限定次数，只在 error / timeout / 502 换节点；默认不重试非幂等请求。</td><td>次数调大或加 <code>non_idempotent</code>，上游一抖就重试放大，甚至重复下单。</td></tr>
+<tr><td><code>curl -v</code> 与 <code>-w 'time_connect / time_appconnect / time_starttransfer'</code></td><td>前者看握手与证书细节；后者把耗时拆成 DNS、建连、TLS、首字节，慢在哪段一目了然。</td><td>只 <code>curl -s</code> 看结果，分不清 DNS、握手还是业务。</td></tr>
+<tr><td><code>openssl s_client -servername … -alpn h2,http/1.1</code></td><td>脱离 HTTP 看 TLS：版本、套件、ALPN 是否为 h2、链校验码；多站点必须带 SNI。</td><td>不带 SNI 可能拿到默认站点证书；只靠 curl 看不出 ALPN 协商结果。</td></tr>
+<tr><td><code>ss -tan state established '( dport = :8081 )'</code></td><td>按状态和端口过滤，直接验证「回源只复用成 1 条连接」。</td><td><code>netstat -an | grep</code> 混着 LISTEN / TIME_WAIT，数不清活跃连接。</td></tr>
+<tr><td><code>tcpdump 'tcp[tcpflags] &amp; (tcp-syn|tcp-fin|tcp-rst) != 0'</code></td><td>只抓三类标志包，短时间看清握手、挥手顺序和谁先发 FIN。</td><td>抓全量包在 QPS 高时刷屏或丢包，漏掉关键事件。</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+<h4>现场一：TIME_WAIT 堆积，客户端临时端口耗尽</h4>
+<p><span class="stage">现象</span>压测 3 分钟后，Nginx 日志从 <code>upstream timed out</code> 变成 <code>connect() failed (99: Cannot assign requested address)</code>。<code>ss -s</code> 显示 <code>timewait 28412</code>，到 8080 的 TIME_WAIT 约 2.7 万，随后监控上报和 DNS 查询也超时。</p>
+<p><span class="stage">原因</span>每个请求都 <code>HttpClients.createDefault()</code> 新建客户端、用完即关，客户端成了主动关闭方，每条连接留下 60 秒 TIME_WAIT（250 QPS × 60s ≈ 1.5 万条，加上重试和监控到 2.7 万）。到同一目标时本地端口不能复用，而默认临时端口 32768–60999 只有约 2.8 万个——耗尽的不是连接数，是<strong>到同一目标的临时端口</strong>。每次新建客户端还各自带连接池和回收线程，本身也是泄漏。</p>
+<p><span class="stage">修复</span>根因是改成进程级共享的连接池长连接（Nginx 回源同理）。内核侧只做兜底：<code>/etc/sysctl.d/99-tcp.conf</code> 里设 <code>net.ipv4.ip_local_port_range = 15000 65000</code>、<code>net.ipv4.tcp_tw_reuse = 1</code> 后执行 <code>sysctl --system</code>；<code>tcp_tw_recycle</code> 在 4.12 已移除且 NAT 下会丢包，不要用。</p>
+<pre><code>// 反例：每次请求 createDefault()，用完即关，还各自带连接池和回收线程
+// 正确：进程共享一个带连接池的客户端（Spring 声明为 @Bean(destroyMethod = "close")）
+PoolingHttpClientConnectionManager cm = new PoolingHttpClientConnectionManager();
+cm.setMaxTotal(400);                       // 到所有下游的总上限
+cm.setDefaultMaxPerRoute(100);             // 到单个下游 host:port 的上限
+cm.setMaxIdleTime(55, TimeUnit.SECONDS);   // 比下游 keepalive_timeout(60s) 短，由客户端先关
+// 超时：connect 500ms（含 TCP + TLS）；connectionRequest 200ms（等池里空闲连接，拿不到就快速失败）；socket 1000ms
+RequestConfig rc = RequestConfig.custom().setConnectTimeout(500)
+    .setConnectionRequestTimeout(200).setSocketTimeout(1000).build();
+CloseableHttpClient client = HttpClients.custom().setConnectionManager(cm)
+    .setDefaultRequestConfig(rc).evictExpiredConnections().evictIdleConnections(30, TimeUnit.SECONDS).build();
+</code></pre>
+</div>
+
+<div class="debug">
+<h4>现场二：连接池被慢请求占满，重试把下游越打越慢</h4>
+<p><span class="stage">现象</span>pay-gateway 因主从切换从 200ms 抖到 2s，只持续 3 分钟。期间 order-query 的 5xx 从 0.2% 升到 18%，pay-gateway 的 QPS 反而从 800 涨到 5200，切换完又过 4 分钟才恢复。200 个 Tomcat 线程全忙，<code>jstack</code> 里大量线程停在 <code>socketRead0</code> 和等连接池上；不调支付的详情接口也 504；对账发现 17 笔重复的支付确认流水。</p>
+<p><span class="stage">原因</span>① 没配读超时（或配了 30s），慢请求长期占住连接；② HttpClient 默认对 IO 异常重试 3 次，业务层又包一层，Nginx 还有 <code>proxy_next_upstream</code>，乘起来放大 8–16 倍；③ 非幂等的支付确认也被重试；④ 支付、详情、商品共用同一个 Tomcat 线程池和连接池，慢依赖饿死无关接口，也没有熔断。</p>
+<p><span class="stage">修复</span>关掉隐式重试；重试变成有预算的显式决策；非幂等写只带幂等键；按依赖做连接池与并发隔离（舱壁）；下游明确不可用时熔断。</p>
+<pre><code>// ① 显式重试：只重试“确定没送达”的连接失败 + GET，最多 1 次
+CloseableHttpClient client = HttpClients.custom()
+    .setConnectionManager(cm).setDefaultRequestConfig(rc)
+    .setRetryHandler((request, exception, execCount, context) -&gt;
+        execCount &lt; 1 &amp;&amp; exception instanceof ConnectTimeoutException
+             &amp;&amp; "GET".equalsIgnoreCase(request.getMethod()))
+    .build();
+
+// ② 非幂等写不自动重试，只带幂等键；业务层人工重试多少次，这个值都不能变
+confirm.setHeader("Idempotency-Key", order.getPayNo());
+
+// ③ 舱壁：支付调用只允许占 40 个并发，慢了也只影响支付自己，不拖详情接口
+if (!payGate.tryAcquire(150, TimeUnit.MILLISECONDS)) {
+    throw new BizBusyException("pay-gateway busy, degrade now");   // 直接降级，不排队 30 秒
+}
+</code></pre>
+</div>
+
+<div class="debug">
+<h4>现场三：证书过期，为什么同一实例上一半成功一半失败</h4>
+<p><span class="stage">现象</span>00:00 起调 pay-gateway 约 30% 请求失败：<code>SSLHandshakeException: PKIX path validation failed</code>，根因是 <code>validity check failed</code>。同一实例有的请求成功、有的失败；00:10 一批实例因健康检查失败被自动重启，重启后的实例 100% 失败。</p>
+<p><span class="stage">原因</span>证书 00:00 到期，90 天前手工申请，没有续期流程也没有告警。连接池里已建立的 TLS 连接不会重新握手，这些请求继续成功；只有新建连接才握手，于是「随机失败」，失败比例随空闲连接被回收越来越大。重启后的实例连接池是空的，每条请求都握手，所以 100% 失败。另外续期时只配了叶证书没带中间证书，浏览器可能靠缓存补全，Java 客户端直接报链不完整。</p>
+<p><span class="stage">修复</span>按顺序定位：对端证书 → 链 → 本机时间 → 信任库；再修证书链、上自动续期与到期巡检。</p>
+<pre><code># 1) 只看对端证书本身，不依赖本地信任库
+echo | openssl s_client -connect pay-gateway.com:443 -servername pay-gateway.com 2&gt;&amp;1 \
+  | grep -E 'Verify return code|verify error|subject=|issuer='    # Verify return code: 10 (certificate has expired)
+# 2) 链是否完整：期望 &gt;= 2 张（叶 + 中间）；只有 1 张说明配错了文件
+openssl s_client -connect pay-gateway.com:443 -servername pay-gateway.com -showcerts &lt;/dev/null 2&gt;/dev/null \
+  | grep -c 'BEGIN CERTIFICATE'                         # 2
+date -u ; keytool -list -cacerts -storepass changeit | head -3   # 3) 时间 4) 信任库
+</code></pre>
+<pre><code># 服务端必须指向 fullchain（叶 + 所有中间证书）；reload 后新握手立刻用新证书
+ssl_certificate     /etc/letsencrypt/live/pay-gateway.com/fullchain.pem;
+ssl_certificate_key /etc/letsencrypt/live/pay-gateway.com/privkey.pem;
+# 自动续期：续期成功后 reload；到期巡检：剩余 &lt; 14 天告警（见练习 2）
+certbot certonly --nginx -d pay-gateway.com --deploy-hook "nginx -t &amp;&amp; nginx -s reload"
+</code></pre>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td>TIME_WAIT（2MSL）</td><td>不清楚高并发下客户端为何报 <code>Cannot assign requested address</code>。</td><td>短连接多、临时端口紧张、排查连接状态时。</td><td>以为 <code>tcp_fin_timeout</code> 能缩短它；它在主动关闭方，Linux 固定 60s。</td></tr>
+<tr><td>Keep-Alive 长连接</td><td>每请求新建 TCP + TLS，延迟翻倍，TIME_WAIT 堆积。</td><td>QPS 较高、调用频繁的服务间调用与网关回源。</td><td>以为头里写了 <code>keep-alive</code> 就一定复用；任一环不支持就失效。</td></tr>
+<tr><td>DNS TTL 与负缓存</td><td>切流「切了但没完全切」，或解析失败持续一段时间。</td><td>发布切 IP、容灾切换、排查 UnknownHostException。</td><td>以为改完权威 DNS 就全网生效；JVM、连接池、代理、递归解析器都有缓存。</td></tr>
+<tr><td>证书链 / fullchain</td><td>浏览器能开、Java 调不通，报 <code>unable to find valid certification path</code>。</td><td>配置 Nginx / 网关证书、排查握手失败。</td><td>以为 <code>cert.pem</code> 够了；服务端要下发叶证书和中间证书，根证书不用发。</td></tr>
+<tr><td>HTTP/2 多路复用</td><td>内网调用仍按 1.1 一连接一请求估容量，连接浪费、延迟偏高。</td><td>内网 RPC（gRPC）、请求密集、头部大的服务间调用。</td><td>以为 HTTP/2 没有队头阻塞；丢包时 TCP 层仍会卡住所有流。</td></tr>
+<tr><td>HTTP/3 / QUIC</td><td>公网弱网下首屏慢、切换网络就断连。</td><td>面向公网 App / H5、弱网、多网络切换的接入层。</td><td>以为只是「UDP 版 HTTP/2」；独立重传、握手合并、连接迁移才是关键。</td></tr>
+<tr><td>连接池 maxTotal / perRoute</td><td>连接数不可控、慢请求占满池、fd 泄漏。</td><td>所有跨进程 HTTP 调用，与超时、隔离一起设计。</td><td>以为池越大越好；池上限由下游承载能力和线程预算决定，不是内存。</td></tr>
+<tr><td>超时三兄弟</td><td>线程被慢下游无限拖住，故障跨接口蔓延。</td><td>配置客户端时：connect、read / socket、总时长（call / deadline）。</td><td>只配 read 超时，忘了从池里等连接也会阻塞，DNS 解析和重定向同样耗时。</td></tr>
+<tr><td>幂等键与重试预算</td><td>重试变成重复下单；所有客户端同一时刻重试把下游再次打挂。</td><td>任何非幂等写 + 任何允许重试的链路。</td><td>以为「不重试就行」或「固定间隔重试就够」；没有去重、抖动和预算，重试本身就是 DDoS。</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：取舍与容量</h2>
+<h3>权衡一：短连接 vs 长连接 + 连接池</h3>
+<p><strong>方案 A 短连接：</strong>实现简单，没有空闲连接和「半死连接」；代价是每请求多 1~2 个 RTT，TIME_WAIT 与端口压力随 QPS 线性上涨。适合低频、突发场景。<br/><strong>方案 B 长连接 + 连接池：</strong>省掉握手、cwnd 保持暖态、延迟稳定；代价是空闲回收、探活、池大小、上下游超时错配。适合 QPS 高、调用频繁的服务间调用。</p>
+<p><strong>怎么选：</strong>握手耗时和业务处理同量级（如 TLS 握手 10ms、业务 20ms）时必须长连接。两端超时要错开：客户端空闲回收（55s）&lt; 服务端 keepalive_timeout（60s）&lt; 入口网关空闲超时，让「谁先关」可预期，减少 RST。</p>
+
+<h3>权衡二：层层重试 vs 快速失败 + 熔断</h3>
+<p><strong>方案 A 允许重试：</strong>吸收偶发丢包、主从切换、单实例重启；只对幂等读和「连接失败 / 明确 503」有效，每次重试都消耗时间预算和下游容量。<br/><strong>方案 B 快速失败 + 熔断 + 降级：</strong>下游明确劣化时立刻停止打它，返回缓存或默认值，留出恢复时间；代价是部分功能暂时不可用，需提前设计降级形态。</p>
+<p><strong>怎么选：</strong>全链路只允许一层（直接调用方）重试一次，重试预算不超过当前流量的 10%；非幂等写改用幂等键；错误率超阈值直接熔断。放大公式：N 层各自最多试 k 次，最坏 k<sup>N</sup> 倍，3 层各 3 次就是 27 倍。</p>
+
+<h3>权衡三：HTTP/1.1、HTTP/2 与 HTTP/3</h3>
+<p><strong>方案 A 1.1 长连接：</strong>兼容性最好，任何代理、防火墙、旧客户端都能跑，抓包最直观；连接数按并发走，头部不压缩。<br/><strong>方案 B HTTP/2（公网再加 HTTP/3）：</strong>一条连接跑多路请求、头部压缩、gRPC 原生；但 h2 仍受 TCP 丢包牵连，h3 要整条链路支持 QUIC。</p>
+<p><strong>怎么选：</strong>内网服务间优先 HTTP/2；公网且客户端与边缘都支持 QUIC 时启用 HTTP/3 并保留 h2 回退；到老系统的调用不必强上 2。切换前确认整条链路（客户端、CLB、网关、WAF、上游）都支持。涉及支付、敏感信息或跨信任域调用时，考虑端到端 mTLS 而不是只在网关终止 TLS，代价是证书轮换要自动化。</p>
+
+<h3>容量估算：连接池该开多大</h3>
+<p><strong>已知：</strong>order-query 单实例 200 QPS；每请求调 stock-api 两次（串行）、pay-gateway 一次、user-api 一次；stock 平均 25ms / P99 80ms，pay 120ms / P99 400ms，user 10ms。</p>
+<ul>
+<li><strong>Little's Law：</strong>在途并发 = 吞吐 × 平均耗时。stock：200×2×0.025 = 10，按 P99 是 32；pay：200×0.12 = 24，按 P99 是 80；user：2。</li>
+<li><strong>定池大小：</strong>per-route 取 P99 并发 × 1.5 向上取整 → stock 50、pay 120、user 10；maxTotal 取 200。空闲连接每条只占几 KB 内存和 1 个 fd——池大小的约束从来不是内存，而是<strong>下游能承受多少并发</strong>和<strong>线程能等多久</strong>。</li>
+<li><strong>看最坏情况（超时预算的分配与校验见练习 3）：</strong>pay 劣化到 1s 且无熔断时需求变成 200 并发，per-route 120 在 120 个请求后占满，其余请求在 <code>connectionRequestTimeout=200ms</code> 快速失败，而不是把 Tomcat 线程拖住 30 秒。开到 1000 只是把「自己线程卡住」换成「把支付网关打垮」。</li>
+</ul>
+
+
+<h3>三个反模式</h3>
+<ul>
+<li><strong>每层都加点重试更保险：</strong>网关、服务 A、服务 B、SDK 各重试 2 次，下游一抖就收到 16 倍流量。重试必须是全链路统一预算。</li>
+<li><strong>无限超时 + 无限重试掩盖下游慢：</strong>超时把故障限定在可控时间；设成 60s 或不设，只会把慢下游升级为整站线程耗尽。</li>
+<li><strong>信任所有证书，或把 IP 写死进 hosts：</strong><code>TrustManager</code> 全放行、生产用 <code>curl -k</code>、hosts 硬编码下游 IP 做容灾，会让 TLS 校验和 DNS 灰度形同虚设。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜重试放大与预算</strong> 调用链 <code>gateway → order → stock → db-proxy</code> 共四层，每层都配「失败最多尝试 3 次」。db-proxy 开始随机超时时，到达它的请求量最坏放大到多少倍？每层只允许 2 次呢？要求峰值放大不超过 1.2 倍，给出可落地的重试规则和配置示例。</div>
+<div class="answer"><strong>参考答案：</strong>每层最多尝试 k 次，上层一次失败会向下发出最多 k 次尝试；N 层独立重试时最坏是 k 的 N 次方：3<sup>4</sup> = <b>81 倍</b>（每层 2 次则 2<sup>4</sup> = <b>16 倍</b>）。平均放大较小，但尾部尖峰足以把正在恢复的下游再次打挂。压到 1.2 倍以内不能靠「把次数调小」，必须改结构：① 全链路只允许一层重试——最靠近故障、掌握幂等语义的那一层，下游各层一律不重试；② 非幂等写永不自动重试，用 <code>Idempotency-Key</code> 由服务端去重；③ 只重试确定可重试的错误（建连失败、明确 503 / 429），读超时不重试，因为对端可能已处理；④ 重试预算：重试流量 ≤ 正常流量的 10%–20%，预算耗尽一律快速失败。
+<pre><code>retry_policy:                        # 网关 / Sidecar（Envoy）：预算写进配置
+  retry_on: "5xx,reset,connect-failure"
+  num_retries: 1                     # 只在这一层重试一次
+  per_try_timeout: 0.6s
+  retry_backoff: {base_interval: 0.1s, max_interval: 0.4s}
+retry_budget: {budget_percent: {value: 20.0}, min_retry_concurrency: 3}   # 重试并发 ≤ 20%</code></pre>
+下游要显式关掉自动重试（见失败现场二），并让 503 带 <code>Retry-After</code>。</div>
+
+<div class="exercise"><strong>题 2｜「浏览器正常、老机器正常、只有新容器失败」的证书故障</strong> 新发布的 Java 容器调 <code>https://api.example.com/health</code> 报 <code>certificate has expired</code>；浏览器访问正常，同机房另一台老机器 curl 也正常。列出排查步骤与命令，并分别解释三个现象。</div>
+<div class="answer"><strong>参考答案：</strong>先确认「三方连的是不是同一台服务器、同一张证书」，再验证对端证书本身。顺序：<b>连到哪 → 证书是否真过期 → 链是否完整 → 本机时间 → 信任库</b>。
+<pre><code># 1) 客户端实际连到的 IP 和看到的证书
+curl -v https://api.example.com/health 2&gt;&amp;1 | grep -E 'Connected to|subject:|expire date|SSL certificate problem'
+# 2) 本机解析（边缘节点可能与源站证书不同）：与第 3 步看到的不同 IP 对比
+getent hosts api.example.com
+# 3) 绕过本地信任库看对端证书有效期；4) 链是否完整（应 &gt;= 2 张：叶 + 中间）
+echo | openssl s_client -connect api.example.com:443 -servername api.example.com 2&gt;/dev/null | openssl x509 -noout -dates
+openssl s_client -connect api.example.com:443 -servername api.example.com -showcerts &lt;/dev/null 2&gt;/dev/null | grep -c 'BEGIN CERTIFICATE'
+date -u ; keytool -list -cacerts -storepass changeit | wc -l   # 5) 容器时间与信任库</code></pre>
+三个现象：<b>浏览器正常</b>——多半连的是 CDN / 代理节点，证书有效，或访问的是另一个域名（<code>www</code> 与 <code>api</code> 入口不同），对比第 1 步的 IP 并对各 IP 跑第 3 步；<b>老机器正常</b>——它走连接池里之前建好的长连接（「现场三」的机制），也可能 DNS 还指向旧 IP；<b>新容器失败</b>——连接池为空，每条请求都完整握手；若新镜像换了 JDK，truststore 不同，链不完整也会暴露。修复：换 <code>fullchain.pem</code> 并 reload，上自动续期与到期告警；不要跳过证书校验止血。</div>
+
+<div class="exercise"><strong>题 3｜为调用链写超时预算与客户端配置</strong> 入口 SLA 要求 P99 &lt; 2s。接口串行调用 user-api（强依赖，幂等读）、stock-api（强依赖，幂等读）、pay-gateway（写操作，非幂等）。给出超时预算、重试策略、连接池参数和客户端关键配置。</div>
+<div class="answer"><strong>参考答案：</strong>先自顶向下切预算，再校验最坏路径的「和」不超过上级预算。入口 2000ms，服务端自身留 200ms，业务 deadline = 1800ms。
+<p>预算：user-api 读超时 200ms，仅连接失败重试 1 次（最坏 600ms，P99 约 40ms）；stock-api connect 200ms + read 400ms，连接失败 / 503 重试 1 次（最坏 1200ms，须按剩余预算截断）；pay-gateway connect 300ms + read 700ms，不重试（最坏 1000ms，非幂等只带幂等键）。</p>
+三步最坏之和 800 + 1200 + 1000 = 3000ms，超过 1800ms，所以规则不能是「每步固定重试一次」，而要<b>把 deadline 向下传递</b>：每步前算 <code>remaining = deadline - now</code>，单次超时取 <code>min(配置值, remaining - 下游保底)</code>，预算不足直接不发起或不重试。连接池按 Little's Law：200 QPS 时 user 并发 8、stock 20、pay 60，按 1.5 倍并隔离：user 15、stock 40、pay 100，maxTotal 200。
+<pre><code>// 每个下游一个 OkHttpClient：connect 300 / read 700 / call 1000ms（含 DNS、建连、TLS 的总上限）；
+// retryOnConnectionFailure(false)；连接池 ConnectionPool(100, 55s)，空闲 55s 小于下游 60s
+public &lt;T&gt; T call(Request req, long deadlineNanos, boolean idempotent, Function&lt;Response, T&gt; mapper) throws Exception {
+    long remaining = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
+    if (remaining &lt; 100) throw new DeadlineExceededException("no budget");        // 预算耗尽直接失败
+    if (!idempotent) req = req.newBuilder().header("Idempotency-Key", payNo).build();  // 非幂等：只带键
+    try (Response resp = payClient.newCall(req).execute()) {
+        if (resp.isSuccessful()) return mapper.apply(resp);
+        if (idempotent &amp;&amp; resp.code() == 503 &amp;&amp; remaining &gt; 600) {   // 只有幂等读 + 预算够才重试
+            Thread.sleep(ThreadLocalRandom.current().nextLong(80, 160));          // 退避 + 抖动
+            return call(req, deadlineNanos, false, mapper);                       // 只再试一次
+        }
+        throw new DownstreamException(resp.code());
+    }
+}</code></pre>
+配套：下游连续失败超阈值时熔断，降级返回缓存或 503 + <code>Retry-After</code>；Nginx 入口 <code>proxy_read_timeout</code> 设 2.2s 略大于业务 SLA，避免网关先于业务超时。</div>
+
+<h2 id="check">八、自检：你能用自己的话解释吗</h2>
+<ul>
+<li>为什么 TIME_WAIT 出现在主动关闭方而不是被动方？一台客户端机器出现几万个 TIME_WAIT，除了调内核参数，根因通常是什么？</li>
+<li>滑动窗口和拥塞窗口分别在保护谁？为什么说「每请求新建连接」在高延迟链路上特别吃亏？</li>
+<li>HTTP/2 解决了 HTTP/1.1 的什么问题？为什么它在丢包链路上仍可能变慢，HTTP/3 怎么改的？</li>
+<li>网关、服务 A、服务 B 都各自「失败重试 2 次」，最坏最底层会收到多少倍流量？你会把重试决策放在哪一层，为什么？</li>
+<li>证书过期时，为什么同一实例上有的请求成功、有的失败？为什么 Java 客户端比浏览器更容易被「证书链不完整」绊倒？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>定位到「哪一层」之后，下一步通常是登录机器看进程、连接、端口和日志。下一本 <a href="./02-Linux与Shell.html">02 · Linux 与 Shell 运维</a> 把 <code>ss</code>、<code>/proc</code>、<code>systemd</code> 放进完整排查流程：怎么看 Java 进程的连接、fd 与日志文件，磁盘被撑满时怎么保住现场。</p>
+<ul>
+<li>下一本：<a href="./02-Linux与Shell.html">02 · Linux 与 Shell 运维</a> ｜ 微服务治理：<a href="./09-微服务与RPC.html">09 · 微服务与 RPC</a> ｜ 长连接与 SSE：<a href="./11-SSE与WebSocket.html">11 · SSE 与 WebSocket 实时通信</a></li>
+<li>指标与告警：<a href="./16-可观测性与性能调优.html">16 · 可观测性与性能调优</a> ｜ Spring Boot：<a href="./04-Spring-Boot架构.html">04 · Spring Boot 与分层架构</a> ｜ <a href="./00-后端架构师技能地图.html">00 · 技能地图</a></li>
+</ul>
+
+<footer>后端架构师学习手册 · 01/25 · 计算机网络与 HTTP 基础</footer>
+</div>
+</body>
+</html>

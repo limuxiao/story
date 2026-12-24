@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>03 · HTML/CSS 与现代布局｜前端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">FRONTEND ARCHITECT · 03</span>
+  <h1>HTML/CSS 与现代布局</h1>
+  <p class="lead">改一个按钮宽度，移动端整页横向溢出；运营后台加了个弹窗，z-index 层层加码到 99999 还是被盖住；同一个「主色」散落在 40 个文件里，品牌升级要全局搜索替换。HTML/CSS 不是「画画」，它是<strong>结构语义、布局约束与视觉令牌</strong>三者组成的系统。架构师要能让样式随着项目变大依然可控。</p>
+  <div class="pills">
+    <span class="pill pi">前置：02 浏览器原理</span>
+    <span class="pill pg">产出：能设计语义化结构、响应式布局与设计令牌</span>
+    <span class="pill pa">关键词：语义化 · Grid/Flex · 层叠上下文 · 设计令牌 · 响应式</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>一场「改主色」引发的回归</h4>
+  <p>公司品牌升级，把主色从蓝改成紫。前端同学全局搜索 <code>#4f46e5</code> 替换了 137 处，上线后发现：有的地方是旧蓝色没换干净、有的浅色背景按钮对比度不足看不清字、深色模式直接崩、第三方嵌入页样式被全局 CSS 污染。更麻烦的是，弹窗层级靠各处 <code>z-index: 9999</code> 硬堆，新加的下拉菜单又被遮住。</p>
+  <p>根因是把视觉值当成「字面量」散落使用，而不是抽象的令牌与层级体系。这一章讲怎么把 HTML/CSS 变成可维护的系统。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>用语义化标签与可访问性属性构建结构，而不是全 <code>div</code> 堆砌。</li>
+  <li>按场景选择 Flex/Grid，写出稳定、不溢出的响应式布局。</li>
+  <li>理解层叠上下文与 BFC，用设计令牌管理颜色、间距、字号与层级。</li>
+  <li>设计样式作用域与主题切换机制，支撑多团队与深浅色。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：结构是骨架，令牌是「调色盘」，层叠是「楼层」</h2>
+<div class="model">
+  <p>把 HTML 想成<strong>建筑的承重结构</strong>（语义、层级、可访问性），CSS 想成<strong>装修规范</strong>：设计令牌是统一的「材料清单」（主色、间距、圆角、字号），布局是「房间排布」（Flex 一维、Grid 二维），层叠上下文是「楼层与门禁」——<code>z-index</code> 只在同一个层叠上下文里比较，跨楼层比再大也没用。</p>
+  <pre>样式系统分层（与 13 章设计系统衔接）
+
+  设计令牌 (Design Tokens)
+    color.brand / space.4 / radius.md / font.body / z.modal
+        │  生成 CSS 变量，按主题切换
+        ▼
+  基础层 (Reset / 排版 / 可访问性焦点样式)
+        ▼
+  布局原语 (Container / Stack / Grid / Flex 工具类或组件)
+        ▼
+  组件样式 (Button / Card / Table —— 只消费令牌，不写死具体色值)
+        ▼
+  页面/业务样式 (局部覆盖，受作用域约束)</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>Flex 一维，Grid 二维</h4><p>导航条、按钮组等单方向排列用 Flex；整页骨架、卡片矩阵等行列同时约束用 Grid。别用一堆 Flex 嵌套硬拼二维布局。</p></div>
+  <div class="mini"><h4>层叠上下文是局部作用域</h4><p><code>position + z-index</code>、<code>transform</code>、<code>opacity &lt; 1</code>、<code>filter</code> 等都会创建层叠上下文。弹窗层级错乱，多半是父元素创建了新上下文把子元素「关」在里面。</p></div>
+  <div class="mini"><h4>语义化 = 免费的可访问性与 SEO</h4><p><code>header/nav/main/article/button/label</code> 自带角色与键盘行为；用 <code>div</code> 做按钮就得自己补键盘、焦点、ARIA，几乎总做不全。</p></div>
+  <div class="mini"><h4>样式要有作用域</h4><p>CSS Modules、Scoped CSS 或 BEM 限制影响范围；全局样式只放 reset、令牌与基础排版，避免组件样式互相串味。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.1 用 CSS 变量做设计令牌与主题切换</h3>
+<pre><code>:root {
+  --color-brand: #4f46e5;
+  --color-brand-ink: #ffffff;
+  --color-surface: #ffffff;
+  --color-text: #1f2430;
+  --space-1: 4px;  --space-2: 8px;  --space-3: 12px;  --space-4: 16px;
+  --radius-md: 10px;
+  --z-dropdown: 1000;  --z-modal: 2000;  --z-toast: 3000;
+}
+[data-theme="dark"] {
+  --color-surface: #1e1e2e;
+  --color-text: #e5e7eb;
+}
+
+.btn-primary {
+  background: var(--color-brand);
+  color: var(--color-brand-ink);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+}
+.modal { position: fixed; z-index: var(--z-modal); }   /* 层级集中管理，不写魔法数字 */</code></pre>
+<table>
+  <tr><th>做法</th><th>收益</th><th>注意</th></tr>
+  <tr><td>令牌集中定义</td><td>改主色只改 1 处，主题切换只换变量</td><td>组件禁止写死色值，CI 可用 Stylelint 约束</td></tr>
+  <tr><td>语义令牌而非色值令牌</td><td><code>--color-brand-ink</code> 表达「主色上的文字」，深浅色都可用</td><td>不要组件直接引用 <code>--gray-500</code> 这类原始色</td></tr>
+  <tr><td>z-index 分层变量</td><td>下拉/弹窗/提示层级有全局秩序</td><td>仍要检查父级层叠上下文，变量解决不了「被关住」</td></tr>
+  <tr><td>相对单位 rem/clamp</td><td>适配用户字号偏好与响应式</td><td>间距用 rem，边框用 px 保持锐利</td></tr>
+</table>
+
+<h3>3.2 一个不溢出的响应式后台骨架</h3>
+<pre><code>&lt;div class="app"&gt;
+  &lt;aside class="sidebar"&gt;…&lt;/aside&gt;
+  &lt;div class="main"&gt;
+    &lt;header class="topbar"&gt;…&lt;/header&gt;
+    &lt;main class="content"&gt;…&lt;/main&gt;
+  &lt;/div&gt;
+&lt;/div&gt;</code></pre>
+<pre><code>.app { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
+.sidebar { border-right: 1px solid var(--line); }
+.main { display: flex; flex-direction: column; min-width: 0; } /* 关键：允许收缩，防内容撑破 */
+.content { padding: var(--space-4); overflow: auto; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-4); }
+
+@media (max-width: 760px) {
+  .app { grid-template-columns: 1fr; }
+  .sidebar { display: none; }     /* 实际项目改为抽屉导航 */
+}
+/* 长文本/长 URL 不撑破网格：min-width:0 + 溢出策略 */
+.card { min-width: 0; }
+.card__title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }</code></pre>
+<table>
+  <tr><th>关键属性</th><th>为什么必须有</th></tr>
+  <tr><td><code>minmax(0, 1fr)</code> / <code>min-width: 0</code></td><td>网格与 flex 子项默认最小宽度是内容宽度，长表格/长文本会把布局撑破；<code>0</code> 允许收缩</td></tr>
+  <tr><td><code>auto-fit, minmax(240px, 1fr)</code></td><td>卡片列数随宽度自适应，无需为每档断点手写列数</td></tr>
+  <tr><td><code>overflow: auto</code> 在内容区</td><td>固定侧栏与顶栏，只让内容区滚动，避免整页滚动抖动</td></tr>
+  <tr><td>语义标签 <code>main/aside/header</code></td><td>屏幕阅读器可跳转，SEO 与可访问性更好</td></tr>
+</table>
+
+<h3>3.3 语义化与可访问性基线</h3>
+<pre><code>&lt;!-- 反例：全 div，键盘与读屏器都不可用 --&gt;
+&lt;div class="btn" onclick="submit()"&gt;提交&lt;/div&gt;
+
+&lt;!-- 正例：原生按钮自带键盘、焦点、role --&gt;
+&lt;button type="submit" class="btn-primary" aria-busy="loading"&gt;提交&lt;/button&gt;
+
+&lt;!-- 表单标签与错误关联 --&gt;
+&lt;label for="phone"&gt;手机号&lt;/label&gt;
+&lt;input id="phone" name="phone" type="tel" aria-invalid="true" aria-describedby="phone-err" /&gt;
+&lt;span id="phone-err" role="alert"&gt;请输入 11 位手机号&lt;/span&gt;</code></pre>
+<p>可访问性不是「额外功能」：<code>button</code> 自带 Enter/Space 触发与焦点管理，<code>label</code> 点击能聚焦输入框，<code>aria-describedby</code> 让读屏器读出错误。用 <code>div</code> 重造这些，成本远高于原生。</p>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：移动端整页横向溢出</h4>
+  <p><span class="stage">现象</span>后台在手机浏览器打开，页面能左右滑动，顶栏和卡片错位。</p>
+  <p><span class="stage">原因</span>grid/flex 子项未设 <code>min-width: 0</code>，一个宽表格把整列撑到 1200px；同时某张图片固定 <code>width: 800px</code> 未设 <code>max-width: 100%</code>。</p>
+  <p><span class="stage">修复</span>布局容器用 <code>minmax(0,1fr)</code>，子项加 <code>min-width:0</code>；图片统一 <code>max-width:100%; height:auto</code>；表格包一层 <code>overflow-x:auto</code> 局部滚动，不让它撑破整页。加一条「页面不得出现横向滚动」的响应式冒烟用例。</p>
+</div>
+<div class="debug">
+  <h4>现场二：z-index 加到 99999 弹窗仍被遮住</h4>
+  <p><span class="stage">现象</span>弹窗设置了 <code>z-index: 99999</code>，却仍被一个 <code>z-index: 10</code> 的粘性顶栏盖住。</p>
+  <p><span class="stage">原因</span>弹窗所在的父容器有 <code>transform</code> 或 <code>opacity: 0.99</code>，创建了层叠上下文，弹窗再大也只在父上下文内部排序；而顶栏处于更高的上下文。</p>
+  <p><span class="stage">修复</span>把弹窗用 Portal 挂到 <code>body</code> 下，脱离受限父级；统一 z-index 令牌分层；检查并移除不必要的 <code>transform/opacity</code> 上下文。排查时用 DevTools 逐层看层叠上下文树。</p>
+</div>
+<div class="debug">
+  <h4>现场三：全局样式污染第三方组件</h4>
+  <p><span class="stage">现象</span>引入一个图表/编辑器组件后，页面所有 <code>h3</code> 和 <code>button</code> 样式变了。</p>
+  <p><span class="stage">原因</span>全局写了 <code>h3 { ... } button { ... }</code> 这类元素选择器，命中了第三方组件内部元素。</p>
+  <p><span class="stage">修复</span>全局只保留 reset、令牌与基础排版（用 <code>:where()</code> 降低优先级）；业务组件样式用 CSS Modules / Scoped 限定作用域；第三方组件包裹在隔离容器并重置必要样式。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">语义化 HTML</span></td><td>可访问性、SEO、键盘操作全靠补</td><td>所有页面结构</td><td>以为只是「显得规范」；实际是功能基础</td></tr>
+<tr><td><span class="term">层叠上下文</span></td><td>z-index 层层加码仍层级错乱</td><td>弹窗、下拉、粘性定位</td><td>以为 z-index 是全局排序</td></tr>
+<tr><td><span class="term">BFC</span></td><td>浮动高度塌陷、上下 margin 合并</td><td>布局隔离</td><td>把 BFC 当玄学；本质是独立的布局区域</td></tr>
+<tr><td><span class="term">设计令牌</span></td><td>色值/间距散落，主题与品牌升级困难</td><td>多页面、多主题、多团队</td><td>令牌里写具体色值而非语义用途</td></tr>
+<tr><td><span class="term">Flex / Grid</span></td><td>用错模型导致布局 hack 成堆</td><td>一维排列 / 二维网格</td><td>所有布局都用 Flex 嵌套</td></tr>
+<tr><td><span class="term">响应式设计</span></td><td>不同屏幕溢出或留白失控</td><td>多端适配</td><td>只写断点不处理 min-width:0 与图片自适应</td></tr>
+<tr><td><span class="term">CSS 作用域</span></td><td>组件样式互相污染</td><td>组件化与第三方集成</td><td>靠命名约定但不强制，人一多就破</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：样式系统的治理</h2>
+<ul>
+  <li><strong>令牌单一来源</strong>：设计稿用 Figma Variables 等维护，通过工具（Style Dictionary 等）生成 CSS 变量 / TS 常量，设计与代码同源，避免「设计改了代码没改」。</li>
+  <li><strong>样式分层与作用域规范</strong>：明确全局层只放 reset/令牌/基础排版，组件层强制 CSS Modules 或 Scoped；用 Stylelint 规则禁止在组件里写死色值、禁止超高 z-index、禁止通配符高优先级选择器。</li>
+  <li><strong>主题与多品牌</strong>：用 <code>data-theme</code> 或 CSS 变量覆盖实现深浅色/多品牌，而不是复制整套样式；对比度需满足 WCAG AA（正文 4.5:1），令牌设计阶段就校验。</li>
+  <li><strong>反模式</strong>：全站 <code>!important</code> 军备竞赛；一个几百行的「万能」全局样式文件；用像素值写死所有尺寸；用 <code>div</code> 造按钮/表单控件。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜布局</strong><p>实现一个后台：左侧 220px 固定侧栏，右侧顶栏固定、内容区独立滚动，内容区卡片自适应（每张最小 260px），窄屏侧栏收起。请说明关键 CSS 与防溢出要点。</p></div>
+<div class="answer"><strong>参考答案：</strong>外层 <code>display:grid; grid-template-columns:220px minmax(0,1fr); min-height:100vh</code>；右侧 <code>display:flex; flex-direction:column; min-width:0</code>；内容区 <code>flex:1; overflow:auto</code>；卡片网格 <code>repeat(auto-fit,minmax(260px,1fr))</code>；所有可能含长内容的容器加 <code>min-width:0</code>，文本溢出省略。<code>@media(max-width:760px)</code> 改为单列并隐藏/抽屉化侧栏。防溢出核心是 <code>minmax(0,1fr)</code> 与 <code>min-width:0</code>。</div>
+<div class="exercise"><strong>题 2｜层叠</strong><p>弹窗在移动端被一个带 <code>transform</code> 的父容器裁剪/遮挡，如何系统解决而不是继续加 z-index？</p></div>
+<div class="answer"><strong>参考答案：</strong>原因是 <code>transform</code> 创建了层叠上下文与包含块，把 <code>position:fixed</code> 的弹窗「关」在父级内。用 Portal/Teleport 把弹窗挂到 <code>body</code> 下，脱离受限父级；z-index 使用统一令牌（如 dropdown 1000 / modal 2000 / toast 3000）；审查并移除不必要的 transform/opacity。这样从结构上解决，而非数值军备竞赛。</div>
+<div class="exercise"><strong>题 3｜令牌</strong><p>如何设计令牌让「品牌主色切换」和「深色模式」都不需要改组件代码？</p></div>
+<div class="answer"><strong>参考答案：</strong>建立语义令牌层：组件只消费 <code>--color-brand</code>、<code>--color-surface</code>、<code>--color-text</code>、<code>--color-brand-ink</code> 等语义变量，不引用原始色板。品牌切换只替换 <code>:root</code> 上的一组变量值；深色模式用 <code>[data-theme="dark"]</code> 覆盖同一组变量；构建时校验语义令牌对比度满足 WCAG AA。组件代码零改动，Stylelint 禁止组件直接写色值。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>为什么 <code>minmax(0,1fr)</code> 和 <code>min-width:0</code> 能防布局溢出？默认行为是什么？</li>
+  <li>哪些 CSS 属性会创建层叠上下文？为什么 z-index 只在上下文内部比较？</li>
+  <li>Flex 与 Grid 各适合什么场景？为什么不该全用 Flex 嵌套做二维布局？</li>
+  <li>语义令牌与原始色值令牌的区别是什么？它如何支撑主题切换？</li>
+  <li>为什么全局元素选择器容易污染第三方组件？如何给样式加作用域？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>结构是静态的，接下来让页面「活」起来：<a href="./04-Vue3架构与工程实践.html">04 Vue3 架构与工程实践</a> 或 <a href="./05-React与Next.js架构.html">05 React 与 Next.js 架构</a>；组件与设计系统的系统化治理见 <a href="./13-微前端组件库与前端架构设计.html">13 微前端、组件库与前端架构设计</a>。也可回 <a href="./00-前端架构师技能地图.html">技能地图</a>。</p>
+
+<footer>前端架构师学习手册 · 03/13 · HTML/CSS 与现代布局</footer>
+</div>
+</body>
+</html>

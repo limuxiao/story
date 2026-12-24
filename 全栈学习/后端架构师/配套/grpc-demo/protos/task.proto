@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+package demo.task;
+
+// 服务契约用 .proto 描述，与语言无关：Go / Java / Python / Node 都能共用
+service TaskService {
+  // 1. 一元 RPC：一请求一响应
+  rpc GetTask (GetTaskRequest) returns (Task);
+  rpc CreateTask (CreateTaskRequest) returns (Task);
+
+  // 2. 服务端流式 RPC：一请求，服务端持续推送多条响应
+  rpc ListTasks (ListTasksRequest) returns (stream Task);
+
+  // 3. 客户端流式 RPC：客户端持续发送多条请求，最后收一条汇总响应
+  rpc BulkCreate (stream CreateTaskRequest) returns (BulkCreateResponse);
+
+  // 4. 双向流式 RPC：双方同时收发消息流
+  rpc SyncTasks (stream Task) returns (stream Task);
+}
+
+message Task {
+  int32 id = 1;
+  string title = 2;
+  bool done = 3;
+}
+
+message GetTaskRequest {
+  int32 id = 1;
+}
+
+message CreateTaskRequest {
+  string title = 1;
+}
+
+message ListTasksRequest {}
+
+message BulkCreateResponse {
+  int32 created = 1;
+}

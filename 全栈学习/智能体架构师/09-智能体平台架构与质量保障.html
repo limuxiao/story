@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>09 · 智能体平台架构与质量保障｜智能体架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">AGENT ARCHITECT · 09</span>
+  <h1>智能体平台架构与质量保障</h1>
+  <p class="lead">当一个团队要支撑多个业务线的智能体，重复搭 FastAPI、接 Checkpointer、配工具、做评测、接流式前端就变得不可接受——需要平台化。但「平台」不等于一上来自研一个 DeerFlow：先判断二次开发还是自建、平台该抽象什么不该抽象什么；同时，智能体代码越来越依赖 AI 辅助生成，如何用自动化测试与评审保证质量、而不被「看起来能跑」骗过去，是这一章的另一半。</p>
+  <div class="pills">
+    <span class="pill pi">前置：01–08 全部 · 后端 14/25 · 前端 12</span>
+    <span class="pill pg">产出：能设计平台化架构与质量保障体系</span>
+    <span class="pill pa">关键词：平台分层 · DeerFlow 二次开发 · Mock LLM · 自动化测试 · AI 辅助编程验证</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>「每个业务都重写一遍智能体底座」</h4>
+  <p>客服、运营、研发三个团队各建智能体：三份 FastAPI 骨架、三套 Checkpointer、三套 SSE 流式、三套工具鉴权、三套日志与评测，谁都没空做统一，出问题各查各的。老板说「上个平台统一一下」，于是有人提议自研一个类似 DeerFlow 的通用平台，结果半年过去平台还没上线，业务等着用。另一边，团队用 AI 辅助编程快速生成了大量智能体代码，提交时「看着能跑」，但缺测试、幂等和权限，线上事故频发。</p>
+  <p>这一章回答两件事：<strong>平台该建到什么程度、怎么渐进演进</strong>；<strong>在 AI 辅助编程时代如何用测试与门禁守住质量</strong>。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>判断「二次开发开源平台 / 自建平台 / 先不平台化」的适用条件。</li>
+  <li>设计智能体平台分层（运行时、编排、工具、知识、评测、观测、治理）与扩展点。</li>
+  <li>用 Mock LLM + 录制回放 + 分层测试构建智能体的自动化测试体系。</li>
+  <li>建立 AI 辅助编程代码的验证流程（测试、评审、静态检查、门禁），防范「能跑但不可靠」。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：平台是「黄金路径」，不是「大一统框架」</h2>
+<div class="model">
+  <p>把平台想成<strong>铺好的高速公路与规则</strong>：把每个业务都要重复做、又容易做错的部分（鉴权、流式、持久化、工具网关、评测、观测、预算）做成「默认正确」的黄金路径，业务团队只需填「自己的图、工具、提示词与评测集」。平台不追求「配置一切」——过度抽象的平台比重复代码更难用。好的平台提供<strong>强约定 + 清晰扩展点 + 可退出</strong>，让业务既能快速上路，又能在需要时脱离平台自建。</p>
+  <pre>智能体平台分层
+
+  业务智能体(客服/运营/研发) ── 各自定义：图、工具、提示词、评测集
+        │ 使用平台 SDK / 模板
+  ┌─────┴──────────────────────────────────────────────────────┐
+  │ 接入层：FastAPI 模板 · SSE/WS · 鉴权与租户 · 限流与取消传播  │
+  │ 编排层：LangGraph 运行时 · Checkpointer · interrupt 审批中心 │
+  │ 能力层：Model Gateway · Tool Gateway(MCP) · RAG 知识库服务   │
+  │ 质量层：评测与回归门禁 · Trace/审计 · 成本归因与预算          │
+  │ 交付层：CI/CD · 灰度与版本 · 多环境配置 · 灰度回滚            │
+  └─────────────────────────────────────────────────────────────┘
+  二次开发(如 DeerFlow)：复用其编排/工具/前端能力，替换模型/知识/权限/存储，
+                        补齐企业鉴权、审计、评测与合规，避免被上游架构绑死。</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>平台化的触发条件</h4><p>团队数 ≥ 3、重复的底座代码成为维护负担、合规/安全/成本需要统一治理时再平台化；单团队单智能体先用模板和库，别过早建平台。</p></div>
+  <div class="mini"><h4>二次开发 vs 自建</h4><p>开源平台（DeerFlow 等）能快速获得编排、工具与 UI，但要评估许可证、活跃度、架构耦合、企业鉴权/审计改造成本与可退出性；需求独特且团队强时再自建核心。</p></div>
+  <div class="mini"><h4>测试智能体的关键是「可控」</h4><p>用 Mock LLM / 录制回放固定模型输出，让测试确定且便宜；确定性断言（权限、拒答、引用、步数）+ 抽样真实模型回归。</p></div>
+  <div class="mini"><h4>AI 辅助编程要「先立门禁再提速」</h4><p>AI 能快速产出「能跑」的代码，但更容易漏幂等、权限、超时、测试；用模板、测试、静态检查与评审把底线固定下来，再谈效率。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.1 平台模板与扩展点</h3>
+<pre><code># 业务团队只需提供一个「智能体定义」，平台负责其余底座
+class AgentSpec(BaseModel):
+    name: str
+    graph_factory: Callable           # 返回编译好的 LangGraph
+    tools: list[str]                  # 工具网关中注册的工具名
+    permissions: list[str]
+    eval_set: str                     # 评测集路径
+    budget: BudgetPolicy
+
+# 平台统一注入：鉴权与租户、Checkpointer、Model/Tool Gateway、traceId、预算、SSE
+# 平台统一提供：/chat/stream、/threads/{id}/state、/approvals/resume、/eval/run</code></pre>
+<table>
+  <tr><th>平台能力</th><th>业务不用重复做</th><th>扩展点</th></tr>
+  <tr><td>接入与流式</td><td>FastAPI 骨架、SSE、取消传播、网关配置</td><td>自定义认证/路由</td></tr>
+  <tr><td>编排与恢复</td><td>Checkpointer、审批中心、断点恢复</td><td>自定义 LangGraph 与 interrupt 节点</td></tr>
+  <tr><td>模型与工具</td><td>模型网关、工具网关(MCP)、知识库服务</td><td>注册新模型/新工具/新知识库</td></tr>
+  <tr><td>质量与治理</td><td>评测门禁、trace/审计、成本与预算</td><td>自定义评测集与预算策略</td></tr>
+</table>
+
+<h3>3.2 智能体自动化测试体系</h3>
+<pre><code># 1) 单元测试：纯函数（切分、路由条件、参数校验、预算计算）
+def test_budget_rejects_over_limit():
+    guard = BudgetGuard(limits={"per_call_tokens": 100})
+    with pytest.raises(BudgetExceeded):
+        guard.check(ctx, estimated_tokens=101)
+
+# 2) 图测试：Mock LLM + 固定工具返回，验证分支与终止性（快、确定、可 CI）
+@pytest.mark.parametrize("review_always_fail", [True, False])
+def test_graph_always_terminates(review_always_fail):
+    fake_llm = ScriptedLLM([...])                 # 按序返回预设结果
+    fake_tools = {"erp.create_order": FixedTool(...) }
+    out = compile_graph(fake_llm, fake_tools).invoke(input, {"recursion_limit": 20})
+    assert out["steps"] &lt;= 20                      # 死循环防护必测
+    assert out["order_id"] != "" or out["status"] == "FALLBACK"
+
+# 3) 录制回放：录一次真实模型/工具交互为 cassette，回归时重放
+# 4) 契约与安全测试：权限负向、提示注入、越权、引用存在性(见 06/07)
+# 5) 抽样真实模型评测：每日/发版前跑 Golden Set 对比基线(见 06)</code></pre>
+<table>
+  <tr><th>测试层</th><th>用什么</th><th>验证什么</th></tr>
+  <tr><td>单元</td><td>pytest</td><td>纯函数、预算、校验、Reducer 合并</td></tr>
+  <tr><td>图/集成</td><td>ScriptedLLM + Mock 工具</td><td>分支、循环终止、幂等、恢复、错误降级</td></tr>
+  <tr><td>录制回放</td><td>cassette（VCR.py 等）</td><td>真实交互的可重复回归</td></tr>
+  <tr><td>安全/契约</td><td>负向用例 + 评测集</td><td>越权、注入、拒答、引用、schema 版本</td></tr>
+  <tr><td>真实模型评测</td><td>Golden Set + 裁判</td><td>语义质量与成本基线（见 06）</td></tr>
+</table>
+
+<h3>3.3 AI 辅助编程的质量验证流程</h3>
+<pre><code>AI 生成/改动代码 ──▶ 1. 模板与静态检查(ruff/mypy/依赖与密钥扫描)
+                   ──▶ 2. 强制跑相关单元 + 图测试 + 安全负向用例
+                   ──▶ 3. 涉及 prompt/模型/工具/schema → 触发评测门禁(见 06)
+                   ──▶ 4. 人工评审清单：幂等键？权限与租户注入？超时预算？
+                            敏感数据脱敏？测试覆盖？可观测与审计？
+                   ──▶ 5. 灰度发布 + 观察窗口(错误率/成本/效果指标) → 放量或回滚</code></pre>
+<p>AI 辅助编程提高了产出速度，也放大了「看似合理但缺非功能约束」的风险：忘幂等、信模型传参、无超时、无测试。把架构约束固化进模板与 CI 门禁，让「不合规的代码过不了」，比反复口头提醒有效得多。</p>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：为平台而平台，半年没产出业务价值</h4>
+  <p><span class="stage">现象</span>立项自研「大而全智能体平台」，追求配置化一切，半年后业务仍在各自写脚本。</p>
+  <p><span class="stage">原因</span>没有先提炼 2~3 个业务的共性就抽象，平台设计脱离真实需求，且试图让平台覆盖所有差异导致复杂度爆炸。</p>
+  <p><span class="stage">修复</span>改为渐进平台化：先把 1 个业务跑通并沉淀「最小黄金路径」（FastAPI 模板 + 模型/工具网关 + Checkpointer + 评测/观测），第二个业务复用并只补共性缺口，第三个业务接入后再固化平台边界；允许业务保留定制代码与退出机制，平台按真实复用度演进。</p>
+</div>
+<div class="debug">
+  <h4>现场二：二次开发开源平台，被上游架构绑死</h4>
+  <p><span class="stage">现象</span>基于某开源平台改造，企业鉴权、审计、私有知识库都要绕开其假定，升级一版就冲突，定制代码越堆越多。</p>
+  <p><span class="stage">原因</span>选型时没评估扩展点与许可证、没做「企业必需能力能否干净接入」的原型验证。</p>
+  <p><span class="stage">修复</span>选型阶段用 1~2 周做关键路径验证（SSO/权限/审计/私有模型/知识库/部署），评估与自身架构的契合度、社区活跃度与可退出性；把企业差异隔离在适配层（网关、身份、存储接口），尽量少改上游核心，保留平滑迁移到自建核心的可能。</p>
+</div>
+<div class="debug">
+  <h4>现场三：AI 生成的代码上线后重复退款</h4>
+  <p><span class="stage">现象</span>用 AI 快速写的退款工具「测试能跑」，上线后重试造成重复退款。</p>
+  <p><span class="stage">原因</span>AI 生成代码忽略幂等键与权限校验，人工评审只看功能不看非功能，测试只覆盖成功路径。</p>
+  <p><span class="stage">修复</span>提供带幂等、权限、超时、审计的标准工具模板让 AI 在其上修改；补齐负向与重试测试（并发/超时/恢复场景）；CI 静态检查强制校验写工具含幂等参数与权限调用；评审清单逐条核对；灰度观察对账差异。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">平台黄金路径</span></td><td>每业务重复造底座且各做各的</td><td>多团队/多智能体</td><td>配置化一切、剥夺业务定制</td></tr>
+<tr><td><span class="term">扩展点 / 可退出</span></td><td>被平台绑死、迁移成本高</td><td>平台设计</td><td>只考虑「能接入」不考虑「能退出」</td></tr>
+<tr><td><span class="term">二次开发</span></td><td>从零自建周期长</td><td>开源平台契合度较高时</td><td>不评估扩展点与升级冲突就重改核心</td></tr>
+<tr><td><span class="term">ScriptedLLM / Mock 工具</span></td><td>测试依赖真实模型，慢且不稳定</td><td>图与集成测试</td><td>只用真实模型跑测试，CI 又慢又脆</td></tr>
+<tr><td><span class="term">录制回放</span></td><td>真实交互无法重复回归</td><td>端到端回归</td><td>录制含敏感数据未脱敏</td></tr>
+<tr><td><span class="term">AI 辅助编程验证</span></td><td>「能跑」代码缺幂等/权限/测试</td><td>全员研发流程</td><td>把效率提升等同于质量提升</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：平台演进与质量文化</h2>
+<ul>
+  <li><strong>渐进平台化路线</strong>：第 1 个业务树标杆（不建平台）→ 第 2 个业务抽共性（模板 + 网关）→ 第 3 个业务固化平台与治理（评测、观测、预算、审批中心）；每步以真实复用与痛点为依据，避免大爆炸。</li>
+  <li><strong>平台度量</strong>：新智能体上线周期、底座代码复用率、平台带来的事故下降与成本节省、业务定制占比；若平台让交付变慢，要果断简化抽象。</li>
+  <li><strong>质量文化</strong>：把「幂等、权限、超时、预算、测试、审计」做成模板和门禁的默认项，而不是靠个人经验；AI 辅助编程越普及，确定性门禁越重要。</li>
+  <li><strong>反模式</strong>：为简历建平台；配置化过度；二次开发不改适配层而深改上游；测试全依赖真实模型；AI 生成代码免评审免测试直接上线。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜平台决策</strong><p>公司现有 1 个智能体在跑，计划半年内做 4 个。该不该现在建平台？给出分阶段路线。</p></div>
+<div class="answer"><strong>参考答案：</strong>现在不建「大而全平台」。阶段一：把现有智能体梳理出可复用底座（FastAPI 模板、Model/Tool Gateway、Checkpointer、SSE、trace/审计、评测脚本），以库+模板形式存在。阶段二：第 2、3 个智能体复用这些底座，只把重复三次以上的能力固化成服务（审批中心、评测服务、工具网关）。阶段三：已有 3+ 业务稳定复用后，正式形成平台 SDK 与治理规范，并提供扩展点与退出机制。每阶段以「上线周期、复用率、事故率」度量，避免提前抽象。</div>
+<div class="exercise"><strong>题 2｜自动化测试</strong><p>如何给一个含 LangGraph 循环、工具调用与人工审批的智能体设计自动化测试，既快又确定？</p></div>
+<div class="answer"><strong>参考答案：</strong>纯逻辑（路由条件、预算、Reducer）用 pytest 单元测试；图测试用 ScriptedLLM 按序返回预设输出、Mock 工具返回固定结果，覆盖各分支、审批通过/拒绝、工具失败重试、以及「审核永远不通过」的必然终止性（断言 steps ≤ recursion_limit）；用录制回放做端到端回归并脱敏；确定性断言权限、拒答、引用与幂等；真实模型评测放到每日/发版前的 Golden Set 对比基线，不进 PR 快门禁。这样 PR 测试秒级、稳定，语义质量由独立评测保障。</div>
+<div class="exercise"><strong>题 3｜AI 辅助编程治理</strong><p>团队大量使用 AI 生成智能体代码，如何防止「能跑但不可靠」？</p></div>
+<div class="answer"><strong>参考答案：</strong>① 提供标准模板（工具含幂等键、权限校验、超时、审计；图含 recursion_limit）让 AI 在约束内生成；② CI 静态检查（类型、lint、密钥扫描、写工具幂等/权限检查）强制通过；③ 自动化测试（单元+图测试+安全负向用例）必跑，prompt/模型/工具变更触发评测门禁；④ 人工评审清单逐条核对幂等、租户/权限注入、超时预算、脱敏、测试与可观测；⑤ 灰度发布 + 观察窗口（错误率、成本、效果）放量或回滚；⑥ 把线上问题回流评测集与模板，持续加固。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>什么条件下才该平台化？为什么「为平台而平台」会失败？</li>
+  <li>平台应抽象什么、保留什么给业务？什么是黄金路径与可退出性？</li>
+  <li>二次开发开源平台（如 DeerFlow）前要评估哪些点？</li>
+  <li>智能体自动化测试如何做到快且确定？Mock LLM 与录制回放各适用什么？</li>
+  <li>AI 辅助编程时代，如何用模板、门禁与评审守住非功能质量？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>智能体架构师 9 本工程化专项至此闭环，与 Agent W1–W8 一起构成完整能力体系。建议在真实项目里走一遍「LangGraph 图 → FastAPI 服务 → RAG → 评测 → 安全成本 → CI/CD 上线」的完整循环，并结合 <code>../后端架构师/25-架构师软技能与技术领导力.html</code> 写 ADR、做评审与复盘。也可回 <a href="./00-智能体架构师技能地图.html">技能地图</a> 或 <a href="../00-全栈学习总导航.html">总导航</a>。</p>
+
+<footer>智能体架构师学习手册 · 09/09 · 智能体平台架构与质量保障</footer>
+</div>
+</body>
+</html>

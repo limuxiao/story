@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>03 · Python 与 FastAPI 生产级服务｜智能体架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">AGENT ARCHITECT · 03</span>
+  <h1>Python 与 FastAPI 生产级服务</h1>
+  <p class="lead">在 Notebook 里跑通 LangGraph 之后，要把它变成「别人能访问、出错能定位、流式能推送、任务能后台跑、和 Java 业务系统能协同」的生产服务。Python 的异步模型、GIL、依赖注入和部署方式与 Java 差别很大：一个同步阻塞调用就能把整个 worker 的事件循环卡死；一个没设超时的模型请求能让连接堆积。这一章把 FastAPI 智能体服务按生产标准立起来。</p>
+  <div class="pills">
+    <span class="pill pi">前置：Python 编程语法 / Python Agent 常用库 · 后端 01 网络</span>
+    <span class="pill pg">产出：能开发维护生产级 FastAPI 智能体服务</span>
+    <span class="pill pa">关键词：asyncio · Pydantic v2 · 依赖注入 · 后台任务 · SSE · 部署</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>「Demo 能跑，一上生产就卡死」</h4>
+  <p>智能体服务上线后：并发 20 个用户提问，整个服务响应从 200ms 涨到 30 秒；一个用户问了个复杂问题，其他人的请求全被拖住；有人把流式问答做成同步接口，前端等 40 秒才一次性收到；后台导出的长任务直接在请求里跑，网关 30 秒超时断掉；日志里没有 traceId，和 Java 订单服务的链路对不上。根因是把「脚本思维」带进了生产：同步阻塞、无超时、无并发控制、无契约校验、无后台任务。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>理解 asyncio 事件循环、GIL 与阻塞调用，正确使用 <code>async</code>/线程池/进程池。</li>
+  <li>用 Pydantic v2 建立请求/响应契约，用依赖注入管理会话、鉴权、配置与资源。</li>
+  <li>实现 SSE 流式响应、后台异步任务、超时与限流、优雅生命周期（lifespan）。</li>
+  <li>测试、容器化部署，并与 Java/SpringBoot 服务可靠协同。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：事件循环是「单线程服务员」，阻塞调用是「站着等外卖」</h2>
+<div class="model">
+  <p>把 FastAPI 的 asyncio 想成<strong>一个高效服务员</strong>：遇到 I/O（等模型、查库、调工具）就把请求挂起、去服务下一位，等 I/O 回来再继续；但如果某个处理里做了<strong>同步阻塞</strong>（<code>time.sleep</code>、同步 <code>requests</code>、CPU 密集计算、同步数据库驱动），服务员就被钉在原地，所有其他请求一起卡住。GIL 又让 Python 多线程无法并行跑 CPU 密集任务。所以原则是：<strong>I/O 用 async，CPU 密集丢进程池，无法异步的同步库丢线程池，绝不阻塞事件循环</strong>。</p>
+  <pre>FastAPI 智能体服务结构
+
+  客户端 ──HTTP/SSE──▶ 网关(超时/鉴权/traceId)
+                          │
+              ┌───────────┴────────────┐
+              ▼                        ▼
+       同步/流式 API 层            后台任务队列(长任务)
+       - Pydantic 契约校验         - Redis/Celery/ARQ
+       - 依赖注入(鉴权/会话)        - 执行后回调/轮询状态
+       - 超时/限流/取消传播
+              │
+              ▼
+       LangGraph 图执行(async)
+       - 模型/工具 I/O：async 客户端
+       - 同步 SDK：run_in_threadpool
+       - CPU 密集：ProcessPool
+              │
+       ┌──────┴───────┐
+       ▼              ▼
+  Checkpointer    外部系统(Java 业务 API / DB / 知识库 / 模型)
+  (Postgres)      (超时 + 重试 + 幂等 + 最小权限凭证)</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>async 不是更快，是更会等</h4><p>async 的价值是高并发 I/O 复用；对单个 CPU 密集任务没有加速。纯计算要进程池或独立服务。</p></div>
+  <div class="mini"><h4>一个阻塞毁全池</h4><p>在 <code>async def</code> 里调用同步 <code>requests.get</code> 或 <code>time.sleep</code> 会卡住事件循环；改用 <code>httpx.AsyncClient</code>、<code>asyncio.sleep</code>，或把同步调用放进线程池。</p></div>
+  <div class="mini"><h4>Pydantic 是边界契约</h4><p>请求/响应模型做类型与范围校验，自动生成 OpenAPI；非法输入 422 拒绝，不进业务逻辑。</p></div>
+  <div class="mini"><h4>长任务不占请求</h4><p>超过网关超时的任务（导出、批量处理、复杂报告）入队，立即返回 task_id，前端轮询或 SSE 拿进度。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.1 契约、依赖注入、超时与 SSE 流式接口</h3>
+<pre><code>from fastapi import FastAPI, Depends, Header, HTTPException
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+import asyncio, json
+
+app = FastAPI(lifespan=lifespan)   # lifespan 管理连接池、模型的启动与关闭
+
+class ChatRequest(BaseModel):
+    thread_id: str = Field(min_length=1, max_length=64)
+    question: str = Field(min_length=1, max_length=4000)
+
+class ChatDeps:
+    def __init__(self, x_user_id: str = Header(...), x_trace_id: str = Header(default="")):
+        self.user_id = x_user_id
+        self.trace_id = x_trace_id
+        # 从网关已验签的头取身份，或自行验签；禁止直接信任前端自报的 tenant_id
+
+@app.post("/api/chat/stream")
+async def chat_stream(req: ChatRequest, deps: ChatDeps = Depends()):
+    assert_thread_owner(req.thread_id, deps.user_id)        # 防越权恢复他人会话
+    await rate_limit.acquire(deps.user_id)                   # 限流
+
+    async def event_gen():
+        # 图执行 + 流式 token；用 asyncio.wait_for 设总超时
+        try:
+            async for chunk in run_graph_stream(req.question, req.thread_id, deps.trace_id):
+                yield f"data: {json.dumps({'type': 'delta', 'text': chunk}, ensure_ascii=False)}\n\n"
+            yield "data: {\"type\": \"done\"}\n\n"
+        except asyncio.TimeoutError:
+            yield "data: {\"type\": \"error\", \"message\": \"生成超时\"}\n\n"
+        # 客户端断开时 StreamingResponse 会取消生成器，需把取消传播到模型调用
+
+    return StreamingResponse(event_gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})</code></pre>
+<table>
+  <tr><th>设计点</th><th>作用</th><th>注意</th></tr>
+  <tr><td>Pydantic <code>Field</code> 约束</td><td>边界校验，非法输入 422</td><td>限制长度防超长 prompt 与账单失控</td></tr>
+  <tr><td><code>Depends</code> 注入</td><td>统一鉴权、traceId、限流</td><td>身份来自网关验签头，须剥离外部伪造头</td></tr>
+  <tr><td><code>async</code> 生成器 + SSE</td><td>低内存逐块推送，支持取消传播</td><td>配网关 <code>proxy_buffering off</code> 与心跳（见前端 09）</td></tr>
+  <tr><td><code>asyncio.wait_for</code></td><td>总超时兜底</td><td>同时给模型/工具单次调用设超时</td></tr>
+</table>
+
+<h3>3.2 同步库与 CPU 密集任务的正确处理</h3>
+<pre><code>from fastapi.concurrency import run_in_threadpool, run_in_processpool
+
+# 同步 SDK（如某些老模型/数据库驱动）→ 线程池，不阻塞事件循环
+result = await run_in_threadpool(sync_sdk.call, payload)
+
+# CPU 密集（如本地解析大 PDF、重排特征计算）→ 进程池，绕开 GIL
+parsed = await run_in_processpool(parse_large_pdf, file_bytes)
+# 更优：把重计算拆成独立 worker 服务，避免拖累 API 进程</code></pre>
+
+<h3>3.3 后台任务与生命周期</h3>
+<pre><code>from contextlib import asynccontextmanager
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.http = httpx.AsyncClient(timeout=10.0)   # 复用连接池
+    app.state.db = await create_db_pool()
+    yield                                               # 服务运行期
+    await app.state.http.aclose()                       # 优雅关闭
+    await app.state.db.close()
+
+# 长任务：入队并返回 task_id（示意）
+@app.post("/api/reports")
+async def create_report(req: ReportReq, deps=Depends()):
+    task_id = new_task_id()
+    await queue.enqueue({"task_id": task_id, "params": req.model_dump(), "user": deps.user_id})
+    return {"task_id": task_id, "status": "QUEUED"}</code></pre>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：一个同步 requests 调用让整个服务卡死</h4>
+  <p><span class="stage">现象</span>模型服务偶发慢 10 秒，期间所有用户的智能体请求全部超时。</p>
+  <p><span class="stage">原因</span>工具调用里在 <code>async def</code> 中用了同步 <code>requests.post</code> 且无超时，阻塞了 uvicorn 单 worker 的事件循环。</p>
+  <p><span class="stage">修复</span>改用 <code>httpx.AsyncClient</code> 并显式设置连接/读取超时；无法异步的同步库用 <code>run_in_threadpool</code>；多 worker 部署（<code>uvicorn --workers</code> 或 Gunicorn+UvicornWorker）增加隔离；加事件循环阻塞监控（回调延迟告警）。</p>
+</div>
+<div class="debug">
+  <h4>现场二：流式接口被网关缓冲，前端一次性收到</h4>
+  <p><span class="stage">现象</span>本地 SSE 逐字输出，上线后等全部生成才显示。</p>
+  <p><span class="stage">原因</span>Nginx/网关默认缓冲响应，且 60s 读超时断长回答。</p>
+  <p><span class="stage">修复</span>响应头加 <code>X-Accel-Buffering: no</code>、<code>Cache-Control: no-cache</code>；网关对 SSE 路径设 <code>proxy_buffering off</code> 与足够读超时；服务端定期发注释心跳保活（与前端 09、后端 11 一致）。</p>
+</div>
+<div class="debug">
+  <h4>现场三：直接信任网关头，被伪造身份越权</h4>
+  <p><span class="stage">现象</span>攻击者直接请求后端服务端口，自报 <code>X-User-Id</code>/<code>X-Tenant-Id</code> 访问他人会话。</p>
+  <p><span class="stage">原因</span>服务假设请求一定来自网关且头可信，未剥离外部同名头也未验签。</p>
+  <p><span class="stage">修复</span>网关剥离客户端传入的身份头并注入带签名的头（或 mTLS 服务身份），后端验签后才信任；网络层限制后端端口仅网关可达；对 <code>thread_id</code> 做归属校验；敏感操作服务端独立鉴权（见 07 与后端 19）。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">asyncio 事件循环</span></td><td>并发 I/O 卡死、吞吐上不去</td><td>高并发 I/O 服务</td><td>以为 async 让 CPU 计算变快</td></tr>
+<tr><td><span class="term">GIL</span></td><td>多线程跑 CPU 密集无加速</td><td>评估并行策略</td><td>以为多线程总能利用多核</td></tr>
+<tr><td><span class="term">run_in_threadpool / processpool</span></td><td>同步/CPU任务阻塞事件循环</td><td>集成同步库或重计算</td><td>不加区分全塞线程池</td></tr>
+<tr><td><span class="term">Pydantic v2</span></td><td>契约松散、脏数据进业务</td><td>请求/响应与配置校验</td><td>用 dict 收参数不做校验</td></tr>
+<tr><td><span class="term">Depends 依赖注入</span></td><td>鉴权/限流散落各接口</td><td>横切关注点</td><td>在路由里复制粘贴鉴权代码</td></tr>
+<tr><td><span class="term">lifespan</span></td><td>连接池泄漏、关闭不优雅</td><td>资源管理</td><td>用全局对象随意创建连接</td></tr>
+<tr><td><span class="term">SSE / 后台任务</span></td><td>长等待超时、网关断流</td><td>流式与长任务</td><td>把长任务塞进请求同步等</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：Python 与 Java 协同的工程化</h2>
+<ul>
+  <li><strong>职责边界</strong>：Java/SpringBoot 负责业务主数据、事务、权限与审计；Python/FastAPI 负责模型调用、LangGraph 编排与工具执行。两者通过 HTTP/gRPC 或消息队列协作，凭证最小权限、网络隔离、链路 traceId 打通（呼应后端 09、16、19）。</li>
+  <li><strong>可靠性</strong>：全链路超时预算、限流、重试退避、熔断与幂等；模型/工具超时独立配置；后台任务队列支持重试与死信；优雅停机配合 K8s preStop（见后端 20）。</li>
+  <li><strong>部署与扩缩</strong>：容器化（多阶段构建、非 root 用户、锁依赖），无状态 API 可水平扩缩，有状态 checkpointer 外置；按 GPU/CPU 与 I/O 特征分别扩缩流式与计算任务。</li>
+  <li><strong>反模式</strong>：async 函数里同步阻塞调用；无超时的模型/工具请求；信任未验签的网关头；长任务同步执行；单 worker 扛全部流量；依赖不锁定导致构建不可复现。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜阻塞排查</strong><p>并发 20 请求时 FastAPI 全部变慢，CPU 不高。如何定位是否事件循环被阻塞，怎么修？</p></div>
+<div class="answer"><strong>参考答案：</strong>检查代码里 <code>async def</code> 是否调用了同步 <code>requests</code>、<code>time.sleep</code>、同步 DB 驱动或 CPU 密集循环；用事件循环延迟监控（定期任务测实际间隔与预期差值）确认阻塞；用 py-spy/Profiler 看堆栈。修复：I/O 改 <code>httpx.AsyncClient</code> 与 async 驱动并设超时；同步库用 <code>run_in_threadpool</code>；CPU 密集用进程池或独立 worker；多 worker 部署隔离。压测验证并发延迟恢复。</div>
+<div class="exercise"><strong>题 2｜契约与安全</strong><p>设计一个供前端与 Java 后端调用的 <code>/api/chat/stream</code> 接口，需考虑契约、鉴权、traceId、限流与取消。</p></div>
+<div class="answer"><strong>参考答案：</strong>Pydantic 定义请求（thread_id、question 长度上限）与错误响应；Depends 注入从网关验签头解析的 user_id/tenant_id/traceId，校验 thread_id 归属，剥离外部伪造头；按用户+全局限流；返回 StreamingResponse（text/event-stream、no-cache、X-Accel-Buffering:no），用 asyncio.wait_for 设总超时与心跳保活；客户端断开时生成器取消并传播到模型调用停止生成；关键节点写带 traceId 的结构化日志与审计（见 07）。</div>
+<div class="exercise"><strong>题 3｜长任务</strong><p>一个「批量分析 200 份文档」请求要跑 5 分钟，网关超时 30 秒。如何设计？</p></div>
+<div class="answer"><strong>参考答案：</strong>不放在 HTTP 请求里同步执行：POST 创建任务，校验输入后入队（Celery/ARQ/Redis Stream），立即返回 task_id 与状态 QUEUED；后台 worker 执行并更新进度/结果到数据库，单个文档处理设超时与失败重试；前端用轮询或 SSE 订阅 task_id 拿进度，支持取消；结果保留期与下载鉴权；worker 与 API 解耦、可独立扩缩与重启恢复。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>asyncio 事件循环与 GIL 各限制什么？为什么一个同步阻塞调用会拖垮整个服务？</li>
+  <li>什么时候用 async、线程池、进程池？</li>
+  <li>Pydantic 与 Depends 在生产服务中分别承担什么职责？</li>
+  <li>为什么 SSE 接口要配 <code>X-Accel-Buffering: no</code> 与取消传播？</li>
+  <li>FastAPI 与 Java 业务系统协同时，身份、traceId 与超时预算应如何设计？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>服务框架立起来后，深入可靠性细节：<a href="./04-模型接入与工具调用工程化.html">04 模型接入与工具调用工程化</a>；知识库见 <a href="./05-RAG知识库与检索工程.html">05 RAG 知识库与检索工程</a>；安全与成本见 <a href="./07-智能体安全审计与成本控制.html">07 智能体安全审计与成本控制</a>。也可回 <a href="./00-智能体架构师技能地图.html">技能地图</a>。</p>
+
+<footer>智能体架构师学习手册 · 03/09 · Python 与 FastAPI 生产级服务</footer>
+</div>
+</body>
+</html>

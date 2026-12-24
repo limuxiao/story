@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>智能体架构师技能地图｜Agent 能力体系与学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">AGENT ARCHITECT · SKILL MAP</span>
+  <h1>智能体架构师技能地图</h1>
+  <p class="lead">智能体架构师要回答的不是「怎么调一次大模型」，而是：一个能在生产环境持续运行的智能体，如何编排复杂任务、断了能恢复、关键动作要人工确认、答案有据可查、效果可评测、花钱可控、权限与审计合规、工具与业务系统可靠集成。本目录把已有的 <strong>Agent W1–W8 周度实战</strong> 与补齐的 <strong>9 本工程化专项</strong> 组织成一套完整能力体系。</p>
+  <div class="pills">
+    <span class="pill pi">8 大能力域</span>
+    <span class="pill pg">W1–W8 基础实战 + 9 本工程化专项</span>
+    <span class="pill pa">含 LangGraph / FastAPI / RAG / 评测 / MCP</span>
+    <span class="pill pi">每本：场景 → 原理 → 实操 → 故障 → 取舍</span>
+  </div>
+  <nav>
+    <a href="#role">角色校准</a>
+    <a href="#arch">技能架构图</a>
+    <a href="#map">完整技能体系</a>
+    <a href="#order">学习顺序</a>
+    <a href="#list">手册索引</a>
+  </nav>
+</header>
+
+<h2 id="role">一、智能体架构师和「会调 API」差在哪</h2>
+<div class="scene">
+  <h4>从 Demo 到生产，隔着一整套工程</h4>
+  <p>笔记本上 100 行跑通一个 ReAct Agent，接上业务上线后：一次任务跑 30 步，中途网络抖动全丢，用户重来一遍又烧一次 token；工具调用没有权限与超时，模型被诱导调了删除接口；改了提示词「感觉更好」，一周后正确率暴跌却没人知道；月底账单翻倍，查不出是哪个环节在循环调用。Demo 证明「能跑」，架构要保证<strong>可控、可恢复、可评测、可审计、成本可解释</strong>。</p>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>会调 API</h4><p>拼提示词、调模型、接一两个工具，跑通单次对话。</p></div>
+  <div class="mini"><h4>会做编排</h4><p>用图/状态机管理多步骤任务、分支、循环、并行与异常恢复。</p></div>
+  <div class="mini"><h4>会做工程化</h4><p>生产级服务、持久化与断点恢复、流式响应、人工确认、评测与可观测。</p></div>
+  <div class="mini"><h4>会做治理</h4><p>权限/审计/成本、工具与业务系统集成、平台化与质量保障。</p></div>
+</div>
+
+<h2 id="arch">二、智能体架构师技能架构图</h2>
+<p>纵向是「模型与工具 → 编排与状态 → 服务与交互 → 知识与平台」的能力栈；右侧三项横切能力（安全审计与成本、效果评测、可观测与质量）贯穿每一层。点击任意技能块可进入对应手册。</p>
+<figure class="arch-figure">
+  <div class="arch-scroll">
+    <svg class="arch-svg" viewBox="0 0 1060 720" role="img" aria-labelledby="agTitle agDesc" xmlns="http://www.w3.org/2000/svg">
+      <title id="agTitle">智能体架构师技能架构图</title>
+      <desc id="agDesc">分层展示模型接入、LangGraph 编排、服务与平台、知识检索，以及安全成本、评测、可观测三项横切能力。</desc>
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="#94a3b8" />
+        </marker>
+      </defs>
+      <rect x="1" y="1" width="1058" height="718" rx="16" fill="#ffffff" stroke="#e4e8f0" />
+
+      <!-- L1 -->
+      <rect x="28" y="24" width="1004" height="92" rx="14" fill="#eef2ff" stroke="#c7d2fe" />
+      <text x="46" y="47" font-size="14" font-weight="800" fill="#3730a3">L1 · 平台架构与工程治理</text>
+      <text x="1014" y="46" font-size="10.5" fill="#4f46e5" text-anchor="end">对生产结果负责：可控 → 可恢复 → 可评测 → 成本可解释</text>
+      <rect x="44" y="58" width="472" height="44" rx="9" fill="#ffffff" stroke="#dcd8ff" />
+      <text x="58" y="85" font-size="12" font-weight="700" fill="#1f2430">09 · 智能体平台架构、DeerFlow 二次开发与质量保障</text>
+      <rect x="528" y="58" width="488" height="44" rx="9" fill="#ffffff" stroke="#dcd8ff" />
+      <text x="542" y="85" font-size="12" font-weight="700" fill="#1f2430">08 · MCP 与工具服务集成 · 09 · 自动化测试与 AI 辅助编程验证</text>
+      <line x1="454" y1="117" x2="454" y2="131" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow)" />
+
+      <!-- L2 编排与状态 -->
+      <rect x="28" y="134" width="764" height="126" rx="12" fill="#eff6ff" stroke="#bfdbfe" />
+      <text x="42" y="156" font-size="11" font-weight="800" fill="#1d4ed8">L2</text>
+      <text x="42" y="174" font-size="12.2" font-weight="800" fill="#1d4ed8">编排与状态</text>
+      <a href="./01-LangGraph图编排与状态管理.html"><title>01 LangGraph 图编排与状态管理</title>
+        <rect class="node-box" x="134" y="182" width="151" height="68" rx="9" fill="#ffffff" stroke="#c7dcf8" />
+        <rect x="247" y="192" width="27" height="18" rx="5" fill="#2563eb" /><text x="260.5" y="205" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">01</text>
+        <text x="146" y="204" font-size="11" font-weight="700" fill="#1f2430">图编排与状态</text>
+        <text x="146" y="224" font-size="10" fill="#64748b">StateGraph · 条件边</text>
+        <text x="146" y="240" font-size="10" fill="#64748b">子图 · 并行 · 防死循环</text>
+      </a>
+      <a href="./02-LangGraph持久化恢复与人工确认.html"><title>02 LangGraph 持久化恢复与人工确认</title>
+        <rect class="node-box" x="297" y="182" width="151" height="68" rx="9" fill="#ffffff" stroke="#c7dcf8" />
+        <rect x="410" y="192" width="27" height="18" rx="5" fill="#2563eb" /><text x="423.5" y="205" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">02</text>
+        <text x="309" y="204" font-size="11" font-weight="700" fill="#1f2430">持久化与人工确认</text>
+        <text x="309" y="224" font-size="10" fill="#64748b">Checkpointer · 断点</text>
+        <text x="309" y="240" font-size="10" fill="#64748b">interrupt · 恢复</text>
+      </a>
+      <a href="./04-模型接入与工具调用工程化.html"><title>04 模型接入与工具调用工程化</title>
+        <rect class="node-box" x="460" y="182" width="151" height="68" rx="9" fill="#ffffff" stroke="#c7dcf8" />
+        <rect x="573" y="192" width="27" height="18" rx="5" fill="#2563eb" /><text x="586.5" y="205" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">04</text>
+        <text x="472" y="204" font-size="11" font-weight="700" fill="#1f2430">模型与工具接入</text>
+        <text x="472" y="224" font-size="10" fill="#64748b">多模型路由 · 结构化</text>
+        <text x="472" y="240" font-size="10" fill="#64748b">工具重试 · 超时降级</text>
+      </a>
+      <a href="./05-RAG知识库与检索工程.html"><title>05 RAG 知识库与检索工程</title>
+        <rect class="node-box" x="623" y="182" width="151" height="68" rx="9" fill="#ffffff" stroke="#c7dcf8" />
+        <rect x="736" y="192" width="27" height="18" rx="5" fill="#2563eb" /><text x="749.5" y="205" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">05</text>
+        <text x="635" y="204" font-size="11" font-weight="700" fill="#1f2430">RAG 知识库工程</text>
+        <text x="635" y="224" font-size="10" fill="#64748b">切分 · 混合检索</text>
+        <text x="635" y="240" font-size="10" fill="#64748b">重排 · 引用 · 入库</text>
+      </a>
+
+      <line x1="454" y1="261" x2="454" y2="273" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow)" />
+
+      <!-- L3 服务与知识底座 -->
+      <rect x="28" y="276" width="764" height="126" rx="12" fill="#ecfdf5" stroke="#a7f3d0" />
+      <text x="42" y="298" font-size="11" font-weight="800" fill="#047857">L3</text>
+      <text x="42" y="316" font-size="12.2" font-weight="800" fill="#047857">服务与运行底座</text>
+      <a href="./03-Python与FastAPI生产级服务.html"><title>03 Python 与 FastAPI 生产级服务</title>
+        <rect class="node-box" x="134" y="324" width="239" height="68" rx="9" fill="#ffffff" stroke="#bdebd7" />
+        <rect x="335" y="334" width="27" height="18" rx="5" fill="#059669" /><text x="348.5" y="347" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">03</text>
+        <text x="146" y="346" font-size="11.5" font-weight="700" fill="#1f2430">Python 与 FastAPI 生产服务</text>
+        <text x="146" y="366" font-size="10" fill="#64748b">异步 · Pydantic · 后台任务</text>
+        <text x="146" y="382" font-size="10" fill="#64748b">测试 · 部署 · 与 Java 协同</text>
+      </a>
+      <a href="./Agent-W1-学习手册.html" aria-label="基础篇"><title>基础：W1–W8 周度实战</title>
+        <rect class="node-box" x="385" y="324" width="389" height="68" rx="9" fill="#ffffff" stroke="#bdebd7" />
+        <rect x="737" y="334" width="27" height="18" rx="5" fill="#059669" /><text x="750.5" y="347" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">W</text>
+        <text x="397" y="346" font-size="11.5" font-weight="700" fill="#1f2430">W1–W8 基础实战</text>
+        <text x="397" y="366" font-size="10" fill="#64748b">API/工具/ReAct/多Agent/RAG/记忆/协作/工程化</text>
+        <text x="397" y="382" font-size="10" fill="#64748b">LangChain 与 Embedding、Python 语法与常用库见本目录</text>
+      </a>
+
+      <!-- 右侧横切 -->
+      <rect x="808" y="134" width="224" height="410" rx="14" fill="#f8fafc" stroke="#cbd5e1" />
+      <text x="826" y="160" font-size="13" font-weight="800" fill="#1e293b">横切能力 · 贯穿每一层</text>
+      <text x="826" y="177" font-size="10.2" fill="#64748b">生产落地的验收项</text>
+
+      <rect x="822" y="190" width="196" height="108" rx="10" fill="#fff5f5" stroke="#fecaca" />
+      <rect x="836" y="202" width="27" height="18" rx="5" fill="#dc2626" /><text x="849.5" y="215" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">07</text>
+      <text x="871" y="216" font-size="12.5" font-weight="800" fill="#991b1b">安全审计与成本</text>
+      <text x="836" y="238" font-size="10.3" fill="#475569">· 工具权限与防注入</text>
+      <text x="836" y="256" font-size="10.3" fill="#475569">· 操作审计与脱敏</text>
+      <text x="836" y="274" font-size="10.3" fill="#475569">· Token 预算与熔断</text>
+
+      <rect x="822" y="308" width="196" height="108" rx="10" fill="#fffbeb" stroke="#fde68a" />
+      <rect x="836" y="320" width="27" height="18" rx="5" fill="#d97706" /><text x="849.5" y="333" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">06</text>
+      <text x="871" y="334" font-size="12.5" font-weight="800" fill="#92400e">效果评测</text>
+      <text x="836" y="356" font-size="10.3" fill="#475569">· 评测集与指标</text>
+      <text x="836" y="374" font-size="10.3" fill="#475569">· LLM-as-Judge</text>
+      <text x="836" y="392" font-size="10.3" fill="#475569">· 回归与 A/B 门禁</text>
+
+      <rect x="822" y="426" width="196" height="108" rx="10" fill="#f0f9ff" stroke="#bae6fd" />
+      <rect x="836" y="438" width="27" height="18" rx="5" fill="#0284c7" /><text x="849.5" y="451" font-size="10.5" font-weight="800" fill="#ffffff" text-anchor="middle">09</text>
+      <text x="871" y="452" font-size="12.5" font-weight="800" fill="#0369a1">可观测与质量</text>
+      <text x="836" y="474" font-size="10.3" fill="#475569">· Trace / 审计链路</text>
+      <text x="836" y="492" font-size="10.3" fill="#475569">· 平台化与自动化测试</text>
+      <text x="836" y="510" font-size="10.3" fill="#475569">· AI 辅助编程验证</text>
+
+      <text x="530" y="560" font-size="10.8" fill="#64748b" text-anchor="middle">读图：W1–W8 打好基础，01–05 构成 LangGraph/RAG/服务的工程主干，06–09 保障效果、安全、成本与平台化。</text>
+      <text x="530" y="588" font-size="10.5" fill="#94a3b8" text-anchor="middle">点击编号卡片进入手册；基础 W 系列与 Demo 见本目录对应文件。</text>
+    </svg>
+  </div>
+  <figcaption><strong>图 1 · 智能体架构师技能架构图。</strong>右侧三项横切能力必须与每一层设计一起评审；编号对应本目录 01–09 工程化专项。</figcaption>
+</figure>
+
+<h2 id="map">三、完整技能体系</h2>
+<h3>A. 基础实战（已有，保留归档）</h3>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./Agent-W1-学习手册.html"><span class="idx">W1</span><span><span class="ttl">大模型 API 与对话协议</span><span class="desc">模型调用、消息协议、上下文、流式输出与 token 计数。</span></span></a></li>
+  <li><a class="toc-item" href="./Agent-W2-学习手册.html"><span class="idx">W2</span><span><span class="ttl">工具调用与 Function Calling</span><span class="desc">让模型提出工具调用并安全准确带回结果。</span></span></a></li>
+  <li><a class="toc-item" href="./Agent-W3-学习手册.html"><span class="idx">W3</span><span><span class="ttl">手写 Agent 循环与 ReAct</span><span class="desc">多步推理、终止条件、上下文与账单控制。</span></span></a></li>
+  <li><a class="toc-item" href="./Agent-W4-学习手册.html"><span class="idx">W4</span><span><span class="ttl">框架与多 Agent 编排</span><span class="desc">多角色流水线与 LangGraph StateGraph/Checkpointer 对照。</span></span></a></li>
+  <li><a class="toc-item" href="./Agent-W5-学习手册.html"><span class="idx">W5</span><span><span class="ttl">向量库与 RAG 检索增强</span><span class="desc">文档入库、检索、引用来源与基础效果评估。</span></span></a></li>
+  <li><a class="toc-item" href="./Agent-W6-学习手册.html"><span class="idx">W6</span><span><span class="ttl">记忆系统与上下文压缩</span><span class="desc">跨会话记忆、摘要压缩与上下文窗口管理。</span></span></a></li>
+  <li><a class="toc-item" href="./Agent-W7-学习手册.html"><span class="idx">W7</span><span><span class="ttl">多 Agent 协作深化</span><span class="desc">角色分工、交接纠错与人工确认、成本控制。</span></span></a></li>
+  <li><a class="toc-item" href="./Agent-W8-学习手册.html"><span class="idx">W8</span><span><span class="ttl">工程化落地与全栈整合</span><span class="desc">Trace、评测集、护栏、SSE 流式与 FastAPI 上线。</span></span></a></li>
+</ul>
+
+<h3>B. 工程化专项（本次补齐）</h3>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./01-LangGraph图编排与状态管理.html"><span class="idx">01</span><span><span class="ttl">LangGraph 图编排与状态管理</span><span class="desc">StateGraph、节点与条件边、Reducer、子图、并行与防死循环。岗位硬门槛「必须具备 LangGraph 落地经验」的核心。</span></span></a></li>
+  <li><a class="toc-item" href="./02-LangGraph持久化恢复与人工确认.html"><span class="idx">02</span><span><span class="ttl">LangGraph 持久化恢复与人工确认</span><span class="desc">Checkpointer、thread_id 断点恢复、interrupt 人工审批、时间旅行与流式事件。</span></span></a></li>
+  <li><a class="toc-item" href="./03-Python与FastAPI生产级服务.html"><span class="idx">03</span><span><span class="ttl">Python 与 FastAPI 生产级服务</span><span class="desc">异步模型、Pydantic 契约、依赖注入、后台任务、测试部署，以及与 Java 服务协同。</span></span></a></li>
+  <li><a class="toc-item" href="./04-模型接入与工具调用工程化.html"><span class="idx">04</span><span><span class="ttl">模型接入与工具调用工程化</span><span class="desc">多模型路由与降级、结构化输出、工具超时重试幂等、错误分类与成本归因。</span></span></a></li>
+  <li><a class="toc-item" href="./05-RAG知识库与检索工程.html"><span class="idx">05</span><span><span class="ttl">RAG 知识库与检索工程</span><span class="desc">文档解析与切分、混合检索、重排、引用溯源、增量入库与检索效果诊断。</span></span></a></li>
+  <li><a class="toc-item" href="./06-智能体效果评测与回归.html"><span class="idx">06</span><span><span class="ttl">智能体效果评测与回归</span><span class="desc">评测集构建、离线/在线指标、LLM-as-Judge、轨迹评测与 CI 回归门禁。</span></span></a></li>
+  <li><a class="toc-item" href="./07-智能体安全审计与成本控制.html"><span class="idx">07</span><span><span class="ttl">智能体安全审计与成本控制</span><span class="desc">提示注入、工具越权、操作审计、敏感数据、Token 预算/配额/熔断与账单归因。</span></span></a></li>
+  <li><a class="toc-item" href="./08-MCP与工具服务集成.html"><span class="idx">08</span><span><span class="ttl">MCP 与工具服务集成</span><span class="desc">MCP 协议、工具服务注册与治理、与业务接口/数据库/知识库的集成模式。</span></span></a></li>
+  <li><a class="toc-item" href="./09-智能体平台架构与质量保障.html"><span class="idx">09</span><span><span class="ttl">智能体平台架构与质量保障</span><span class="desc">DeerFlow 类平台二次开发、自动化测试（含 Mock LLM）、AI 辅助编程质量验证与演进路线。</span></span></a></li>
+</ul>
+
+<h2 id="order">四、推荐学习顺序</h2>
+<div class="grid2">
+  <div class="mini"><h4>阶段一 · 打基础</h4><p><code>W1 → W2 → W3 → W4 → W5</code>（配合 Python 语法与常用库手册、LangChain 与 Embedding 手册）。目标：理解模型、工具、循环与 RAG 的基本原理。</p></div>
+  <div class="mini"><h4>阶段二 · 硬门槛</h4><p><code>01 → 02 → 03 → 04</code>。目标：能用 LangGraph 编排可恢复、可人工确认的图，并用 FastAPI 把智能体做成生产服务。</p></div>
+  <div class="mini"><h4>阶段三 · 知识与控制</h4><p><code>05 → 06 → 07</code>（配合 W6/W7/W8）。目标：知识库工程化、效果评测可量化、安全审计与成本可控。</p></div>
+  <div class="mini"><h4>阶段四 · 平台与质量</h4><p><code>08 → 09</code>。目标：工具服务集成、平台化二次开发、自动化测试与 AI 辅助编程质量保障，形成架构判断。</p></div>
+</div>
+<div class="note ok"><strong>跨主线衔接：</strong>Java 业务/权限/审计底座见 <code>../后端架构师/</code>（尤其 04、19、21、25）；流式问答前端见 <code>../前端架构师/09-流式交互与实时前端.html</code>；部署与合规见 <code>../运维部署安全等保其他/</code>。</div>
+
+<h2 id="list">五、手册索引</h2>
+<div class="table-scroll">
+<table class="compact">
+<tr><th>编号</th><th>手册</th><th>定位</th></tr>
+<tr><td>W1–W8</td><td>Agent 周度实战系列</td><td>基础实战（已有）</td></tr>
+<tr><td>01</td><td><a href="./01-LangGraph图编排与状态管理.html">LangGraph 图编排与状态管理</a></td><td>工程化专项</td></tr>
+<tr><td>02</td><td><a href="./02-LangGraph持久化恢复与人工确认.html">LangGraph 持久化恢复与人工确认</a></td><td>工程化专项</td></tr>
+<tr><td>03</td><td><a href="./03-Python与FastAPI生产级服务.html">Python 与 FastAPI 生产级服务</a></td><td>工程化专项</td></tr>
+<tr><td>04</td><td><a href="./04-模型接入与工具调用工程化.html">模型接入与工具调用工程化</a></td><td>工程化专项</td></tr>
+<tr><td>05</td><td><a href="./05-RAG知识库与检索工程.html">RAG 知识库与检索工程</a></td><td>工程化专项</td></tr>
+<tr><td>06</td><td><a href="./06-智能体效果评测与回归.html">智能体效果评测与回归</a></td><td>工程化专项</td></tr>
+<tr><td>07</td><td><a href="./07-智能体安全审计与成本控制.html">智能体安全审计与成本控制</a></td><td>工程化专项</td></tr>
+<tr><td>08</td><td><a href="./08-MCP与工具服务集成.html">MCP 与工具服务集成</a></td><td>工程化专项</td></tr>
+<tr><td>09</td><td><a href="./09-智能体平台架构与质量保障.html">智能体平台架构与质量保障</a></td><td>工程化专项</td></tr>
+</table>
+</div>
+<div class="note"><strong>其余归档：</strong><a href="./Agent开发学习手册.html">Agent 开发学习手册（总纲）</a>、<a href="./LangChain与Embedding学习手册.html">LangChain 与 Embedding</a>、<a href="./Python编程语法学习手册.html">Python 编程语法</a>、<a href="./Python-Agent开发常用库手册.html">Python Agent 常用库</a>；Demo：<code>astro-agent-demo/</code>、<code>langchain-embedding-demo/</code>。<a href="../00-全栈学习总导航.html">← 返回总导航</a></div>
+
+<footer>智能体架构师学习手册 · 技能地图 · W1–W8 基础 + 9 本工程化专项</footer>
+</div>
+</body>
+</html>

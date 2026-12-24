@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>08 · MCP 与工具服务集成｜智能体架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">AGENT ARCHITECT · 08</span>
+  <h1>MCP 与工具服务集成</h1>
+  <p class="lead">每个智能体项目都自己写一遍「查订单工具、查知识库工具、发通知工具」，参数格式各异、权限各管各的、换一个智能体框架就得重写；第三方工具服务想接入，靠人肉对接协议。MCP（Model Context Protocol）把「工具、资源、提示词」的接入标准化，让工具服务像「USB 设备」一样即插即用。岗位加分项明确提到「DeerFlow 或同类智能体平台二次开发、工具服务集成」——这一章讲清工具服务化的架构与治理。</p>
+  <div class="pills">
+    <span class="pill pi">前置：04 模型与工具 · 05 RAG · 07 安全</span>
+    <span class="pill pg">产出：能设计标准化、可治理的工具服务集成层</span>
+    <span class="pill pa">关键词：MCP · Tools/Resources/Prompts · 工具网关 · 注册治理 · 版本</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>「工具集成变成 N × M 的泥潭」</h4>
+  <p>公司有 3 个智能体（客服、运营、研发助手）和 8 个业务能力（订单、库存、知识库、工单、报表、通知……）。没有标准协议时，每接入一个「智能体 × 工具」组合都要写适配代码，总共 24 份；工具改了参数，3 个智能体一起改；想把外部厂商的工具服务引入，又得学它的私有 SDK。更危险的是工具直接暴露数据库凭证、无权限隔离、无超时与审计。MCP 与工具网关把「N × M」变成「N + M」。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>理解 MCP 的 Client/Server 架构与 Tools / Resources / Prompts 三类能力。</li>
+  <li>设计一个工具服务：清晰的 schema、幂等、超时、权限与审计。</li>
+  <li>用工具网关/注册中心统一治理：准入、版本、权限、限流、可观测。</li>
+  <li>评估自研工具 vs MCP 化 vs 直接 API 调用的适用边界。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：MCP 是工具界的「USB-C 接口」</h2>
+<div class="model">
+  <p>把 MCP 想成<strong>统一接口标准</strong>：工具服务（MCP Server）按标准声明「我能提供哪些工具、参数 schema 是什么、有哪些资源」，任何支持 MCP 的智能体（MCP Client）都能发现并调用，不必为每对组合写适配。但它只是<strong>接口协议，不等于安全与治理</strong>——真正的生产可用还需要一层工具网关：身份认证、权限映射、参数校验、限流熔断、审计与版本管理，和后端 09 的 API 网关思路一致。</p>
+  <pre>工具集成架构（N + M）
+
+  智能体 A ─┐                              ┌── 业务能力 Server(订单/库存)
+  智能体 B ─┼──▶ MCP Client ──▶ 工具网关 ──┼── 知识库 Server(RAG)
+  智能体 C ─┘     (发现/调用)   (鉴权/限流/ │── 外部厂商 Server(标准化接入)
+                              审计/版本)   └── 内部 API 适配 Server
+
+  一个工具服务 = 工具声明(schema) + 执行逻辑 + 幂等键 + 超时 + 权限校验 + 审计
+  网关职责：统一身份、按智能体/用户映射权限、参数白名单、限流熔断、
+          调用审计、版本路由、灰度与回滚、可观测(traceId)。</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>MCP 的三类能力</h4><p>Tools（可执行的动作，如查订单/退款）、Resources（可读的数据，如文档/表）、Prompts（可复用的提示词模板）。工具是最常用也最需权限管控的一类。</p></div>
+  <div class="mini"><h4>协议标准 ≠ 安全边界</h4><p>MCP 让工具「能被发现与调用」，但绝不能因为「是标准协议」就默认放行；鉴权、授权、参数校验、审计必须在服务端与网关强制。</p></div>
+  <div class="mini"><h4>工具 schema 是契约</h4><p>用 JSON Schema 明确参数类型、必填、枚举与范围；schema 变更按版本管理并做兼容测试，避免改一个字段让所有智能体崩。</p></div>
+  <div class="mini"><h4>幂等与副作用分级</h4><p>只读工具可重试；写工具必须幂等键；高风险工具（退款/删除/外发）需人工确认（见 02、07）。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.1 定义一个 MCP 工具服务（FastMCP 示意）</h3>
+<pre><code>from fastmcp import FastMCP
+from pydantic import BaseModel, Field
+
+mcp = FastMCP("order-tools")
+
+class QueryOrderIn(BaseModel):
+    order_no: str = Field(pattern=r"^ORD\d{8,}$")
+    limit: int = Field(default=10, ge=1, le=50)
+
+@mcp.tool()
+def query_order(params: QueryOrderIn, ctx) -&gt; dict:
+    """按订单号查询订单状态；只读、幂等。"""
+    identity = ctx.request_context["identity"]          # 来自网关验签，不信任模型传参
+    row = order_db.find(params.order_no, tenant_id=identity["tenant_id"])  # 服务端注入租户
+    if not row:
+        return {"found": False}
+    return {"found": True, "status": row.status, "amount": row.amount, "pay_time": row.pay_time}
+
+@mcp.tool()
+def refund_order(order_no: str, amount_cents: int, idempotency_key: str, ctx) -&gt; dict:
+    """发起退款；写操作，需幂等键与人工审批。"""
+    identity = ctx.request_context["identity"]
+    if "refund:write" not in identity["permissions"]:
+        return {"ok": False, "error": "FORBIDDEN"}
+    # 幂等键由平台按 thread_id+节点序号+工具名生成，防重试/恢复重复退款
+    result = payment.refund(order_no, amount_cents, tenant_id=identity["tenant_id"],
+                            idempotency_key=idempotency_key)
+    audit(ctx, "refund_order", {"order_no": order_no, "amount_cents": amount_cents}, result["status"])
+    return result
+
+if __name__ == "__main__":
+    mcp.run(transport="streamable-http")                 # 生产走 HTTP + 鉴权网关</code></pre>
+<table>
+  <tr><th>设计点</th><th>价值</th><th>注意</th></tr>
+  <tr><td>Pydantic schema</td><td>参数校验与自动文档，生成工具描述给模型</td><td>用 pattern/ge/le 约束范围，防越界与注入</td></tr>
+  <tr><td>服务端注入身份/租户</td><td>模型无法通过参数越权查他人数据</td><td>identity 来自网关验签上下文</td></tr>
+  <tr><td>只读/写分类</td><td>只读可重试，写需幂等与审批</td><td>高风险工具配合 interrupt 人工确认</td></tr>
+  <tr><td>审计</td><td>谁在何时调了什么、结果如何</td><td>脱敏、含 traceId 与幂等键</td></tr>
+</table>
+
+<h3>3.2 工具网关的治理能力</h3>
+<pre><code># 工具网关（示意配置）
+tools:
+  query_order:
+    version: "v2"
+    allowed_agents: ["support", "ops"]
+    permission: "order:read"
+    timeout_ms: 3000
+    rate_limit: { "per_user_rpm": 60 }
+    side_effect: read_only
+  refund_order:
+    version: "v1"
+    allowed_agents: ["support"]
+    permission: "refund:write"
+    require_human_approval: true
+    timeout_ms: 5000
+    side_effect: write_idempotent
+# 网关统一：认证(服务身份+用户身份) → 权限映射 → schema 校验 → 限流熔断
+#          → 注入可信身份 → 转发 → 审计与指标 → 版本路由与灰度</code></pre>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：工具把数据库凭证暴露给模型/客户端</h4>
+  <p><span class="stage">现象</span>接入第三方 MCP Server 后，其配置里硬编码了生产库账号，且工具description 泄露了内部表名与连接信息。</p>
+  <p><span class="stage">原因</span>把「能连库」等同于「工具服务」，凭证随服务分发、工具描述包含敏感实现细节。</p>
+  <p><span class="stage">修复</span>凭证由密钥服务在服务端注入，绝不随工具分发；工具描述只暴露业务语义，不泄露内部表/地址；第三方 Server 走准入评审、沙箱与出站白名单；工具访问数据库用最小权限账号并审计。</p>
+</div>
+<div class="debug">
+  <h4>现场二：工具 schema 改动导致所有智能体调用失败</h4>
+  <p><span class="stage">现象</span>把 <code>order_no</code> 从字符串改成数字，上线后三个智能体的调用全部 422。</p>
+  <p><span class="stage">原因</span>工具 schema 无版本管理、无兼容性校验、无灰度，直接原地修改。</p>
+  <p><span class="stage">修复</span>工具按语义化版本管理，破坏性变更发新版本（v2）并保留旧版本过渡；网关按版本路由并灰度；用契约测试与评测集验证新旧调用；给模型重新生成工具描述并回归。</p>
+</div>
+<div class="debug">
+  <h4>现场三：外部 MCP 工具无超时与审计，被注入滥用</h4>
+  <p><span class="stage">现象</span>一个外部天气/搜索工具偶发 30 秒无响应，拖慢整条链；且无人知道模型何时调了它、传了什么。</p>
+  <p><span class="stage">原因</span>第三方 Server 直接接入，未经过网关的超时、限流与审计。</p>
+  <p><span class="stage">修复</span>所有外部工具经工具网关接入，强制超时、限流、熔断与结构化审计；出站域名白名单防 SSRF；对外部返回标记为不可信数据，防提示注入（见 07）；定期评估外部工具必要性与数据合规。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">MCP</span></td><td>N×M 适配、换框架重写工具</td><td>工具/资源标准化接入</td><td>以为接入 MCP 就自动安全、免治理</td></tr>
+<tr><td><span class="term">Tools / Resources / Prompts</span></td><td>能力与数据接入方式混乱</td><td>工具服务设计</td><td>把敏感资源直接暴露给模型</td></tr>
+<tr><td><span class="term">工具网关</span></td><td>鉴权/限流/审计散落各工具</td><td>多智能体、多工具生产环境</td><td>只有协议没有治理层</td></tr>
+<tr><td><span class="term">工具 schema 版本</span></td><td>改字段全站调用失败</td><td>工具演进</td><td>原地改 schema 不做兼容</td></tr>
+<tr><td><span class="term">幂等键</span></td><td>重试/恢复重复写副作用</td><td>写类工具</td><td>由模型生成幂等键</td></tr>
+<tr><td><span class="term">准入与沙箱</span></td><td>第三方工具带毒/越权</td><td>外部工具接入</td><td>直接信任外部 Server</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：工具服务化的取舍</h2>
+<ul>
+  <li><strong>是否 MCP 化</strong>：多智能体复用、需接入第三方生态、框架异构时，MCP 化收益明显；单一智能体、两三个内部工具时，直接函数调用更简单，别为「标准」引入额外进程与运维成本。</li>
+  <li><strong>治理优先于协议</strong>：先有工具网关的身份、权限、参数校验、限流、审计、版本与熔断，再谈标准化接入；协议解决互操作，治理解决生产可靠。</li>
+  <li><strong>安全与合规</strong>：工具即攻击面，按后端 19 与本篇 07 做最小权限、出站白名单、凭证隔离、审计留痕；外部工具做准入与数据出境合规评估。</li>
+  <li><strong>反模式</strong>：把 MCP 当免鉴权通道；工具描述泄露内部实现；无版本与契约测试；无超时限流；写工具无幂等；所有工具塞进一个巨型 Server 无法独立演进。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜工具设计</strong><p>设计一个「查询客户余额」工具服务的 schema、权限、幂等与审计要点。</p></div>
+<div class="answer"><strong>参考答案：</strong>schema：入参 <code>customer_id</code>（格式校验）、可选 <code>currency</code> 枚举；出参只含余额与币种，不含身份证/手机号。权限：<code>customer:balance:read</code>，按角色授权，服务端从网关身份注入 tenant_id 并校验客户归属（对象级授权），租户/用户不可由模型自报。只读故重试安全，设 3s 超时与限流。审计记 traceId、调用者、customer_id（脱敏）、结果与耗时，敏感字段不落日志。版本化 schema，变更走 v2 灰度。</div>
+<div class="exercise"><strong>题 2｜N×M 到 N+M</strong><p>3 个智能体、5 个业务工具，为什么 MCP + 工具网关能降低维护成本？网关还应提供哪些能力？</p></div>
+<div class="answer"><strong>参考答案：</strong>无标准时每对「智能体×工具」都要适配（15 份）；按 MCP 标准，工具服务只需实现一次（5 个 Server），智能体只需实现一次 MCP Client（3 个），共 8 份，且新增工具/智能体是线性增量。网关再统一提供认证、按智能体映射权限、参数白名单、限流熔断、超时、版本路由与灰度、审计与指标、traceId 透传，避免每个工具重复造这些能力。</div>
+<div class="exercise"><strong>题 3｜外部工具治理</strong><p>要接入一个第三方「网页抓取」MCP 工具，列出上线前的安全与可靠性检查项。</p></div>
+<div class="answer"><strong>参考答案：</strong>准入：供应商评估、最小权限、数据合规与出境评估；凭证：服务端密钥管理注入，不随工具分发；网络：出站域名/IP 白名单、禁内网地址防 SSRF、沙箱隔离；协议：经工具网关接入，强制超时、限流、熔断、schema 校验；安全：返回内容标记为不可信数据防提示注入，输出审计与脱敏；可靠性：失败重试上限与降级、监控延迟/失败率；可观测：traceId 贯穿、按调用审计与计费；评测：把外部内容注入样本加入评测集回归。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>MCP 解决了什么问题？为什么「标准协议」不等于「安全与治理」？</li>
+  <li>Tools / Resources / Prompts 各是什么？工具服务应具备哪些非功能能力？</li>
+  <li>工具网关为什么必要？它统一提供哪些治理能力？</li>
+  <li>如何防止工具越权、凭证泄露与 schema 破坏性变更？</li>
+  <li>什么情况下不该上 MCP，直接函数调用更合适？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>最后把工具、知识库、图与治理整合成可复用平台：<a href="./09-智能体平台架构与质量保障.html">09 智能体平台架构与质量保障</a>（含 DeerFlow 类平台二次开发、自动化测试与 AI 辅助编程质量验证）。也可回 <a href="./00-智能体架构师技能地图.html">技能地图</a>。</p>
+
+<footer>智能体架构师学习手册 · 08/09 · MCP 与工具服务集成</footer>
+</div>
+</body>
+</html>

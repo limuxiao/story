@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>02 · LangGraph 持久化恢复与人工确认｜智能体架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">AGENT ARCHITECT · 02</span>
+  <h1>LangGraph 持久化恢复与人工确认</h1>
+  <p class="lead">一个退款智能体跑到「调用退款工具」前需要主管审批，审批可能要等 2 小时；这期间服务重启了、用户关了页面又回来、审批人点了「拒绝」。如果所有状态都只在内存里，进程一重启就全丢，用户重来一遍又烧一次 token，甚至重复退款。LangGraph 的 <strong>Checkpointer 持久化 + interrupt 人工确认 + 断点恢复</strong> 正是为这类「长流程、可暂停、可恢复、人在回路」的场景设计的。</p>
+  <div class="pills">
+    <span class="pill pi">前置：01 LangGraph 图编排</span>
+    <span class="pill pg">产出：能设计可断点恢复、带人工审批的长流程</span>
+    <span class="pill pa">关键词：Checkpointer · thread_id · interrupt · Command · 时间旅行</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>「审批等两小时，服务重启全没了」</h4>
+  <p>企业采购智能体：收集需求 → 生成采购单 → 等财务审批 → 下单 → 通知。上线后发现三个问题：① 审批等待期间服务器发版重启，所有等待中的流程消失，用户重复提交；② 审批人通过时点了两次，下单工具被调用两次，产生重复采购；③ 出事后想复盘「当时模型为什么那样决策」，却没有任何历史快照。根因是把「长流程状态」当内存变量，没有持久化与恢复机制。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>用 Checkpointer（MemorySaver / PostgresSaver 等）按 <code>thread_id</code> 持久化每一步状态。</li>
+  <li>用 <code>interrupt</code> 在关键节点暂停，等待人工输入后以 <code>Command(resume=...)</code> 恢复。</li>
+  <li>理解恢复时「从断点继续而非重跑」与工具幂等的配合，避免重复副作用。</li>
+  <li>用状态快照做时间旅行、审计与失败回放。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：每步给白板拍张「存档照片」</h2>
+<div class="model">
+  <p>把 Checkpointer 想成<strong>游戏存档</strong>：图每执行完一个节点，就把整块白板（state）连同下一步位置存一次档，档按 <code>thread_id</code>（一次会话/一个流程实例）索引。程序重启后，只要带着同一个 <code>thread_id</code> 继续，就从最近一次存档恢复，而不是从头再来。<code>interrupt</code> 则是「存档后挂起等玩家输入」：到审批节点先存档、暂停返回，等人通过/拒绝后，用 <code>Command(resume=决策)</code> 从存档点继续往下走。</p>
+  <pre>带人工审批与恢复的流程
+
+  用户发起 ──▶ invoke(input, config={thread_id: "po-1001"})
+                 ├─ 节点1 收集需求 ──▶ 存档快照 #1
+                 ├─ 节点2 生成采购单 ──▶ 存档快照 #2
+                 └─ 节点3 interrupt("请财务审批") ──▶ 存档快照 #3，挂起返回
+                                                      │（服务可重启，页面可关闭）
+  财务审批 ──▶ invoke(Command(resume={"approve": true}), config={thread_id: "po-1001"})
+                 └─ 从 #3 恢复 ──▶ 节点4 下单(幂等) ──▶ 存档 #4 ──▶ END
+
+  关键：thread_id 标识流程实例；resume 携带人工决策；
+        工具幂等保证「恢复重放」或「重复点击」不产生重复副作用。</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>持久化 ≠ 缓存</h4><p>Checkpointer 存的是「每一步的完整状态快照」，用于恢复与审计，须可靠持久化（生产用 Postgres/Redis 等），不能只用内存。</p></div>
+  <div class="mini"><h4>thread_id 是恢复的钥匙</h4><p>同一个流程实例的所有调用必须用同一个 <code>thread_id</code>；丢了它就无法恢复到原流程。把它与业务单号绑定并持久化。</p></div>
+  <div class="mini"><h4>interrupt 让「等人」不占资源</h4><p>挂起时释放线程与连接，不阻塞等待；审批可以异步、跨小时甚至跨天，靠 resume 唤醒。</p></div>
+  <div class="mini"><h4>恢复必须配合幂等</h4><p>恢复可能重放某个节点，外部副作用（下单、扣款、发消息）必须幂等，用业务唯一键兜底，否则重复执行。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.1 带 interrupt 的审批图 + Postgres 持久化</h3>
+<pre><code>from langgraph.checkpoint.postgres import PostgresSaver
+from langgraph.types import interrupt, Command
+from langgraph.graph import StateGraph, START, END
+
+class PurchaseState(TypedDict):
+    request: str
+    order: dict
+    approved: bool
+    order_id: str
+
+def make_order(state: PurchaseState):
+    return {"order": build_purchase_order(state["request"])}
+
+def human_approval(state: PurchaseState):
+    # 在此处挂起并把待审批信息返回给调用方；不阻塞线程
+    decision = interrupt({
+        "type": "approval",
+        "order": state["order"],
+        "prompt": "请财务确认是否通过采购单",
+    })
+    return {"approved": bool(decision.get("approve"))}
+
+def place_order(state: PurchaseState):
+    if not state["approved"]:
+        return {"order_id": "REJECTED"}
+    # 幂等：用业务单号作为唯一键，恢复/重复调用不重复下单
+    return {"order_id": erp.create_order(state["order"], idempotency_key=state["order"]["biz_no"])}
+
+builder = StateGraph(PurchaseState)
+builder.add_node("make_order", make_order)
+builder.add_node("human_approval", human_approval)
+builder.add_node("place_order", place_order)
+builder.add_edge(START, "make_order")
+builder.add_edge("make_order", "human_approval")
+builder.add_edge("human_approval", "place_order")
+builder.add_edge("place_order", END)
+
+with PostgresSaver.from_conn_string(DB_DSN) as checkpointer:
+    checkpointer.setup()                 # 首次建表
+    graph = builder.compile(checkpointer=checkpointer)
+    cfg = {"configurable": {"thread_id": "po-1001"}}
+
+    # 第一次：跑到 human_approval 挂起
+    out = graph.invoke({"request": "采购 20 台开发机", "approved": False, "order": {}, "order_id": ""}, cfg)
+    # out["__interrupt__"] 含审批信息；可查看 graph.get_state(cfg) 了解当前停在哪
+
+    # ... 服务重启后，审批人通过，带同一 thread_id 恢复 ...
+    out2 = graph.invoke(Command(resume={"approve": True}), cfg)
+    print(out2["order_id"])</code></pre>
+<table>
+  <tr><th>要点</th><th>作用</th><th>注意</th></tr>
+  <tr><td><code>checkpointer</code></td><td>每步快照持久化，支持恢复与回放</td><td>生产选 Postgres/Redis，开发可用 MemorySaver</td></tr>
+  <tr><td><code>thread_id</code></td><td>定位同一流程实例的存档</td><td>与业务单号绑定并持久化，禁止每次随机生成</td></tr>
+  <tr><td><code>interrupt</code> + <code>Command(resume=)</code></td><td>暂停等人、恢复继续</td><td>恢复传入的决议需校验权限与合法性</td></tr>
+  <tr><td>幂等键</td><td>恢复/重复点击不重复下单</td><td>所有外部写副作用都要幂等</td></tr>
+</table>
+
+<h3>3.2 流式响应与状态查询</h3>
+<pre><code># 流式拿到节点进度与 interrupt 事件（前端用 SSE 承接，见前端 09）
+for event in graph.stream(Command(resume={"approve": True}), cfg, stream_mode="updates"):
+    # event 形如 {"place_order": {"order_id": "PO-..."}}
+    push_sse(event)
+
+# 查询当前状态 / 历史快照（用于审计、时间旅行与排障）
+state = graph.get_state(cfg)          # 当前快照与 next 节点
+history = list(graph.get_state_history(cfg))  # 每次存档的快照列表，可回放/回溯</code></pre>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：每次调用都新生成 thread_id，恢复失效</h4>
+  <p><span class="stage">现象</span>用户刷新页面后流程从头开始，前面的检索与生成全部重做。</p>
+  <p><span class="stage">原因</span>后端把 <code>thread_id</code> 设为每次请求随机 UUID，没有与业务会话/流程实例绑定并保存。</p>
+  <p><span class="stage">修复</span>创建流程时生成一次 <code>thread_id</code>（如 <code>po:{biz_no}</code>）并持久化到业务库，前端后续请求都带上它；服务端校验该 thread_id 归属当前用户，防越权恢复他人流程。</p>
+</div>
+<div class="debug">
+  <h4>现场二：审批通过被点了两次，重复下单</h4>
+  <p><span class="stage">现象</span>财务在页面上双击「通过」，ERP 生成两笔采购单。</p>
+  <p><span class="stage">原因</span>恢复调用并发触发两次，且下单工具没有幂等键；同时没有对「已 resume 的流程」做状态校验。</p>
+  <p><span class="stage">修复</span>下单工具按业务单号做幂等（唯一约束/查重）；恢复前检查 <code>get_state(cfg).next</code> 是否仍在等待审批，不在则拒绝重复 resume；前端按钮防重 + 后端按 thread_id 加分布式锁或乐观并发控制。</p>
+</div>
+<div class="debug">
+  <h4>现场三：用 MemorySaver 上生产，重启全丢</h4>
+  <p><span class="stage">现象</span>开发用 MemorySaver 跑得很好，上线后每次发版所有等待中的审批流程清空。</p>
+  <p><span class="stage">原因</span>MemorySaver 只存进程内存，不适合生产；且没有为 checkpointer 表做备份与保留策略。</p>
+  <p><span class="stage">修复</span>生产切换 PostgresSaver（或托管 Redis/数据库），配连接池、备份与保留期；用环境变量区分开发/生产 checkpointer；上线前做「模拟重启后恢复」的演练，验证状态与幂等。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">Checkpointer</span></td><td>进程重启丢状态、无法恢复</td><td>所有需恢复/审计的长流程</td><td>当成缓存；实际是每步状态快照存储</td></tr>
+<tr><td><span class="term">thread_id</span></td><td>找不到原流程存档</td><td>每次流程实例调用</td><td>每次请求随机生成；须与业务实例绑定并鉴权</td></tr>
+<tr><td><span class="term">interrupt</span></td><td>等人审批必须阻塞线程/轮询</td><td>人工确认、外部异步事件</td><td>以为 interrupt 会抛异常；它是受控挂起</td></tr>
+<tr><td><span class="term">Command(resume=)</span></td><td>无法把人工决策送回挂起点</td><td>恢复被 interrupt 的图</td><td>与重新 invoke 新输入混淆；resume 是从断点继续</td></tr>
+<tr><td><span class="term">状态快照 / 时间旅行</span></td><td>出事无法复盘当时决策</td><td>审计、回放、失败定位</td><td>以为只有日志就够；快照能精确重放状态</td></tr>
+<tr><td><span class="term">幂等恢复</span></td><td>恢复重放导致重复下单/扣款</td><td>图内含外部写副作用</td><td>以为「从断点继续」就不会重复执行节点</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：长流程的可靠性设计</h2>
+<ul>
+  <li><strong>存储选型与生命周期</strong>：Checkpointer 用数据库持久化，设保留期与归档；状态中敏感数据加密或不落库；多实例部署共享同一 checkpointer，保证任意实例可恢复任意流程。</li>
+  <li><strong>人在回路的权限与时效</strong>：resume 决策必须校验审批人身份与权限；设置审批超时自动拒绝/升级；interrupt 暴露的信息要脱敏，避免把全量敏感数据塞进审批卡片。</li>
+  <li><strong>恢复与幂等双层保障</strong>：机制层（thread_id 绑定、状态检查、并发锁）+ 业务层（外部工具幂等键），缺一不可。</li>
+  <li><strong>反模式</strong>：thread_id 随机生成；生产用 MemorySaver；恢复不校验归属与状态；外部写无幂等；把审批等待做成同步长轮询占满线程。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜恢复设计</strong><p>一个「合同审核」智能体：生成合同 → 法务审批 → 盖章 → 归档。审批可能隔天，且盖章是不可逆外部调用。请设计 thread_id、持久化、resume 与幂等方案。</p></div>
+<div class="answer"><strong>参考答案：</strong>创建流程时生成 <code>thread_id = contract:{contract_id}</code> 并存入业务库，前端与审批回调都携带它；用 PostgresSaver 持久化每步快照；法务审批节点用 <code>interrupt</code> 挂起，不占线程；法务通过时后端校验身份与权限、检查 <code>get_state().next</code> 仍停在审批节点，再 <code>Command(resume={"approve": True, "approver": uid})</code> 恢复；盖章工具用 <code>contract_id + 版本</code> 作幂等键并在调用前查盖章记录，防重复盖章；审批超时自动升级/拒绝；用 <code>get_state_history</code> 做审计与回放。</div>
+<div class="exercise"><strong>题 2｜为什么恢复还需要幂等</strong><p>既然从断点继续，为什么还可能重复执行工具？</p></div>
+<div class="answer"><strong>参考答案：</strong>恢复意味着从最近一次存档点重放后续节点：若存档恰好在工具调用之前，或发生并发 resume、网络超时重试，工具可能被执行多次；此外 interrupt 前的节点在恢复语义下也可能触发重算。因此「不重跑」不能在机制上被绝对保证，必须在业务层用幂等键（业务唯一号 + 唯一约束/查重）兜底，尤其是扣款、下单、盖章等不可逆副作用。</div>
+<div class="exercise"><strong>题 3｜多实例</strong><p>三个服务实例共享一个智能体，如何保证用户在实例 A 发起、审批人在实例 B 点通过能正确恢复？</p></div>
+<div class="answer"><strong>参考答案：</strong>三个实例连接同一个持久化 checkpointer（如 PostgresSaver），状态按 <code>thread_id</code> 全局可查；<code>thread_id</code> 与业务单号绑定并持久化，审批回调带到任一实例都能用同一 thread_id 恢复；对同一 thread_id 的并发 resume 加分布式锁或状态校验避免竞态；审批事件走消息队列或网关路由，无需 Sticky Session；监控断点恢复成功率与等待时长，演练实例重启后的恢复。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>Checkpointer 存的是什么？为什么生产不能用 MemorySaver？</li>
+  <li>thread_id 为什么必须稳定且与业务实例绑定？丢失或每次随机会怎样？</li>
+  <li>interrupt 与 Command(resume=) 如何配合实现「等人不占资源」？</li>
+  <li>为什么「从断点恢复」仍要求外部工具幂等？</li>
+  <li>状态快照与时间旅行在审计、回放和排障中有什么价值？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>图的编排与恢复都清楚了，接下来把它做成生产服务：<a href="./03-Python与FastAPI生产级服务.html">03 Python 与 FastAPI 生产级服务</a>；模型与工具的可靠性见 <a href="./04-模型接入与工具调用工程化.html">04 模型接入与工具调用工程化</a>。也可回 <a href="./00-智能体架构师技能地图.html">技能地图</a>。</p>
+
+<footer>智能体架构师学习手册 · 02/09 · LangGraph 持久化恢复与人工确认</footer>
+</div>
+</body>
+</html>

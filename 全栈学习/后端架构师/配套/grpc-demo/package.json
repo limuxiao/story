@@ -1,0 +1,14 @@
+{
+  "name": "grpc-demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "gRPC + Protocol Buffers 四种调用模式最小示例",
+  "scripts": {
+    "server": "node server.js",
+    "client": "node client.js"
+  },
+  "dependencies": {
+    "@grpc/grpc-js": "^1.14.7",
+    "@grpc/proto-loader": "^0.8.1"
+  }
+}

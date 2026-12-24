@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>09 · 微服务与 RPC｜后端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">BACKEND ARCHITECT · 09</span>
+  <h1>微服务与 RPC</h1>
+  <p class="lead">拆成十几个服务不难，难的是：一个依赖慢 2 秒时，下单接口还能不能活着，以及半年后你还敢不敢改一个接口。</p>
+  <div class="pills">
+    <span class="pill pi">拆分边界</span>
+    <span class="pill pi">注册 · 配置 · 网关</span>
+    <span class="pill pg">RestTemplate · OpenFeign · gRPC</span>
+    <span class="pill pa">超时 · 重试 · 熔断 · 隔离 · 降级</span>
+  </div>
+  <nav>
+    <a href="#problem">问题</a>
+    <a href="#model">心智模型</a>
+    <a href="#walk">从零跑通</a>
+    <a href="#debug">失败现场</a>
+    <a href="#terms">名词对照</a>
+    <a href="#architect">架构师视角</a>
+    <a href="#exercise">练习</a>
+    <a href="#check">自检</a>
+    <a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>周五 20:07，一条慢 SQL 拖垮了整个 App</h4>
+  <p>系统有 6 个服务：gateway、order、inventory、payment、coupon、user。order 三个实例，每实例 Tomcat 最大 200 线程，用 OpenFeign 调 inventory 扣库存，Feign 没配超时，网关也没有超时预算。</p>
+  <p>20:07，inventory 一个「按仓库 + SKU 查可用量」的新查询没建好联合索引，从 60ms 变成 2.5s。第 11 秒，order 的 600 个线程开始成批阻塞在等响应上；第 25 秒线程池耗尽，连不碰库存的「订单详情」也超时；第 40 秒网关 504，用户不停点「重新提交」，入口流量翻了三倍。payment 回调卡在 order，coupon 被重试打到 CPU 90%。20:09，App 首页白屏。</p>
+  <p>20:26 库存恢复，order 又过了 90 秒才缓过来。复盘：库存只慢了 40 倍，系统死了 20 分钟。根因不是那条 SQL，而是调用没有超时、隔离、熔断、降级，而且网关、Feign、前端三层都在重试。</p>
+  <p><strong>学完这一章，你能够：</strong>判断哪些边界值得拆成服务；用 Nacos 做注册与配置、用网关收口路由、鉴权、限流；在三种 RPC 写法间选型；为一条调用配好超时、重试、熔断、隔离、降级并说清参数理由；在故障现场从线程、重试、注册中心三个方向定位。</p>
+</div>
+<div class="note"><strong>立场：</strong>微服务不是目标，而是为「可独立演进的边界」和「可隔离的故障域」付的代价。每多一个服务，就多一次网络调用、一份部署、一个只能最终一致的数据库。拆之前先算清这笔账。</div>
+
+<h2 id="model">二、心智模型</h2>
+<div class="model">
+  <p><strong>比喻：系统像商场的餐饮楼层。</strong>每个档口独立备料、独立收银、独立排班（服务和它的数据所有权）；前台只负责引导、验会员码、控制进场人数（网关：路由、鉴权、限流）；商圈黄页告诉你档口在哪、开没开门（注册中心）；物业公告板统一下发营业配置（配置中心）；某档口排长队时，前台改发「稍后取餐券」，而不是让所有客人堵在这家门口（熔断、舱壁、降级）。如果把一个厨房切成「切菜组、炒菜组、装盘组」还得等同一口锅出菜，那只是把后厨搬到走廊上——这就是分布式单体。</p>
+<pre><code>              ┌───────────────────────────┐
+ 用户 ─HTTPS─▶│ gateway :8080             │ 路由 / 鉴权 / 限流 / 生成 traceId
+              │ 响应超时 3s                │
+              └─────────────┬─────────────┘
+                            │ lb://order-service
+              ┌─────────────▼─────────────┐
+              │ order-service × 3         │
+              │ 本地事务: 写订单 PENDING   │ ← 不在事务里做 RPC
+              │ InventoryGateway:         │
+              │  Retry(1)                 │ ← 外层：重试
+              │   └ CircuitBreaker(20)    │ ← 中层：熔断
+              │      └ Bulkhead(20)       │ ← 内层：隔离
+              │         └ Feign 800ms     │ ← 最内层：超时
+              └─────────────┬─────────────┘
+     ┌──────────────────────┼──────────────────────┐
+ ┌───▼──────────┐   ┌───────▼─────────┐   ┌────────▼──────────┐
+ │ inventory-svc│   │ Nacos 注册中心   │   │ Nacos 配置中心     │
+ │ 幂等+条件扣减 │   │ 心跳 5s/摘除 30s │   │ order-service.yaml│
+ └──────────────┘   └─────────────────┘   └───────────────────┘
+ traceId: gateway 生成 → Feign 拦截器透传 → 下游日志 MDC</code></pre>
+</div>
+
+<h3>关键角色如何协作</h3>
+<ol>
+  <li><strong>启动与注册：</strong>先读配置中心，再向注册中心注册「IP:端口 + 元数据（版本、机房、权重）」，之后每 5 秒心跳；Nacos 临时实例约 15 秒标不健康、30 秒摘除。</li>
+  <li><strong>发现与缓存：</strong>调用方订阅实例列表并缓存在本地，列表变化靠推送；发请求时不再问注册中心。所以注册中心短时抖动不会切断已有调用，但新扩容、新重启的实例会拿不到列表。</li>
+  <li><strong>网关收口：</strong>外部流量只到网关，网关只做四件事：路由、校验 JWT 并传 <code>X-User-Id</code>、按用户限流、生成 traceId 并设响应超时。</li>
+  <li><strong>调用方治理链：</strong>实例列表 → 负载均衡 → 舱壁限并发 → 熔断器判断依赖能不能调 → 发 HTTP（连接 300ms、读取 800ms）→ 最外层决定是否重试一次 → 仍失败就降级。</li>
+  <li><strong>被调方自保：</strong>永远不假设「只调一次」，只信请求里的幂等键：唯一索引、条件更新、状态机。</li>
+  <li><strong>观测闭环：</strong>同一 traceId 穿过所有服务，同时暴露每个依赖的熔断状态、重试次数、降级次数；没有指标，你分不清熔断器是在保护还是误伤。</li>
+</ol>
+
+<h3>拆分原则：限界上下文的直觉</h3>
+<p>DDD 的「限界上下文」落到架构上是四句话：<strong>一个服务拥有一组数据的写权限；能独立发布、不要求别人同时发版；容量特征与别人不同；它挂了，业务可接受只有它那部分受损。</strong>满足两条以上才值得独立成服务，而且按数据所有权拆，不按表拆、不按技术层拆。</p>
+<ul>
+  <li><strong>先模块化单体，再按压力拆。</strong>一个进程里用包和独立 schema 划边界，模块之间只走接口、不跨模块查表；真要独立扩容或独立团队时再搬出去，成本最低。</li>
+  <li><strong>变更频率与扩缩容特征是硬信号。</strong>秒杀库存要 50 个实例、报表每天跑一次、优惠券每周改规则，适合拆开；订单、支付、库存随下单线性增长且强关联，拆开只增加协调成本。</li>
+</ul>
+<div class="note warn"><strong>RPC 的第一性事实：</strong>远程调用不是本地方法调用。它有网络（会丢包、会慢）、有超时（结果未知）、有部分失败（超时 ≠ 没执行）、有序列化成本、有版本（对方可能先你一步上线）。每次调用只有三种结果：成功、失败、<em>超时但对方可能已成功</em>。记住这一点，就不会写出「超时就当失败然后重试」的代码。</div>
+
+<h3>三种调用方式怎么选</h3>
+<table>
+<tr><th>维度</th><th>RestTemplate</th><th>OpenFeign</th><th>gRPC</th></tr>
+<tr><td>协议与格式</td><td>HTTP/1.1 + JSON，命令式拼 URL</td><td>HTTP + JSON，接口加注解，像调本地方法</td><td>HTTP/2 + Protobuf 二进制，由 proto 生成 Stub</td></tr>
+<tr><td>契约</td><td>无强制契约，靠文档</td><td>靠共享 DTO 类，改动靠自觉</td><td>proto 即契约，字段号与类型受保护</td></tr>
+<tr><td>超时</td><td>手动设 RequestFactory 超时</td><td>yml 按服务配置</td><td>每次调用设 deadline，可向下游传导</td></tr>
+<tr><td>性能与包体</td><td>文本冗余大</td><td>同左，多一层代理开销</td><td>包体通常小 3–10 倍，支持多路复用</td></tr>
+<tr><td>治理与调试</td><td>治理要自己包；curl 直接测</td><td>Resilience4j 注解即用，Swagger 友好</td><td>内置拦截器；重试/负载均衡需额外组件，用 grpcurl 调试</td></tr>
+<tr><td>典型场景</td><td>脚本、一次性调用、老项目</td><td>Java 服务间调用，Spring 团队</td><td>高频低延迟、多语言、流式、强契约</td></tr>
+</table>
+
+<h2 id="walk">三、从零跑通</h2>
+<p>目标：<strong>下单 → 网关 → order-service → inventory-service 扣库存</strong>，库存调用带 800ms 超时、最多重试 1 次、熔断、信号量舱壁和降级。基线：JDK 17、Spring Boot 3.2.4、Spring Cloud 2023.0.1、Spring Cloud Alibaba 2023.0.1.0、Nacos 2.3.2、Resilience4j 2.2.0。</p>
+
+<h3>1. order-service 依赖：pom.xml</h3>
+<pre><code>&lt;!-- 版本由 spring-boot-dependencies 3.2.4 / spring-cloud-dependencies 2023.0.1 /
+     spring-cloud-alibaba-dependencies 2023.0.1.0 管理。loadbalancer 必须有（Ribbon 已移除）；
+     aop 是注解式治理的代理基础；actuator 暴露熔断器、重试指标 --&gt;
+&lt;dependencies&gt;
+  &lt;dependency&gt;&lt;groupId&gt;org.springframework.boot&lt;/groupId&gt;&lt;artifactId&gt;spring-boot-starter-web&lt;/artifactId&gt;&lt;/dependency&gt;
+  &lt;dependency&gt;&lt;groupId&gt;org.springframework.boot&lt;/groupId&gt;&lt;artifactId&gt;spring-boot-starter-aop&lt;/artifactId&gt;&lt;/dependency&gt;
+  &lt;dependency&gt;&lt;groupId&gt;org.springframework.boot&lt;/groupId&gt;&lt;artifactId&gt;spring-boot-starter-actuator&lt;/artifactId&gt;&lt;/dependency&gt;
+  &lt;dependency&gt;&lt;groupId&gt;org.springframework.cloud&lt;/groupId&gt;&lt;artifactId&gt;spring-cloud-starter-openfeign&lt;/artifactId&gt;&lt;/dependency&gt;
+  &lt;dependency&gt;&lt;groupId&gt;org.springframework.cloud&lt;/groupId&gt;&lt;artifactId&gt;spring-cloud-starter-loadbalancer&lt;/artifactId&gt;&lt;/dependency&gt;
+  &lt;dependency&gt;&lt;groupId&gt;com.alibaba.cloud&lt;/groupId&gt;&lt;artifactId&gt;spring-cloud-starter-alibaba-nacos-discovery&lt;/artifactId&gt;&lt;/dependency&gt;
+  &lt;dependency&gt;&lt;groupId&gt;com.alibaba.cloud&lt;/groupId&gt;&lt;artifactId&gt;spring-cloud-starter-alibaba-nacos-config&lt;/artifactId&gt;&lt;/dependency&gt;
+  &lt;dependency&gt;&lt;groupId&gt;io.github.resilience4j&lt;/groupId&gt;&lt;artifactId&gt;resilience4j-spring-boot3&lt;/artifactId&gt;&lt;version&gt;2.2.0&lt;/version&gt;&lt;/dependency&gt;
+&lt;/dependencies&gt;</code></pre>
+
+<h3>2. order-service/src/main/resources/application.yml</h3>
+<pre><code>spring:
+  application.name: order-service
+  config:
+    # Boot 3 默认不读 bootstrap.yml，必须显式 import；optional: 配置中心抖动时不阻断启动
+    import: optional:nacos:order-service.yaml?group=TRADE_GROUP&amp;refreshEnabled=true
+  cloud:
+    nacos:
+      server-addr: 192.168.10.20:8848,192.168.10.21:8848,192.168.10.22:8848
+      username: nacos
+      password: ${NACOS_PASSWORD:changeme}
+      # namespace 填命名空间 ID（不是显示名）；discovery 与 config 两端 group 必须一致
+      discovery: {namespace: 6f1c2a9e-7b3d-4c58-9a11-0d2e3f4a5b6c, group: TRADE_GROUP, fail-fast: false}
+      config:    {namespace: 6f1c2a9e-7b3d-4c58-9a11-0d2e3f4a5b6c, group: TRADE_GROUP, file-extension: yaml}
+    openfeign:
+      client.config.inventory-service: {connect-timeout: 300, read-timeout: 800}   # 建连 300ms / 读 800ms
+      circuitbreaker.enabled: false     # 用注解式 Resilience4j，避免两套熔断代理叠加
+resilience4j:
+  retry:
+    retry-aspect-order: 3               # 数字越大越靠外：Retry 在最外层
+    instances.inventory:
+      max-attempts: 2                   # 首次 + 1 次重试
+      wait-duration: 100ms              # 重试前等 100ms，给下游喘息
+      retry-exceptions: [java.io.IOException, feign.RetryableException, java.util.concurrent.TimeoutException]
+  circuitbreaker:
+    circuit-breaker-aspect-order: 2
+    instances.inventory:
+      sliding-window-type: COUNT_BASED
+      sliding-window-size: 20           # 小窗口：10 次里坏 5 次就跳闸
+      minimum-number-of-calls: 10
+      failure-rate-threshold: 50
+      slow-call-duration-threshold: 700ms    # 劣化到接近超时也算不健康
+      slow-call-rate-threshold: 60
+      wait-duration-in-open-state: 10s
+      permitted-number-of-calls-in-half-open-state: 3   # 半开只放 3 个试探
+  bulkhead:
+    bulkhead-aspect-order: 1            # 最内层：贴近网络限并发
+    instances.inventory: {max-concurrent-calls: 20, max-wait-duration: 0}   # 拿不到许可立刻降级
+management.endpoints.web.exposure.include: health,metrics,circuitbreakers,retries</code></pre>
+
+<h3>3. 被调方 inventory-service：幂等 + 防超卖</h3>
+<pre><code>@RestController
+@RequestMapping("/inventory")
+public class InventoryController {
+    private final JdbcTemplate jdbc;
+    public InventoryController(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+
+    @PostMapping("/deduct")
+    @Transactional   // 流水与扣减要么都成，要么都不成
+    public DeductResult deduct(@RequestHeader("X-Idempotency-Key") String idemKey,
+                               @RequestBody DeductRequest req) {
+        // 幂等：同一 idemKey 只扣一次；主键冲突 = 上次已扣过，直接返回成功
+        int first = jdbc.update("INSERT IGNORE INTO t_stock_flow(idem_key, sku, qty) VALUES (?,?,?)",
+                idemKey, req.sku(), req.qty());
+        if (first == 0) return DeductResult.ok(idemKey);
+        // 防超卖：判断与扣减在同一条 UPDATE 里，不先 SELECT 再判断
+        int rows = jdbc.update("UPDATE t_stock SET stock = stock - ? WHERE sku = ? AND stock &gt;= ?",
+                req.qty(), req.sku(), req.qty());
+        if (rows == 0) throw new StockShortageException(req.sku());   // 回滚流水并走业务拒绝
+        return DeductResult.ok(idemKey);
+    }
+
+    @ExceptionHandler(StockShortageException.class)
+    public DeductResult onShortage(StockShortageException e) {
+        return DeductResult.reject("STOCK_NOT_ENOUGH");   // HTTP 200 + 业务码：不计入熔断失败率
+    }
+}</code></pre>
+
+<h3>4. 调用方：Feign 接口 + 治理包装 + 降级 + 订单编排</h3>
+<pre><code>public record DeductRequest(String sku, int qty) {}
+public record DeductResult(boolean success, boolean pending, String code, String idemKey) {
+    public static DeductResult ok(String k)    { return new DeductResult(true, false, "OK", k); }
+    public static DeductResult reject(String c) { return new DeductResult(false, false, c, null); }
+    public static DeductResult hold(String c)   { return new DeductResult(false, true, c, null); } // 待确认
+}
+
+@SpringBootApplication
+@EnableFeignClients   // 扫描 @FeignClient，生成发 HTTP 的代理 Bean
+public class OrderApplication { public static void main(String[] a) { SpringApplication.run(OrderApplication.class, a); } }
+
+@FeignClient(name = "inventory-service", path = "/inventory")   // name 必须是 Nacos 注册的服务名
+public interface InventoryClient {
+    @PostMapping("/deduct")
+    DeductResult deduct(@RequestHeader("X-Idempotency-Key") String k, @RequestBody DeductRequest req);
+}
+
+@Service
+public class InventoryGateway {
+    private final InventoryClient client;
+    public InventoryGateway(InventoryClient client) { this.client = client; }
+
+    // 顺序由 aspect-order 决定：Retry(3) 在外 → CircuitBreaker(2) → Bulkhead(1) → HTTP。
+    // fallbackMethod 只写最外层：内层一旦降级"吞掉"异常，外层就永远不会重试。
+    @Retry(name = "inventory", fallbackMethod = "degrade")
+    @CircuitBreaker(name = "inventory")
+    @Bulkhead(name = "inventory", type = Bulkhead.Type.SEMAPHORE)
+    public DeductResult deduct(String orderNo, String sku, int qty) {
+        // 幂等键由订单号派生：重试与首次打点一致，库存不会重复扣
+        return client.deduct("deduct:" + orderNo + ":" + sku, new DeductRequest(sku, qty));
+    }
+
+    // 降级不抛异常也不返回失败：给出"待确认"中间态，交给对账任务查询或补偿
+    private DeductResult degrade(String orderNo, String sku, int qty, Throwable t) {
+        log.warn("inventory-degrade orderNo={} reason={}", orderNo, t.getClass().getSimpleName());
+        return DeductResult.hold("INVENTORY_DEGRADED");
+    }
+}
+
+@Service
+public class OrderService {
+    public OrderVO create(CreateOrderCmd cmd) {
+        Order order = Order.pending(cmd);   // 事务 1：只写本地订单，不在事务里做 RPC
+        orderMapper.insert(order);
+        DeductResult r = inventoryGateway.deduct(order.getOrderNo(), cmd.sku(), cmd.qty());
+        if (r.success())      orderMapper.casStatus(order.getOrderNo(), "PENDING_CONFIRM", "CONFIRMED");
+        else if (r.pending()) orderMapper.touch(order.getOrderNo());    // 保持待确认，等对账
+        else                  orderMapper.casStatus(order.getOrderNo(), "PENDING_CONFIRM", "CLOSED");
+        return OrderVO.of(order, r);
+    }
+}</code></pre>
+
+<h3>5. 链路上下文、网关路由、另两种写法</h3>
+<pre><code>@Component   // 入口：收敛或生成 traceId，写 MDC 与响应头；finally 清理，避免线程复用串号
+public class TraceFilter extends OncePerRequestFilter {
+    protected void doFilterInternal(HttpServletRequest req, HttpServletResponse resp, FilterChain chain)
+            throws ServletException, IOException {
+        String tid = req.getHeader("X-Trace-Id");
+        if (tid == null || tid.isBlank()) tid = UUID.randomUUID().toString().substring(0, 16);
+        MDC.put("traceId", tid); resp.setHeader("X-Trace-Id", tid);
+        try { chain.doFilter(req, resp); } finally { MDC.remove("traceId"); }
+    }
+}
+@Component   // 出站：Feign 把 MDC 里的 traceId 透传给下游（异步线程池需 TaskDecorator 复制 MDC）
+public class TraceFeignInterceptor implements RequestInterceptor {
+    public void apply(RequestTemplate tpl) {
+        String tid = MDC.get("traceId");
+        if (tid != null) tpl.header("X-Trace-Id", tid);
+    }
+}</code></pre>
+<pre><code># order-gateway：路由、限流、超时都在这层收口
+spring:
+  cloud:
+    gateway:
+      routes:
+        - id: order-route
+          uri: lb://order-service              # lb:// 走注册中心 + 负载均衡
+          predicates: [Path=/api/orders/**]
+          filters:
+            - StripPrefix=1                    # /api/orders -> /orders
+            - name: RequestRateLimiter         # Redis 令牌桶，按用户限流
+              args: {redis-rate-limiter.replenishRate: 20, redis-rate-limiter.burstCapacity: 40, key-resolver: "#{@userKeyResolver}"}
+          metadata: {connect-timeout: 500, response-timeout: 3000}   # 必须大于 order 内部最坏耗时</code></pre>
+<pre><code>// RestTemplate：命令式；@LoadBalanced 让 http://服务名 解析成实例列表，超时必须自己设
+@Bean @LoadBalanced
+public RestTemplate restTemplate() {
+    SimpleClientHttpRequestFactory f = new SimpleClientHttpRequestFactory();
+    f.setConnectTimeout(300); f.setReadTimeout(800);
+    return new RestTemplate(f);
+}
+DeductResult r = restTemplate.postForObject("http://inventory-service/inventory/deduct", req, DeductResult.class);
+
+// gRPC：契约先行（proto 生成 Stub），deadline 必须显式设置，并会随调用链向下游传导
+// service InventoryService { rpc Deduct (DeductRequest) returns (DeductReply); }
+InventoryServiceGrpc.InventoryServiceBlockingStub stub = InventoryServiceGrpc.newBlockingStub(channel); // 复用 channel
+DeductRequest req = DeductRequest.newBuilder().setIdemKey("deduct:" + orderNo + ":" + sku).setSku(sku).setQty(qty).build();
+try {
+    DeductReply reply = stub.withDeadlineAfter(800, TimeUnit.MILLISECONDS).deduct(req);
+} catch (StatusRuntimeException e) {   // DEADLINE_EXCEEDED：走降级，不要无脑重试
+    if (e.getStatus().getCode() == Status.Code.DEADLINE_EXCEEDED) { /* fallback */ }
+}</code></pre>
+
+<h3>逐块拆解：为什么每一行都要这么写</h3>
+<table>
+<tr><th>代码 / 命令</th><th>为什么这么写</th><th>不这么写会怎样</th></tr>
+<tr><td><code>spring-cloud-starter-loadbalancer</code> 依赖</td><td>Ribbon 已移除，Feign、<code>@LoadBalanced</code>、<code>lb://</code> 都靠它做客户端负载均衡。</td><td>启动缺 LoadBalancerClientFactory，或 Feign 报「No Feign Client for loadBalancing defined」。</td></tr>
+<tr><td>服务名三处一致（application.name / Feign name / 注册名）</td><td>服务名同时是注册名、发现键、契约的一部分。</td><td>对不上报「No instances available」；随意改名等于破坏性接口变更。</td></tr>
+<tr><td><code>optional:nacos:</code> 与 <code>spring.config.import</code></td><td>Boot 3 不再默认读 bootstrap.yml，必须显式导入；optional 让配置中心暂不可用时先用本地配置启动。</td><td>不写 import 启动失败；去掉 optional，Nacos 一抖动，服务重启即雪崩。</td></tr>
+<tr><td><code>namespace</code> 填 ID、<code>group</code> 两端一致</td><td>Nacos 用「命名空间 ID + group + 服务名」定位服务，namespace 填的是 ID 不是显示名。</td><td>实例在线、控制台可见，调用方却拿到空列表，发布当天集体 503。</td></tr>
+<tr><td><code>connect-timeout: 300</code> / <code>read-timeout: 800</code></td><td>建连慢与响应慢是两种故障；800ms 取下游 P99 的 4 倍，留出正常抖动空间。</td><td>不配线程被无限占住；配太短（100ms）误杀正常慢请求，重试又把下游推高。</td></tr>
+<tr><td><code>max-attempts: 2</code>、<code>wait-duration: 100ms</code></td><td>只重试一次、隔 100ms，给下游恢复窗口；前提是接口幂等。</td><td>每层配 3 次，三层叠加 27 倍流量，下游被打死、恢复无望，形成重试风暴。</td></tr>
+<tr><td><code>retry-exceptions</code> 只列 IO/超时类</td><td>连接失败、读超时可再试；业务拒绝、熔断打开（CallNotPermitted）、舱壁满（BulkheadFull）重试只会更糟。</td><td>不配等于不重试；配成 <code>Exception</code> 会在熔断打开后仍反复重试。</td></tr>
+<tr><td>aspect-order：retry 3 / CB 2 / bulkhead 1</td><td>order 越小越靠内；重试在最外层，每次尝试都经过熔断统计与舱壁限流。</td><td>顺序反了，重试发生在舱壁之外，熔断器只看到最后一次结果，两套保护同时失效。</td></tr>
+<tr><td>熔断：窗口 20 / 最少 10 / 50% / 打开 10s / 半开 3 个</td><td>小窗口反应快：10 次坏 5 次就跳闸；半开只放 3 个试探，避免恢复瞬间再被打满。</td><td>窗口 1000 发现太慢；窗口 5 会被偶发超时误跳闸；半开不限流会压垮刚恢复的下游。</td></tr>
+<tr><td>慢调用阈值 700ms、比例 60%</td><td>下游劣化时响应逼近超时却不报错，慢调用比例能提前触发熔断。</td><td>只看异常率：60ms 慢慢劣化到 750ms 永不熔断，线程被温水煮青蛙式占满。</td></tr>
+<tr><td>舱壁 <code>SEMAPHORE</code> 20、<code>max-wait-duration: 0</code></td><td>给 inventory 单独限 20 并发，其余 0 等待立刻降级，把 Tomcat 线程还给别的接口。</td><td>一个依赖占满 200 线程，拖垮所有无关接口，即雪崩。</td></tr>
+<tr><td>fallback 只写最外层 <code>@Retry</code>，返回 <code>pending</code></td><td>内层切面一旦降级吞掉异常，外层就不会重试；待确认可查询、可对账、可恢复，是有业务语义的降级。</td><td>返回「失败」是假失败：超时那次可能已扣成功，用户重下就超卖。</td></tr>
+<tr><td>OrderService 在事务外做 RPC</td><td>本地事务只包 DB（几毫秒）；RPC 最长 2.3 秒，不能占着 DB 连接，也回滚不了远程副作用。</td><td>连接池被长事务拖满；订单回滚而库存已扣，产生跨库脏数据。</td></tr>
+<tr><td>被调方唯一键幂等 + <code>WHERE stock &gt;= ?</code></td><td>调用方会重试，超时重试可能重复到达；一条语句完成判断和扣减。</td><td>先查再判断：并发下都通过检查而超卖；重试到达再扣一次。</td></tr>
+<tr><td>gRPC <code>withDeadlineAfter(800, MILLISECONDS)</code></td><td>gRPC 无默认超时，deadline 是调用级预算，并会向下游传导。</td><td>调用永远挂起，连接和线程泄漏，表现和 Feign 无超时一样。</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场 1｜超时放大与重试风暴：库存只抖了一下，订单成功率跌到 40%</h4>
+  <p><span class="stage">现象</span>压测时 order 800 QPS，inventory 平时 60ms，某刻因 GC 飙到 900ms。order 读超时 5s、重试 max-attempts 4，网关又配 2 次重试，前端失败自动重试 1 次。1 分钟内 inventory 请求量涨到平时 4 倍多，900ms 抖动被拖成 6 分钟不可用，恢复后还高延迟 2 分钟。</p>
+  <p><span class="stage">原因</span>重试是乘法：前端 2 × 网关 3 × order 4 = 最多 24 次真实请求打向下游；每次重试占线程最长 5s，吞吐被压到 200 / 5 = 40 QPS 每实例，远低于 800 QPS；而且 1 秒左右的超时调用可能已成功，无脑重试在制造重复写。</p>
+  <p><span class="stage">修复</span>前端不自动重试，网关只路由限流不重试，重试只在 order 最外层做一次；超时按预算逐级放大：网关 3s &gt; order 最坏 2.3s（1.1s + 退避 0.1s + 1.1s）&gt; 单次 1.1s &gt; inventory P99 0.2s。</p>
+<pre><code>resilience4j:
+  retry:
+    instances.inventory:
+      max-attempts: 2                  # 最多再试一次
+      wait-duration: 100ms             # 退避，给下游恢复窗口
+      enable-exponential-backoff: true # 尝试次数更多时用指数退避，避免同步撞击
+      exponential-backoff-multiplier: 2
+      retry-exceptions: [java.io.IOException, feign.RetryableException, java.util.concurrent.TimeoutException]
+# 保持 spring.cloud.openfeign.client.config.default.retryer 为默认 NeverRetry，
+# 不要打开 Feign 自带 Retryer，否则与 Resilience4j 重试再次叠加。</code></pre>
+</div>
+<div class="debug">
+  <h4>现场 2｜慢服务拖垮全站：库存卡 3 秒，order 的无关接口也 504</h4>
+  <p><span class="stage">现象</span>inventory 一条报表 SQL 占满连接池，扣库存 RT 从 50ms 涨到 3s。order 三个实例 600 线程 30 秒内全卡在 Feign 读超时上，「订单详情」「取消订单」全 504；用户重试把网关限流打满，inventory 也被重试打到 CPU 100%，直到摘掉报表实例才恢复。</p>
+  <p><span class="stage">原因</span>同步调用 + 无并发隔离 = 把依赖的延迟无上限地转成对入口线程的占用。即使超时 800ms，若 200 线程都能去等 inventory，每实例上限只有 200 / 0.8 = 250 QPS，低于 800 QPS，线程 0.25 秒就堆满。熔断要等窗口达阈值才打开，舱壁则是立刻生效的硬上限。</p>
+  <p><span class="stage">修复</span>给 inventory 单独限 20 并发（每实例最多 20 个线程在等），其余立即降级为「待确认」快速返回；同时打开慢调用熔断，10 秒后半开试探。</p>
+<pre><code>resilience4j:
+  bulkhead.instances.inventory: {max-concurrent-calls: 20, max-wait-duration: 0}  # 3 实例共 60 个并发在等
+  circuitbreaker.instances.inventory:
+    sliding-window-size: 20
+    minimum-number-of-calls: 10
+    failure-rate-threshold: 50
+    slow-call-duration-threshold: 700ms
+    slow-call-rate-threshold: 60
+    wait-duration-in-open-state: 10s
+    permitted-number-of-calls-in-half-open-state: 3
+# 验证：注入 3s 延迟 60 秒，观察「订单详情」P99 不变、下单 &lt; 300ms 返回 PENDING_CONFIRM、
+# inventory 并发 ≤ 60。等价替代：Sentinel 的并发数隔离 + 熔断降级规则，思路相同。</code></pre>
+</div>
+<div class="debug">
+  <h4>现场 3｜注册中心不可用或配置错误：实例在线，调用方却报 No instances</h4>
+  <p><span class="stage">现象</span>发版后 order 调 inventory 大面积失败，日志刷 <code>No instances available for inventory-service</code>，Nacos 控制台 public 命名空间里却有 3 个健康实例。另一环境更糟：Nacos 升级期间短暂不可用，order 新扩容的 2 个 Pod 启动后永远找不到 inventory，老实例却照常工作。</p>
+  <p><span class="stage">原因</span>① inventory 新版本误把 group 写回 <code>DEFAULT_GROUP</code>，order 按 <code>TRADE_GROUP</code> 查；② 多网卡实例注册成 Docker 网桥 IP <code>172.17.0.2</code>；③ 没写 optional 时配置中心不可用直接阻断启动；④ 新实例没有本地实例缓存，Nacos 不可用期间既订阅不到也拉不到列表——老实例靠缓存维持。</p>
+  <p><span class="stage">修复</span>先用 Open API/控制台按真实 group 和 namespace ID 查实例，比对启动日志里的注册三元组；直连实例 IP 看 health 排除实例自身不健康；再统一配置源、显式指定注册 IP、给客户端加容错。</p>
+<pre><code># 1) 核对调用方真正能看到的实例（Nacos 2.x 兼容 v1 Open API）
+curl -s "http://192.168.10.20:8848/nacos/v1/ns/instance/list?serviceName=inventory-service&amp;groupName=TRADE_GROUP&amp;namespaceId=6f1c2a9e-7b3d-4c58-9a11-0d2e3f4a5b6c" | python3 -m json.tool
+# 2) 直连实例，区分"注册表里没有"与"实例不健康"
+curl -s http://10.20.3.15:8082/actuator/health
+# 3) 服务侧加固
+spring:
+  cloud:
+    nacos:
+      discovery:
+        server-addr: 192.168.10.20:8848,192.168.10.21:8848,192.168.10.22:8848
+        group: TRADE_GROUP
+        ip: 10.20.3.15          # 多网卡/容器环境显式指定，避免注册成 172.17.0.2 或 127.0.0.1
+        fail-fast: false        # Nacos 启动时不可用不阻断进程启动
+  config:
+    import: optional:nacos:order-service.yaml?group=TRADE_GROUP&amp;refreshEnabled=true</code></pre>
+  <div class="note ok"><strong>治理动作：</strong>Nacos 生产用 3 节点集群 + 独立数据库；namespace/group 规范写进脚手架，不让业务自己填；实例数低于期望值 2 分钟即告警。</div>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td>服务注册与发现</td><td>实例 IP 写死在配置或 Nginx upstream，扩缩容要人工改配置并 reload。</td><td>实例数大于 1，且会弹性伸缩或容器漂移。</td><td>以为注册中心是转发流量的代理；它只给地址，流量不经过它。</td></tr>
+<tr><td>客户端负载均衡</td><td>只能靠前置 Nginx/LVS 集中分发，多一跳，无法按版本、机房、权重路由。</td><td>调用方持有实例列表，需要随机、轮询、同机房优先或灰度时。</td><td>以为负载均衡就是 Nginx；Spring Cloud LoadBalancer 在调用进程内选实例。</td></tr>
+<tr><td>API 网关</td><td>每个服务各写一套鉴权、限流、跨域，规则漂移，内部服务直接暴露公网。</td><td>有外部流量且后端多于一个服务，统一收口认证、限流、路由、日志。</td><td>把网关当业务编排层，塞聚合逻辑，最后变成胖 ESB。</td></tr>
+<tr><td>配置中心</td><td>改一个开关要全量重新打包发布；配置散落各机器，环境不一致。</td><td>多环境、多实例、需要动态开关和治理参数统一下发。</td><td>以为能热更新一切；数据源、线程池大小等启动期 Bean 刷新不了。</td></tr>
+<tr><td>超时 Timeout</td><td>故障依赖无限占住线程和连接，一个慢服务拖垮整条链路。</td><td>任何远程调用、任何外部依赖访问都必须有。</td><td>以为越短越好；太短误杀正常慢请求，并通过重试放大下游压力。</td></tr>
+<tr><td>重试 Retry</td><td>一次网络抖动或连接重置就失败，成功率差。</td><td>仅限幂等操作、瞬时故障，且只在最外层做一次。</td><td>以为重试能提高成功率；不幂等时是重复写，多层重试是乘法放大。</td></tr>
+<tr><td>熔断 CircuitBreaker</td><td>下游已挂，每次请求还去撞、还等超时，线程白耗。</td><td>有明确失败阈值的依赖，尤其是非核心或可降级的依赖。</td><td>以为熔断能修复下游；它只是快速失败自保，半开只是少量试探。</td></tr>
+<tr><td>降级 Fallback</td><td>失败直接抛 500，或把失败当成功，产生假订单。</td><td>存在业务可接受的替代结果：缓存值、默认值、待确认中间态。</td><td>以为降级就是返回 null；没有业务语义的降级会制造脏数据。</td></tr>
+<tr><td>舱壁隔离 Bulkhead</td><td>一个慢依赖占满整个线程池，无关接口一起被拖死。</td><td>一个服务依赖多个下游，且各下游重要性与耗时不同。</td><td>以为加了线程池就是隔离；核心是每依赖独立配额 + 拿不到立刻失败。</td></tr>
+<tr><td>限流 RateLimit</td><td>突发流量或爬虫打满 CPU、数据库，正常用户一起排队。</td><td>入口网关、秒杀接口、昂贵查询、非核心依赖调用。</td><td>以为只是限 QPS；还有并发数、热点参数维度，要区分排队与快速失败。</td></tr>
+<tr><td>幂等 Idempotency</td><td>重试、重复投递、用户连点变成重复扣款、重复扣库存。</td><td>所有写接口，只要可能被重试或重复投递就必须有。</td><td>以为先查一下再写就是幂等；并发下是 TOCTOU，要靠唯一键、条件更新。</td></tr>
+<tr><td>契约与版本</td><td>一方改字段名或含义，另一方解析失败，两团队锁步发版。</td><td>跨团队、跨服务的接口，尤其 gRPC proto 跨语言时。</td><td>以为加字段一定兼容；删除、改类型、改语义都是破坏性变更，proto 字段号不可复用。</td></tr>
+<tr><td>链路上下文</td><td>跨 3 个服务的 2 秒延迟，不知道耗在哪一跳、哪个实例。</td><td>调用链超过一跳，需要按 traceId 串起日志、MQ、DB 时。</td><td>以为有 traceId 就叫链路追踪；不透传、不写 MDC、异步不复制都会断链。</td></tr>
+<tr><td>分布式单体</td><td>它不是组件而是反模式：服务拆了却共享库、必须同步发版。</td><td>每次评审「要不要拆服务」时用来对照。</td><td>以为拆了进程就是微服务；边界在数据所有权和独立发布能力。</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：取舍与容量</h2>
+<h3>1. 四组必须说清的权衡</h3>
+<div class="card">
+  <p><strong>① 拆分粒度：独立演进 vs 调用与协调成本。</strong>拆得越细，单服务越简单、越能独立扩容；但调用链变长，端到端可用性变成相乘：四个 99.9% 串联约等于 99.6%，每月多出约 2.9 小时不可用；跨服务只能最终一致，排障也要跨 4 个日志。新团队先模块化单体；某模块具备「独立数据所有权 + 独立扩缩容 + 独立发布节奏 + 明确团队归属」中两条以上，再拆出去。</p>
+  <p><strong>② 同步 RPC vs 异步事件。</strong>下单要不要同步等库存结果？同步简单、结果确定，但可用性和延迟串接；异步（预占库存、支付后确认）抬高可用性还能削峰，代价是出现「待确认」中间态，必须配幂等、补偿、对账。判断标准：用户此刻是否必须知道这个结果；这个依赖挂了业务能否先接受订单。</p>
+  <p><strong>③ REST/JSON（Feign） vs gRPC。</strong>内部低频调用、Spring 团队、要 curl 和 Swagger 直连调试，OpenFeign 最省事；高频低延迟、多语言、流式、强契约选 gRPC，但要额外准备 proto 仓库与兼容性检查、JSON 到 gRPC 的网关转换、HTTP/2 负载均衡。别为了看起来高级在三个服务的系统里引入整套 gRPC 栈。</p>
+  <p><strong>④ 治理放客户端 SDK 还是基础设施（Service Mesh）。</strong>Resilience4j/Sentinel 侵入小、上手快，但每种语言重写一遍、升级要改代码；Mesh 用 Sidecar 把超时、重试、熔断下沉到网络层，语言无关、统一升级，代价是多一跳代理、多一套控制面、排障更复杂。语言单一、团队小用 SDK；多语言、服务几十个以上再考虑 Mesh。</p>
+</div>
+
+<h3>2. 容量估算示例：下单链路的线程与实例数</h3>
+<p>已知：大促峰值下单 1500 QPS，每单串行调 inventory 一次；order 单实例 200 线程；本地处理 40ms，inventory 正常平均 60ms。用 Little 定律（并发数 = 吞吐 × 单请求耗时）：</p>
+<table>
+<tr><th>场景</th><th>单请求占用</th><th>单实例上限</th><th>3 实例总能力</th><th>结论</th></tr>
+<tr><td>正常：order 处理 100ms（含 60ms 调用）</td><td>100ms</td><td>200 / 0.1 = 2000 QPS</td><td>6000 QPS</td><td>3 实例约 50% 水位，留 N+1 冗余。</td></tr>
+<tr><td>故障且无隔离：inventory 卡到 800ms 超时</td><td>840ms</td><td>200 / 0.84 ≈ 238 QPS</td><td>714 QPS &lt; 1500 QPS</td><td>15 秒内线程堆满，整站雪崩。</td></tr>
+<tr><td>故障 + 舱壁 20 + 降级 pending</td><td>最多 20 个慢并发，其余约 5ms 返回</td><td>慢调用 20 / 0.84 ≈ 24 QPS；其余 (200-20)/0.005 足够</td><td>慢调用约 72 QPS，其余 1400+ QPS 降级返回</td><td>系统活着：下单 &lt; 100ms 返回待确认，对账兜底。</td></tr>
+</table>
+<p>超时预算：单次最坏 300 + 800 = 1100ms，重试一次加 100ms 退避共最多 2300ms，加本地 200ms，网关 response-timeout 设 3000ms 才合理；设 1s 的话重试还没完成就被掐断，用户还会重复提交。另外，3 实例 × 舱壁 20 = 60 个并发在等 inventory，这 60 个并发就是对下游的压力上限——估算下游容量时要算进去，不能只看 QPS。</p>
+
+<h3>3. 反模式</h3>
+<ul>
+  <li><strong>分布式单体：</strong>按技术层拆服务，或拆了服务却共享同一个库、同一张表、必须一起发版。网络、超时、分布式事务的成本全付了，独立演进的收益一个没有。</li>
+  <li><strong>重试当容错：</strong>每层都重试、对非幂等接口重试、没有退避、Feign 自带 Retryer 和 Resilience4j 叠加。正确做法是最外层、幂等操作、瞬时故障、只重试一次，并用总预算约束。</li>
+  <li><strong>裸 Feign / 裸 RestTemplate：</strong>没有超时、舱壁、熔断、降级，也不透传 traceId。治理应是服务骨架的一部分，脚手架默认生成，而不是「以后再补」。</li>
+  <li><strong>胖网关：</strong>把聚合查询、价格计算、事务编排塞进网关，每次业务改动都要发网关，故障半径覆盖全站。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜12 人团队、8 个模块、日订单 3000 单，老板说要「微服务化」，你怎么拆？</strong> 模块：商品、库存、订单、支付、会员、优惠券、评论、后台报表。给出方案、依据和能不能拆的标准。</div>
+<div class="answer"><strong>参考答案：</strong>
+<p>先算账：3000 单/天均值约 0.035 QPS，峰值按 20 倍也就 1 QPS。拆 8 个服务意味着 8 套仓库、CI/CD、监控，加 Nacos/网关/链路追踪和跨服务一致性，12 个人维持都很吃力。结论：现在不该整体拆微服务。</p>
+<p>推荐<strong>模块化单体 + 清晰的数据边界</strong>：每个限界上下文独立包、独立 schema，只通过应用服务接口调用，禁止跨模块查表。将来要抽哪个模块，编译期依赖就是现成的切割线。</p>
+<pre><code>order-system/              # 单个可部署单体，一个进程
+ ├─ order-api/            # 对外契约 DTO 与接口，其他模块只依赖它
+ ├─ module-catalog/       # 商品：商品、类目、SKU    → schema catalog
+ ├─ module-inventory/     # 库存：库存、流水、预占    → schema inventory
+ ├─ module-order/         # 订单：下单、状态机、查询  → schema trade
+ ├─ module-payment/       # 支付：渠道对接、流水      → schema payment
+ ├─ module-member/        # 会员：账号、等级、积分    → schema member
+ ├─ module-promotion/     # 优惠券：模板、发放、核销  → schema promotion
+ └─ app-boot/             # 启动类、配置、统一异常，唯一可部署入口</code></pre>
+<p>若一定要先拆，只拆两类：<strong>库存</strong>（大促独立扩缩容、热点扣减模型与订单不同、数据必须归它）和<strong>后台报表</strong>（只读、跑批、拖慢在线库，独立部署并通过 CDC/离线取数）。评论、会员、商品、优惠券都不值得拆。</p>
+<p>标准四条对照：① 它是唯一能写这组数据的模块；② 扩容和发布节奏明显不同；③ 拆出去后调用方只依赖窄接口而不是三张表；④ 有 2–3 个人能长期负责它（康威定律）。满足两条以上再拆。</p>
+</div>
+
+<div class="exercise"><strong>题 2｜order 4 实例、每实例 200 线程，峰值 1200 下单 QPS，每单调一次库存。库存正常均值 50ms，故障时每次卡 10 秒。Feign 没超时、没有舱壁。① 多久线程打满？② 给出修复参数并说明为什么撑得住。</strong></div>
+<div class="answer"><strong>参考答案：</strong>
+<p>① 每线程占用 10 秒，单实例上限 = 200 / 10 = 20 QPS；到达 1200 QPS，并发每秒净增约 1200，200 线程在 0.17 秒内全部挂起。只把超时改 800ms 不加隔离也一样：上限 200 / 0.8 = 250 QPS 远小于 1200，线程依旧 0.17 秒堆满，只是每 0.8 秒释放一批又立刻被占满。</p>
+<pre><code>spring.cloud.openfeign.client.config.inventory-service: {connect-timeout: 200, read-timeout: 600}
+resilience4j:
+  bulkhead.instances.inventory: {max-concurrent-calls: 16, max-wait-duration: 0}
+  retry.instances.inventory:
+    max-attempts: 2           # 600ms × 2 + 退避 100ms = 最坏 1.3s
+    wait-duration: 100ms
+    retry-exceptions: [java.io.IOException, feign.RetryableException, java.util.concurrent.TimeoutException]
+  circuitbreaker.instances.inventory:
+    sliding-window-size: 20
+    minimum-number-of-calls: 10
+    failure-rate-threshold: 50
+    wait-duration-in-open-state: 10s
+    permitted-number-of-calls-in-half-open-state: 3
+# 网关 response-timeout: 3000ms &gt; order 最坏 1.3s + 本地 0.2s</code></pre>
+<p>② 故障时每实例只有 16 个线程在等库存（4 实例共 64 并发，就是打向库存的最大压力）；每次尝试 600ms，慢通道吞吐约 16 / 0.6 ≈ 26 QPS 每实例，其余 184 线程以约 5ms 快速返回「待确认」，能力 184 / 0.005 ≈ 36800 QPS，远超降级后的剩余流量。10 次调用过半失败后熔断打开 10 秒，慢通道关闭；10 秒后半开只放 3 个试探。库存恢复后正常吞吐 200 / 0.1 ≈ 2000 QPS 每实例。前提永远是库存接口按 orderNo 幂等，因为超时那次可能已经扣成功。</p>
+</div>
+
+<div class="exercise"><strong>题 3｜下面这段治理代码有两个隐蔽错误，找出来并改正：重试实际不生效、重试与熔断顺序颠倒。</strong></div>
+<div class="answer"><strong>参考答案：</strong>
+<pre><code>@CircuitBreaker(name = "inventory", fallbackMethod = "degrade")   // 错误写法
+@Retry(name = "inventory", fallbackMethod = "degrade")
+@Bulkhead(name = "inventory", type = Bulkhead.Type.SEMAPHORE)
+public DeductResult deduct(String orderNo, String sku, int qty) { ... }</code></pre>
+<p>问题 1：两个注解都写 fallback，且 CircuitBreaker 在外层。熔断器发现异常后调用 <code>degrade</code> 返回了正常的 <code>DeductResult</code>，外层重试切面看到的是「成功」，永远不会重试。问题 2：熔断器包住重试时，一次业务失败只计一次而不是每次尝试，失败率统计失真。</p>
+<pre><code>@Retry(name = "inventory", fallbackMethod = "degrade")        // 最外层(3)：重试耗尽后才降级
+@CircuitBreaker(name = "inventory")                           // 中层(2)：每次尝试都被统计
+@Bulkhead(name = "inventory", type = Bulkhead.Type.SEMAPHORE) // 内层(1)：最贴近网络，限并发
+public DeductResult deduct(String orderNo, String sku, int qty) {
+    return client.deduct("deduct:" + orderNo + ":" + sku, new DeductRequest(sku, qty));
+}
+private DeductResult degrade(String orderNo, String sku, int qty, Throwable t) {
+    // 熔断打开、舱壁满不在 retry-exceptions 中，不会重试，直接到这里
+    return DeductResult.hold("INVENTORY_DEGRADED:" + t.getClass().getSimpleName());
+}</code></pre>
+<p>配套 yml：<code>retry.retry-aspect-order: 3</code>、<code>circuitbreaker.circuit-breaker-aspect-order: 2</code>、<code>bulkhead.bulkhead-aspect-order: 1</code>。且必须由另一个 Bean（OrderService）调用 <code>inventoryGateway.deduct</code>，同类自调用不经过代理，注解全部失效。</p>
+</div>
+
+<h2 id="check">八、自检：你能用自己的话解释吗</h2>
+<ul>
+  <li>为什么说「远程调用不是本地方法调用」？至少说出三个差异，以及每个差异对应哪个设计动作。</li>
+  <li>一条 order → inventory → warehouse 的调用链，超时预算和重试怎么分配？为什么重试只能在最外层？</li>
+  <li>超时、熔断、舱壁、限流、降级分别解决什么问题？如果没配超时，其他四项还能起作用吗？</li>
+  <li>注册中心挂了，已在运行的 order 还能调 inventory 吗？新扩容的实例呢？为什么？</li>
+  <li>什么情况下不该拆微服务？给出三个信号和一个替代方案。</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>这一章解决「调用怎么活下来」。但保护机制本身在制造新问题：<strong>超时后重试可能让同一个请求被执行两次；本地写库成功而远程调用失败，两边数据对不上；并发请求同时扣库存，代码都没写错却超卖了。</strong></p>
+<p>下一本 <a href="./10-分布式系统与一致性.html">10 · 分布式系统与一致性</a> 接着回答「调用两边的数据怎么对上」：CAP/BASE、幂等设计、2PC/TCC/SAGA/Outbox 的取舍、分布式锁与共识、时钟与顺序，并用「订单扣库存」的完整 Outbox + 幂等消费示例补全本章埋下的幂等键与对账思路。消息队列不熟先回看 <a href="./08-消息队列.html">08 · 消息队列</a>。</p>
+
+<footer>后端架构师学习手册 · 09/25 · 微服务与 RPC</footer>
+</div>
+</body>
+</html>

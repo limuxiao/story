@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>07 · Redis 缓存与分布式锁｜后端架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">BACKEND ARCHITECT · 07</span>
+  <h1>Redis 缓存与分布式锁</h1>
+  <p class="lead">商品详情页 QPS 从 200 涨到 8000，数据库 CPU 直接打满；加了缓存之后，又要面对改价不同步、恶意穿透、零点雪崩，以及「这把锁到底锁住没有」的追问。</p>
+  <div class="pills">
+    <span class="pill pi">缓存一致性</span>
+    <span class="pill pg">分布式锁</span>
+    <span class="pill pa">限流与容量估算</span>
+  </div>
+  <nav>
+    <a href="#problem">问题</a>
+    <a href="#model">心智模型</a>
+    <a href="#walk">从零跑通</a>
+    <a href="#debug">失败现场</a>
+    <a href="#terms">名词对照</a>
+    <a href="#architect">架构取舍</a>
+    <a href="#exercise">练习</a>
+    <a href="#check">自检</a>
+    <a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>一个电商商品详情页的真实 48 小时</h4>
+  <p>商品服务 6 个实例，详情接口峰值 8000 QPS。单条 <code>SELECT ... WHERE id = ?</code> 只要 2ms，但 MySQL（8C16G）到 3000 QPS 时 CPU 就 90%、连接池占满。加了 Redis 后数据库 QPS 降到 200，接口 P99 从 180ms 降到 9ms，看起来问题解决了。</p>
+  <p>第二天开始出事故：售价从 15.00 改为 12.90，App 首页却还展示 15.00 整整 5 分钟；有人用脚本随机请求不存在的商品 ID，缓存全未命中，数据库 QPS 飙到 9000；零点预热的 10 万个 key 在 30 分钟后同时过期，数据库被打到 1.1 万 QPS 雪崩；秒杀 100 件库存卖出 137 件；运维一次 <code>HGETALL</code> 让 Redis 单线程卡了 3.2 秒，全站超时。</p>
+  <p><strong>学完这一章你能做到：</strong>设计一套能说清「不一致窗口多大、怎么兜底」的缓存读写方案；用互斥重建、空值缓存、TTL 打散挡住击穿、穿透和雪崩；写出只有持有者能释放、带续期的分布式锁，并讲清 Redlock 的争议；用 Lua 实现令牌桶限流；按数据量和 QPS 估算 Redis 内存与机器数。</p>
+</div>
+
+<h2 id="model">二、心智模型</h2>
+<div class="model">
+  <p><strong>比喻：图书馆仓库与服务台便签。</strong>MySQL 是馆藏仓库，是唯一真相；Redis 是门口服务台的便签柜。读的时候先翻便签，没有再进仓库取，顺手抄一张放回；写的时候改仓库，然后<strong>把便签撕掉</strong>而不是重抄——下次有人来读自然抄到新内容。撕的瞬间如果有人正拿着旧记录在抄，就可能把旧便签贴回去，所以要在提交后撕、并延迟再撕一次。</p>
+  <p><strong>分布式锁的比喻：带编号和租期的储物间钥匙。</strong>钥匙只有一把，谁拿到谁有编号（token），租期 30 秒。干到一半还没完，看门狗帮你续租；还钥匙时必须用 Lua 核对编号，确认是自己的才准放回。仓库端再用「库存大于 0 才扣减」的 SQL 做最后一道闸门，因为钥匙可能因主从切换短暂出现两把。</p>
+<pre>读路径（Cache Aside）
+  Client ──&gt; App ──GET product:detail:1001──&gt; Redis ── 命中：直接返回
+                └─ 未命中 ──&gt; 抢 lock:rebuild（SET NX PX）
+                     ├─ 抢到：双重检查 → 查 MySQL → SET 缓存（TTL + 随机抖动）
+                     │         └─ 查不到：SET "__EMPTY__"（TTL 60s）
+                     └─ 没抢到：等 50ms 重读，避免 1000 个请求同时压 DB
+
+写路径（先改库，提交后再删缓存）
+  App ──&gt; MySQL UPDATE（提交）──&gt; afterCommit: DEL 缓存
+                                 └─&gt; 写 delay zset，800ms 后再 DEL 一次（补偿读回填窗口）
+  MySQL binlog ──&gt; Canal/Debezium ──&gt; 重试 DEL（要求更高时的兜底）
+
+锁的生命周期
+  SET lock token-A NX PX 30000 ── 每 10s RENEW(Lua 校验 token) ──&gt; UNLOCK(Lua 校验后 DEL)
+  进程崩溃：停止续期，最多 30s 自动过期，不会死锁；主从切换：锁可能丢 ──&gt; 数据库条件更新兜底</pre>
+  <p>三个角色各管一段：<strong>应用</strong>决定读写顺序和重试策略，是正确性的第一责任人；<strong>Redis</strong>负责快、扛并发、原子执行单条命令或 Lua，但默认异步复制，主挂了可能丢最近写入；<strong>MySQL</strong>负责真相与最终约束，库存、余额必须在数据库留一道条件更新。缓存只负责「快」，不负责「对」。</p>
+</div>
+
+<h3>数据结构先选对，再谈缓存</h3>
+<table>
+<tr><th>结构</th><th>典型场景</th><th>关键点</th></tr>
+<tr><td>String</td><td>对象 JSON、计数器、分布式锁</td><td>整体读写，适合详情缓存；超过 1MB 应拆</td></tr>
+<tr><td>Hash</td><td>购物车、用户属性</td><td>按 field 读写省带宽；字段多时拆桶，避免大 key</td></tr>
+<tr><td>Set</td><td>去重、标签、抽奖</td><td>随机成员适合抽奖；大集合用 SSCAN，别 SMEMBERS</td></tr>
+<tr><td>ZSet</td><td>排行榜、延迟队列、滑动窗口</td><td>score 有序；延迟任务可存到期时间戳</td></tr>
+</table>
+
+<h2 id="walk">三、从零跑通</h2>
+<p>四段代码拼成一条链路：启动 Redis → 商品详情缓存（三防）→ 可续期分布式锁 → 令牌桶限流。示例省略 import 与 Getter/Setter。</p>
+
+<h3>第 1 步：启动并验证 Redis</h3>
+<pre><code># 启动单机 Redis：开启 AOF、每秒刷盘，内存上限 512MB，内存满时按 LRU 淘汰
+docker run -d --name redis-cache -p 6379:6379 -v redis-data:/data redis:7.2 \
+  redis-server --appendonly yes --appendfsync everysec \
+  --maxmemory 512mb --maxmemory-policy allkeys-lru
+
+# 验证 NX + PX 的原子抢占：第一条 OK，第二条返回 nil（失败）；并发时只有一个客户端成功
+redis-cli SET lock:stock:1001 "token-A" NX PX 30000
+redis-cli SET lock:stock:1001 "token-B" NX PX 30000</code></pre>
+
+<h3>第 2 步：Cache Aside 与三防（Spring Boot + StringRedisTemplate）</h3>
+<pre><code>@Service
+public class ProductQueryService {
+    private static final Duration TTL = Duration.ofMinutes(30);
+    private static final String EMPTY = "__EMPTY__";
+    private final StringRedisTemplate redis;
+    private final ProductMapper mapper;
+    private final ObjectMapper json;
+    public ProductQueryService(StringRedisTemplate r, ProductMapper m, ObjectMapper j) { redis = r; mapper = m; json = j; }
+
+    public ProductDetail getDetail(long productId) {
+        String key = "product:detail:" + productId;
+        String cached = redis.opsForValue().get(key);
+        // 1) 空值标记同样算命中，挡住穿透
+        if (cached != null) return EMPTY.equals(cached) ? null : readJson(cached);
+
+        String lockKey = "lock:rebuild:product:" + productId;
+        String token = UUID.randomUUID().toString();
+        Boolean owner = redis.opsForValue().setIfAbsent(lockKey, token, Duration.ofSeconds(5));
+        if (Boolean.TRUE.equals(owner)) {
+            try {
+                String again = redis.opsForValue().get(key);           // 2) 双重检查：别人可能刚重建完
+                if (again != null) return EMPTY.equals(again) ? null : readJson(again);
+                ProductDetail db = mapper.selectDetailById(productId);
+                if (db == null) {
+                    redis.opsForValue().set(key, EMPTY, Duration.ofSeconds(60)); // 空值 TTL 必须短
+                    return null;
+                }
+                long jitter = ThreadLocalRandom.current().nextLong(0, 300);  // 3) 打散过期时刻，防雪崩
+                redis.opsForValue().set(key, writeJson(db), TTL.plusSeconds(jitter));
+                return db;
+            } finally {
+                redis.execute(RELEASE_LOCK, List.of(lockKey), token);  // 4) 只删自己的锁
+            }
+        }
+        try { Thread.sleep(50); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        String retry = redis.opsForValue().get(key);                   // 5) 没抢到锁：等 50ms 重读
+        if (retry == null) return mapper.selectDetailById(productId); // 兜底查询，入口必须限流
+        return EMPTY.equals(retry) ? null : readJson(retry);
+    }
+
+    @Transactional
+    public void updatePrice(long productId, BigDecimal newPrice) {
+        mapper.updatePrice(productId, newPrice);
+        String key = "product:detail:" + productId;
+        // 6) 提交后再删；事务内删，别的读请求会读到未提交的旧值并回填缓存
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override public void afterCommit() { evict(key); }
+        });
+    }
+
+    private void evict(String key) {
+        try {
+            redis.delete(key);
+            // 7) 800ms 后再删一次：覆盖「读线程已读到旧值、稍后才回填」的窗口
+            redis.opsForZSet().add("cache:delete:delay", key, System.currentTimeMillis() + 800);
+        } catch (Exception e) { log.error("evict failed, key={}", key, e); } // 失败不影响写入，但必须重试告警
+    }
+
+    private static final RedisScript&lt;Long&gt; RELEASE_LOCK = new DefaultRedisScript&lt;&gt;(
+        "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end", Long.class);
+    private String writeJson(Object v) { try { return json.writeValueAsString(v); } catch (Exception e) { throw new IllegalStateException(e); } }
+    private ProductDetail readJson(String v) { try { return json.readValue(v, ProductDetail.class); } catch (Exception e) { return null; } } // 8) 坏数据当未命中
+}
+
+// 9) 补偿任务：每 200ms 拉一批到期 key 重删，删成功才移出 zset
+@Scheduled(fixedDelay = 200)
+public void drainDelayedDelete() {
+    for (String key : redis.opsForZSet().rangeByScore("cache:delete:delay", 0, System.currentTimeMillis(), 0, 200))
+        if (Boolean.TRUE.equals(redis.delete(key))) redis.opsForZSet().remove("cache:delete:delay", key);
+}</code></pre>
+
+<h3>第 3 步：可重入？先保证「不误删、不早丢」的分布式锁</h3>
+<p>下面不是可重入锁：同一线程嵌套调用会自己把自己挡在门外。生产优先用 Redisson（它用 Hash 记录持有线程与重入次数，并带看门狗）；这里手写是为看清三个必备动作：<strong>原子加锁带租期、校验持有者后释放、到期前续租</strong>。</p>
+<pre><code>@Component
+public class RedisLock {
+    private static final long LEASE_MS = 30_000L;
+    private final StringRedisTemplate redis;
+    private final Map&lt;String, ScheduledFuture&lt;?&gt;&gt; renewals = new ConcurrentHashMap&lt;&gt;();
+    private final ScheduledExecutorService watchdog = Executors.newScheduledThreadPool(2);
+
+    private static final RedisScript&lt;Long&gt; UNLOCK = new DefaultRedisScript&lt;&gt;(
+        "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end", Long.class);
+    private static final RedisScript&lt;Long&gt; RENEW = new DefaultRedisScript&lt;&gt;(
+        "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end", Long.class);
+
+    public String tryLock(String key, long waitMs) {
+        String token = UUID.randomUUID().toString();
+        long deadline = System.currentTimeMillis() + waitMs;
+        while (true) {
+            // 一条命令同时完成「不存在才写」和「设置 30s 租期」
+            Boolean ok = redis.opsForValue().setIfAbsent(key, token, Duration.ofMillis(LEASE_MS));
+            if (Boolean.TRUE.equals(ok)) {
+                renewals.put(token, watchdog.scheduleAtFixedRate(() -&gt; {
+                    Long r = redis.execute(RENEW, List.of(key), token, String.valueOf(LEASE_MS));
+                    if (r == null || r == 0L) {          // 锁已不属于我：停止续期，不碰别人的锁
+                        ScheduledFuture&lt;?&gt; self = renewals.remove(token);
+                        if (self != null) self.cancel(false);
+                    }
+                }, LEASE_MS / 3, LEASE_MS / 3, TimeUnit.MILLISECONDS));
+                return token;
+            }
+            if (System.currentTimeMillis() &gt;= deadline) return null;
+            try { Thread.sleep(20 + ThreadLocalRandom.current().nextInt(30)); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); return null; }
+        }
+    }
+
+    public boolean unlock(String key, String token) {
+        if (token == null) return false;
+        ScheduledFuture&lt;?&gt; f = renewals.remove(token);
+        if (f != null) f.cancel(false);
+        Long n = redis.execute(UNLOCK, List.of(key), token);
+        return n != null &amp;&amp; n == 1L;
+    }
+}</code></pre>
+<p>业务侧拿到 token 后才执行扣减，并在 finally 里 <code>unlock(key, token)</code>。扣减 SQL 必须写成 <code>UPDATE stock SET count = count - ? WHERE product_id = ? AND count &gt;= ?</code> 并检查影响行数，数据库条件更新是锁失效时的最后防线（完整用法见第四节现场 2）。</p>
+
+<h3>第 4 步：Lua 令牌桶限流（用户维度 10 令牌/秒，允许突发 20）</h3>
+<pre><code>@Component
+public class TokenBucketLimiter {
+    // KEYS[1]=桶 key；ARGV[1]=每秒补充速率 rate；ARGV[2]=桶容量 capacity；ARGV[3]=当前毫秒
+    private static final RedisScript&lt;Long&gt; SCRIPT = new DefaultRedisScript&lt;&gt;("""
+        local rate, cap, now = tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3])
+        local data = redis.call('hmget', KEYS[1], 'tokens', 'ts')
+        local tokens, last = tonumber(data[1]) or cap, tonumber(data[2]) or now
+        -- 按流逝时间补令牌，不超过桶容量；读取-计算-写回在 Redis 内原子完成
+        tokens = math.min(cap, tokens + math.max(0, now - last) * rate / 1000)
+        if tokens &gt;= 1 then
+            redis.call('hset', KEYS[1], 'tokens', tokens - 1, 'ts', now)
+            redis.call('pexpire', KEYS[1], math.ceil(cap / rate * 2000)) -- 闲置桶自动过期，防内存泄漏
+            return 1
+        end
+        redis.call('hset', KEYS[1], 'tokens', tokens, 'ts', now)
+        return 0
+        """, Long.class);
+    private final StringRedisTemplate redis;
+    public TokenBucketLimiter(StringRedisTemplate redis) { this.redis = redis; }
+    public boolean allow(long userId) {
+        Long ok = redis.execute(SCRIPT, List.of("rate:user:" + userId), "10", "20",
+                                String.valueOf(System.currentTimeMillis()));
+        return ok != null &amp;&amp; ok == 1L;
+    }
+}</code></pre>
+
+<h3>逐块拆解：为什么这么写，不这么写会怎样</h3>
+<table>
+<tr><th>代码/命令</th><th>为什么这么写</th><th>不这么写会怎样</th></tr>
+<tr><td><code>--maxmemory 512mb --maxmemory-policy allkeys-lru</code></td><td>给缓存设硬上限并按 LRU 淘汰</td><td>内存涨到被 OOM Killer 杀掉，或 noeviction 让写入全部报错</td></tr>
+<tr><td><code>SET lock:stock:1001 token-A NX PX 30000</code></td><td>一条命令原子完成「不存在才写」和「设租期」</td><td>拆成 SETNX 再 EXPIRE，中间崩溃留下永不过期的死锁</td></tr>
+<tr><td><code>setIfAbsent(lockKey, token, Duration.ofSeconds(5))</code></td><td>失效时只放一个线程查库，其余等待重读</td><td>1000 个并发同时回源压到 MySQL，这就是缓存击穿</td></tr>
+<tr><td><code>EMPTY</code> 空值标记 + 60 秒 TTL</td><td>挡住查询不存在 ID 的穿透流量，短 TTL 容忍新建数据</td><td>随机 ID 每次都落到 DB；TTL 太长则新商品不可见</td></tr>
+<tr><td><code>TTL.plusSeconds(jitter)</code></td><td>把同一批 key 的过期时间打散到 300 秒窗口</td><td>10 万 key 同一秒失效，数据库瞬间承受全部重建流量</td></tr>
+<tr><td><code>registerSynchronization(afterCommit)</code></td><td>数据库提交后缓存才失效，读请求不会回填未提交旧值</td><td>事务内删缓存，并发读走另一个连接读到旧行并写回缓存</td></tr>
+<tr><td><code>cache:delete:delay</code> + 800ms 再删</td><td>覆盖「读线程已读到旧值、稍后才回填」的窗口</td><td>旧值一直留在缓存，直到 30 分钟 TTL 自然过期</td></tr>
+<tr><td>看门狗 <code>RENEW</code> 先校验 token 再 <code>pexpire</code></td><td>业务比租期长时续租，锁易主后不替别人续</td><td>业务 35 秒、租期 30 秒：第 30 秒两人同时持锁直接超卖</td></tr>
+<tr><td><code>UPDATE ... WHERE count &gt;= #{qty}</code></td><td>数据库层最终防超卖，锁失效也不出错账</td><td>正确性全押在 Redis 锁上，一次主从切换就超卖</td></tr>
+<tr><td>令牌桶 Lua 中 <code>hmget</code> 与 <code>hset</code> 同一脚本</td><td>读-算-写原子执行，多实例并发也不会多放行</td><td>先 GET 再 SET：两个实例都读到 1 个令牌并同时放行</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+<h4>现场 1：改价后 5 分钟仍是旧价格（缓存与数据库不一致）</h4>
+<p><span class="stage">现象</span>运营 10:00 把售价 15.00 改为 12.90，MySQL 已是新值，Redis 里也「有值」，App 详情页到 10:05 仍显示 15.00（TTL 正好 5 分钟）。写路径是「更新 DB 后更新缓存」，其中一次更新缓存超时只打了 warn。</p>
+<p><span class="stage">原因</span>读线程在缓存过期瞬间从 DB 读到旧行，处理了 300ms；期间写线程更新 DB 并把新值写入缓存，读线程随后把旧值写回，覆盖了新值。加上写缓存失败没有重试，旧值留到 TTL 结束。本质是「更新缓存」而不是「删除缓存」。</p>
+<p><span class="stage">修复</span>提交后删除缓存 + 延迟双删；删除失败进 zset 重试并告警；价格这类敏感字段再订阅 binlog 重试删除，并做版本对账。</p>
+<pre><code>// 1) 删而不是改：提交后删除，并写入 800ms 后的延迟删除任务
+TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+    @Override public void afterCommit() { evict(key); }
+});
+
+// 2) binlog 兜底（Canal/Debezium 订阅 t_product 变更，失败指数退避）
+public void onBinlogChange(long productId) {
+    String key = "product:detail:" + productId;
+    for (int i = 0; i &lt; 5; i++) {
+        try { redis.delete(key); return; } catch (Exception e) { sleepQuietly(200L &lt;&lt; i); }
+    }
+    alert.fire("cache evict failed, productId=" + productId);
+}
+
+// 3) 缓存值带 updatedAt；敏感接口读到比 DB 旧的版本就删缓存重读；低峰期抽样对账</code></pre>
+<p>验收口径不是「缓存和数据库永远一致」，而是「不一致窗口 ≤ 1 秒，删除失败都有重试和告警」。价格若要求绝对实时，就不要放进长 TTL 缓存。</p>
+
+<h4>现场 2：秒杀 100 件卖出 137 件（锁误删与超卖）</h4>
+<p><span class="stage">现象</span>大促秒杀库存 100 件，实际生成 137 个待支付订单；日志显示同一商品同时有两个线程在扣减，且其中一个线程的解锁时间早于它的业务完成时间。事后回放发现 Redis 曾主从切换一次。</p>
+<p><span class="stage">原因</span>四连错：加锁用 <code>setIfAbsent(key, "1")</code> 没带过期时间，再另起一条 <code>expire</code>；value 固定 "1"，解锁直接 <code>redis.delete(key)</code>；没有续期，DB 扣减也没有条件；还忽略了主从异步复制。业务耗时 35 秒超过 30 秒租期：A 的锁过期后 B 拿到锁，A 执行完 finally 把 B 的锁删了，C 又进来。最后 <code>count = count - 1</code> 来多少扣多少。</p>
+<pre><code>// 事故代码（不要写）
+Boolean ok = redis.opsForValue().setIfAbsent("lock:" + id, "1");  // ① 没有租期
+if (Boolean.TRUE.equals(ok)) redis.expire("lock:" + id, 30, TimeUnit.SECONDS); // ② 非原子
+try { stockMapper.deduct(id); }   // ③ 没有 count &gt;= 1 条件
+finally { redis.delete("lock:" + id); }   // ④ 不校验是否还是自己的锁</code></pre>
+<p><span class="stage">修复</span>四层一起上：① <code>SET key token NX PX</code> 一条命令加锁；② 释放走 Lua 校验 token；③ 看门狗每 10 秒校验并 <code>PEXPIRE</code>；④ 数据库条件扣减 + 唯一索引做最终兜底，再加同用户同活动 SET NX 幂等。</p>
+<pre><code>// 修复后的扣减（RedisLock 见第三节）：锁 + DB 条件更新
+public SeckillResult seckill(long activityId, long userId) {
+    String token = lock.tryLock("lock:stock:" + activityId, 300L);
+    if (token == null) return SeckillResult.busy();
+    try {
+        // UPDATE stock SET count = count - 1 WHERE id = ? AND count &gt;= 1
+        if (stockMapper.deduct(activityId, 1) == 0) return SeckillResult.soldOut();
+        orderMapper.insertPending(activityId, userId);  // 唯一索引 (activity_id, user_id) 保证一人一单
+        return SeckillResult.success();
+    } finally {
+        lock.unlock("lock:stock:" + activityId, token);
+    }
+}</code></pre>
+<p>被问「Redis 锁到底可靠吗」，正确回答是：单实例 + 续期 + 校验释放能覆盖绝大多数场景，但仍可能因主从切换、GC 长停顿、时钟漂移出现双持有。所以<strong>关键资源必须有数据库唯一约束或条件更新做最终防线</strong>，或引入 fencing token（单调递增令牌，存储层拒绝旧令牌）。</p>
+
+<h4>现场 3：零点雪崩与一次 HGETALL 卡住全站</h4>
+<p><span class="stage">现象</span>零点前批量预热 10 万商品缓存，TTL 统一 30 分钟。30 分钟后 key 在同一秒失效，数据库 QPS 从 300 冲到 1.1 万，连接池全满，接口超时率 35%。一周后运维为导出执行 <code>HGETALL user:tag:all</code>，该 Hash 有 600 万 field，Redis 单线程卡了 3.2 秒，全站 P99 从 12ms 飙到 3.5 秒，慢日志第一条正是它。</p>
+<p><span class="stage">原因</span>雪崩：过期时间对齐 + 没有互斥重建和降级，重建压力同时落到 DB。大 key：Redis 单线程执行命令（6.0 的 IO 多线程只管网络收发），<code>HGETALL</code> 是 O(n)，遍历 600 万 field 并构造返回体期间所有连接排队；<code>DEL</code> 大 key、<code>SMEMBERS</code> 大 Set 同理。</p>
+<p><span class="stage">修复</span>雪崩：预热 TTL 打散 + 互斥重建 + 入口限流 + 非核心字段降级，Redis 开主从与 AOF 缩短重启恢复。大 key：拆分结构、<code>HSCAN</code> 分批读、<code>UNLINK</code> 异步删、上线前用 <code>--bigkeys</code> 巡检。</p>
+<pre><code>// 预热：TTL 打散到 25~35 分钟，禁止同一时刻集体失效
+for (ProductDetail p : mapper.selectForWarmUp(5000)) {
+    long ttl = 25 * 60 + ThreadLocalRandom.current().nextLong(0, 600);
+    redis.opsForValue().set("product:detail:" + p.getId(), writeJson(p), Duration.ofSeconds(ttl));
+}
+
+// 大 key 清理：HSCAN 分批删 field，最后 UNLINK 空壳；禁止 HGETALL / 直接 DEL
+public void dropBigHash(String key) {
+    ScanOptions opts = ScanOptions.scanOptions().count(500).build();
+    try (Cursor&lt;Map.Entry&lt;String, String&gt;&gt; c = redis.opsForHash().scan(key, opts)) {
+        List&lt;String&gt; batch = new ArrayList&lt;&gt;(500);
+        while (c.hasNext()) {
+            batch.add(c.next().getKey());
+            if (batch.size() == 500) { redis.opsForHash().delete(key, batch.toArray()); batch.clear(); }
+        }
+        if (!batch.isEmpty()) redis.opsForHash().delete(key, batch.toArray());
+    }
+    redis.unlink(key);   // 异步释放，不阻塞主线程
+}</code></pre>
+<pre><code># 巡检：在从库或低峰期执行，定位大 key 与慢命令
+redis-cli --bigkeys -i 0.1
+redis-cli MEMORY USAGE user:tag:all
+redis-cli SLOWLOG GET 10</code></pre>
+<p>大 key 不只指「一个字符串几十 MB」，600 万 field 的 Hash、200 万元素的 Set 同样是灾难。经验阈值：String 超过 10KB、集合元素超过 5000 就按 <code>hash(key) % N</code> 拆成固定数量的桶。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td>缓存穿透</td><td>查询不存在的 key 每次都打 DB，被脚本刷爆</td><td>可被枚举 ID 的读接口</td><td>加了缓存就不会穿透；实际要空值缓存或布隆过滤器</td></tr>
+<tr><td>缓存击穿</td><td>单个热点 key 过期瞬间，成千上万并发回源把 DB 打满</td><td>热点商品、榜单、配置 key</td><td>与雪崩混淆：击穿是单 key，雪崩是大批 key 或 Redis 宕机</td></tr>
+<tr><td>缓存雪崩</td><td>大量 key 同时失效或缓存层不可用，压力全转给 DB</td><td>批量预热、大促、Redis 重启</td><td>以为只有 Redis 挂了才会发生，TTL 对齐同样会</td></tr>
+<tr><td>Cache Aside</td><td>自创「先更新缓存」等写路径，制造不一致和并发覆盖</td><td>绝大多数读多写少业务</td><td>写时也要更新缓存；规范做法是更新 DB 后删除</td></tr>
+<tr><td>热 key</td><td>一个 key 的 QPS 压满所在分片，其他请求跟着变慢</td><td>秒杀、爆款、明星事件</td><td>Cluster 会自动打散热 key；slot 归属固定，热点仍在一个节点</td></tr>
+<tr><td>大 key</td><td>O(n) 命令阻塞单线程，全站请求排队超时</td><td>缓存大对象、大集合、批量删除前</td><td>Redis 6 多线程 IO 能解决；命令执行仍是单线程</td></tr>
+<tr><td><code>SET NX PX</code></td><td>SETNX + EXPIRE 两条命令，崩溃在中间就是永久死锁</td><td>所有 Redis 抢占式加锁</td><td>setIfAbsent + expire 与一条 SET NX PX 等价</td></tr>
+<tr><td>看门狗续期</td><td>业务超过租期，锁自动过期后两个线程同时进入</td><td>耗时不可控的长任务，如批量对账</td><td>有看门狗就万无一失；GC 停顿、主从切换仍可能丢锁</td></tr>
+<tr><td>Lua 脚本</td><td>「读取-判断-写入」被其他命令插队，限流超发、锁误删</td><td>释放锁、限流、复合 CAS</td><td>Lua 能回滚事务；它保证原子执行，但不回滚、不能跨 slot</td></tr>
+<tr><td>Redlock</td><td>单实例主从切换时锁丢失，出现短暂双持有</td><td>没有数据库约束兜底、愿付多节点成本</td><td>绝对安全的强一致锁；时钟漂移与长停顿时仍有争议</td></tr>
+<tr><td>RDB / AOF</td><td>Redis 重启后缓存全冷，瞬间把 DB 打穿</td><td>重启快速恢复；不能当数据库备份</td><td>开了 AOF 就一条不丢；everysec 最多丢 1 秒</td></tr>
+<tr><td>令牌桶 / 漏桶</td><td>固定窗口在交界处出现 2 倍流量突刺</td><td>网关和接口限流，允许一定突发</td><td>固定窗口 100/min 很稳；0:59 与 1:00 各打 100 次就是 2 倍</td></tr>
+<tr><td>淘汰策略</td><td>内存满后写入全失败，或热点被淘汰导致 DB 被打</td><td>纯缓存用 allkeys-lru；存锁/队列用 noeviction</td><td>LRU 能保住热数据；突发流量会把真正热点挤掉</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：取舍与容量</h2>
+
+<h3>1. 四组必须能讲清的权衡</h3>
+<ul>
+<li><strong>一致性 vs 延迟：</strong>TTL 越长命中率越高、DB 压力越小，脏数据窗口越大。按数据分级：库存、余额不缓存或只缓存不可变部分；价格短 TTL 或实时查；描述、分类可缓存 30 分钟。不要对所有数据承诺同一个一致性等级。</li>
+<li><strong>RDB vs AOF：</strong>RDB 快照文件小、恢复快，但丢最近几分钟；AOF everysec 最多丢约 1 秒，文件更大、重写有 fork 开销；混合持久化（<code>aof-use-rdb-preamble yes</code>）两者兼顾。缓存实例用 RDB + AOF everysec 足够；拿 Redis 存锁或队列则要接受主从切换丢写。</li>
+<li><strong>主从 + 哨兵 vs Cluster：</strong>哨兵简单，数据全在单主，适合 20GB 以内；Cluster 按 16384 个 slot 分片，靠加节点扩容量和写吞吐，但多 key 命令、Lua、事务必须落在同一 slot（用 hash tag），运维更复杂。数据量 12 个月内不超过 16GB 就别急着上 Cluster。</li>
+<li><strong>缓存该不该用：</strong>QPS 低、数据小、DB 余量足时，加缓存凭空引入一致性、穿透、雪崩和运维成本。只有「读 QPS × 单行成本」超出 DB 余量或 RTT 成为瓶颈才值得。引入前先算命中率、省下的 DB QPS、业务能接受多大的不一致窗口。</li>
+</ul>
+
+<h3>2. 容量与数量级估算示例：500 万商品详情缓存</h3>
+<div class="note">
+<p><strong>已知：</strong>500 万商品，详情 JSON 约 1.0KB，峰值 8000 QPS，命中率目标 98%，日更新 2 万次。</p>
+<ol>
+<li><strong>内存：</strong>value 1.0KB + key 与内部开销约 100B ≈ 1.1KB/条；500 万 × 1.1KB ≈ 5.5GB；碎片与扩容系数 1.3 → 7.2GB；再留 20% 给增长与空值标记 → 约 8.6GB。选 16GB 规格宿主机、<code>maxmemory 9gb</code>（留 fork 空间），高可用配 1 从 + 3 哨兵。</li>
+<li><strong>QPS：</strong>8000 × 98% 命中 → 约 160 QPS 到 DB，约为原来的 1/50。单机 Redis 简单 GET 约 8 万~10 万 QPS，8000 不到 10%，瓶颈不在总量，但要防热 key 打满单分片。</li>
+<li><strong>带宽：</strong>8000 × 1.1KB ≈ 8.8MB/s（约 70Mbps），千兆内网无压力。</li>
+<li><strong>限流与锁：</strong>100 万活跃用户令牌桶 × 约 150B ≈ 150MB；2000 把锁 × 100B ≈ 0.2MB。</li>
+<li><strong>合计：</strong>8.6 + 0.2 ≈ 8.8GB，取整 9GB，水位告警设 80%。</li>
+</ol>
+</div>
+
+<h3>3. 三个反模式</h3>
+<div class="grid2">
+  <div class="mini"><h4>反模式一：用锁代替数据库约束</h4><p>SQL 写成 <code>count = count - 1</code>，指望 Redis 锁防超卖。锁过期、主从切换、GC 停顿任一发生就出账。锁只做性能优化，正确性交给 <code>WHERE count &gt;= ?</code> 和唯一索引。</p></div>
+  <div class="mini"><h4>反模式二：把 Redis 当主存储</h4><p>订单、余额只写 Redis 不落 MySQL，或关掉持久化、不做备份。异步复制与各类持久化都有丢失窗口；真要做，得配主从 + AOF always + 备份 + 对账，代价往往高于直接用 MySQL。</p></div>
+  <div class="mini"><h4>反模式三：更新缓存 + 永久 key</h4><p>写路径「更新 DB 后更新缓存」；key 不设 TTL 或全部统一 30 分钟。结果是不一致频发、内存只涨不降、同一批 key 集体过期。规范是删缓存、所有 key 有 TTL、上线前做 bigkeys 巡检。</p></div>
+</div>
+<div class="note warn"><strong>故障预案要先写：</strong>Redis 整体不可用分两类处理——只读流量走本地缓存 + 入口限流（按 DB 承受能力放行）+ 非核心字段降级；写流量如果数据库扛不住，非核心写（浏览记录、积分明细）直接进 MQ 或丢弃，核心交易保底。不要等挂了再讨论。</div>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+
+<div class="exercise"><strong>题 1｜商品详情缓存方案：</strong>500 万商品，每条详情 JSON 约 1KB，日更新 2 万次，峰值 8000 QPS，允许最长 1 分钟看到旧数据，但改价后要求 1 秒内生效。请给出 key、数据结构、TTL、读写流程和三防设计，并说明为什么价格要单独处理。</div>
+<div class="answer"><strong>参考答案：</strong>
+<p>先拆数据：详情 95% 的字段（标题、图片、描述）可旧 1 分钟；价格敏感，不能和详情共用 5 分钟 TTL。</p>
+<ol>
+<li><strong>结构：</strong>String 存整体 JSON，带 <code>updatedAt</code>。每次读要完整详情，Hash 按 field 读虽省带宽，但多 RTT 且有字段级过期难题。</li>
+<li><strong>key 与 TTL：</strong><code>product:detail:{id}</code> 存非价格字段，TTL 25~35 分钟；价格单独 <code>product:price:{id}</code> 只缓存 1 秒，或干脆每次按主键查库（单行 0.3ms）。别指望「价格缓存 1 秒 + 写后删」得到强一致，并发下仍可能留 1 秒旧值。</li>
+<li><strong>读：</strong>GET 命中返回；空值 60 秒挡穿透；未命中用 <code>SET lock:rebuild:product:{id} token NX PX</code> 互斥重建，没抢到的等 50ms 重读，仍失败走限流放行的少量兜底；坏 JSON 当未命中。</li>
+<li><strong>写：</strong>更新 DB → <code>afterCommit</code> 删 key → 写延迟删除 zset；binlog 订阅重试删除，失败指数退避告警。</li>
+<li><strong>三防：</strong>穿透=空值缓存 + id 校验；击穿=互斥重建；雪崩=TTL 抖动 + 互斥 + 限流降级 + 主从与持久化。</li>
+</ol>
+<pre><code>// 拆开缓存：详情缓存 30 分钟，价格实时查库（主键单行）
+public ProductView getView(long id) {
+    ProductDetail detail = queryService.getDetail(id);
+    if (detail == null) return null;
+    return new ProductView(detail, priceMapper.selectByProductId(id));
+}</code></pre>
+<p>关键判断：<strong>同一个 key 里不要混放不同一致性要求的字段</strong>，否则整个 key 的 TTL 会被最严格的字段拖短，命中率下降。</p>
+</div>
+
+<div class="exercise"><strong>题 2｜找出锁代码里的问题并修复：</strong>下面是同事写的 Redis 锁，请指出至少 3 处问题、说明各自会造成的后果，并给出修复方案（加锁、解锁、续期、数据库兜底）。</div>
+<div class="answer"><strong>参考答案：</strong>
+<pre><code>public boolean lock(String key) {
+    Boolean ok = redis.opsForValue().setIfAbsent(key, "1");
+    if (Boolean.TRUE.equals(ok)) redis.expire(key, 30, TimeUnit.SECONDS);
+    return Boolean.TRUE.equals(ok);
+}
+public void unlock(String key) { redis.delete(key); }</code></pre>
+<ol>
+<li><strong>加锁与设过期非原子：</strong>setIfAbsent 成功后、expire 前进程崩溃，key 永久存在，业务死锁到人工 DEL。修复：<code>SET key token NX PX 30000</code> 一条命令。</li>
+<li><strong>value 固定 "1" 无法识别持有者：</strong>业务超 30 秒后锁过期，B 拿到锁，A 执行完 unlock 删了 B 的锁，C 又进来，三人同时执行。修复：token 用 UUID，释放时 Lua 比较再删。</li>
+<li><strong>没有续期：</strong>慢 SQL、Full GC 都会让锁提前释放。修复：看门狗每 10 秒校验 token 后 PEXPIRE 续到 30 秒；但进程卡死时续期也会停，仍需数据库兜底。</li>
+<li><strong>没有等待上限与抖动：</strong>并发请求直接失败，上层循环重试会忙等；应 20~50ms 抖动重试，最多等 300ms 后快速失败。</li>
+<li><strong>没有数据库兜底：</strong>主从切换可能丢锁，正确性不能全押在锁上。库存扣减必须 <code>WHERE count &gt;= ?</code> 并检查影响行数，订单表加唯一索引。</li>
+</ol>
+<pre><code>// 修复版（完整类见第三节）
+String token = lock.tryLock("lock:stock:" + id, 300L);        // SET NX PX + 看门狗
+if (token == null) return busy();
+try {
+    if (stockMapper.deduct(id, qty) == 0) return soldOut();   // UPDATE ... WHERE count &gt;= qty
+} finally {
+    lock.unlock("lock:stock:" + id, token);                   // Lua: get == token 才 del
+}</code></pre>
+<p>需要可重入（同一线程嵌套加锁）用 Redisson <code>RLock</code>，它用 Hash 存 <code>threadId:重入次数</code>，减到 0 才删除；不要手写可重入，续期和异常路径很容易出错。</p>
+</div>
+
+<div class="exercise"><strong>题 3｜令牌桶限流与容量估算：</strong>网关 4 个实例，接口总峰值 8000 QPS，按用户限流「20 次/秒，允许突发 40 次」，100 万活跃用户。请给出 Lua 令牌桶的调用代码，估算 Redis 的 QPS 与内存占用；并解释换成「固定窗口 1200 次/分钟」会有什么问题。</div>
+<div class="answer"><strong>参考答案：</strong>
+<p><strong>QPS：</strong>每个请求一次 <code>EVALSHA</code>（脚本加载后用 sha1 调用），峰值 8000 次/秒，4 个实例各 2000 次/秒。单实例 Redis 执行简单 Lua 约 8 万~10 万次/秒，余量 10 倍以上；令牌桶只有 HMGET + HSET + PEXPIRE。担心跨实例带宽可在网关本地先做一层粗限流。</p>
+<p><strong>内存：</strong>key 约 30B，Hash 2 个 field 加元数据约 150B/用户，100 万活跃用户 ≈ 150MB；桶闲置 4 秒过期，常驻更小。单用户每秒最多 20 次，不会形成热 key；被脚本刷时同一 key 只占一个分片，入口需按 IP 再加限流。</p>
+<pre><code>// 入口调用：优先 EVALSHA；限流器异常时核心接口降级到本地令牌桶
+public boolean allow(long userId, StringRedisTemplate redis) {
+    List&lt;String&gt; keys = List.of("rate:user:" + userId);
+    String[] args = {"20", "40", String.valueOf(System.currentTimeMillis())};
+    try {
+        Long ok = redis.execute(TOKEN_BUCKET_SCRIPT, keys, args);  // 内部 EVALSHA，NOSCRIPT 回退 EVAL
+        return ok != null &amp;&amp; ok == 1L;
+    } catch (Exception e) {
+        return localFallbackBucket.tryAcquire(userId);
+    }
+}
+// 被拒绝返回 HTTP 429 + Retry-After: 1，客户端不得立即重试</code></pre>
+<p><strong>固定窗口的问题：</strong>临界突刺。用户 12:00:59 用掉 1200 次，12:01:00 又拿到 1200 次，2 秒内放行 2400 次，是平均速率 2 倍。令牌桶按 20 个/秒补充、桶最多攒 40 个，任意时刻突发 ≤ 40、长期平均 ≤ 20。滑动窗口（ZSet/分段计数）也能避免突刺，但每请求记时间戳，内存和命令数都更高。</p>
+</div>
+
+<h2 id="check">八、自检：你能用自己的话解释吗</h2>
+<ul>
+<li>为什么写缓存时是「删除」而不是「更新」？在事务内删和事务提交后删有什么区别，延迟双删到底覆盖了哪个时间窗口？</li>
+<li>缓存穿透、击穿、雪崩分别对应什么流量形态？各自的兜底手段是什么，能不能用同一种方案全解？</li>
+<li><code>SET key token NX PX 30000</code> 里四个部分各自解决什么问题？为什么释放锁必须用 Lua，看门狗续期为什么也要校验 token？</li>
+<li>Redis 主从切换可能丢锁，为什么生产还大量用 Redis 锁？Redlock 想解决什么、又为什么被质疑？</li>
+<li>一台 Redis 单机版，QPS 只有 1 万但缓存对象增长到 30GB，你会怎么扩？Cluster 下 Lua 和事务有什么限制，为什么热 key 不会自动被拆开？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>缓存解决「读得快」，锁和限流解决「并发下不出错」。但下单后要同时通知库存、优惠券、积分、短信、数仓，同步调用会让主链路被非核心服务拖死，高峰也需要蓄水池。下一本 <a href="./08-消息队列.html">08 · 消息队列：RabbitMQ 与 Kafka</a> 接着讲异步、解耦、削峰，以及可靠投递、幂等和积压治理。带着同样的视角去读：缓存是「副本可能旧」，MQ 是「消息可能丢、可能重、可能晚到」——同样没有免费午餐，只有说得清的代价。</p>
+
+<footer>后端架构师学习手册 · 07/25 · Redis 缓存与分布式锁</footer>
+</div>
+</body>
+</html>

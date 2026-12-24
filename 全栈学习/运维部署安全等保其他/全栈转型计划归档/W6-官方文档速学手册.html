@@ -157,7 +157,7 @@ es.onmessage = function (e) {
           </tbody>
         </table></div>
         <h3>可勾选执行清单</h3>
-        <p class="progress no-print" id="progress">进度：0 / 8</p>
+        <p class="progress no-print" id="progress-bar">进度：0 / 8</p>
         <div class="checklist" id="checklist">
           <label data-key="w6-1"><input type="checkbox" /><span>能说清同步 / 异步边界的判断标准</span></label>
           <label data-key="w6-2"><input type="checkbox" /><span>任务表 + 状态机已落库，非内存态</span></label>
@@ -174,7 +174,7 @@ es.onmessage = function (e) {
     </div>
     <script>
       (function () {
-        var box = document.getElementById("checklist"), hint = document.getElementById("progress");
+        var box = document.getElementById("checklist"), hint = document.getElementById("progress-bar");
         if (!box || !hint) return;
         var labels = Array.prototype.slice.call(box.querySelectorAll("label")), KEY = "w6-study-checklist-v1", saved = {};
         try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { saved = {}; }

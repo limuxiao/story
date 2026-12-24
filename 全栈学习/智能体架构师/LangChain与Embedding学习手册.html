@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>LangChain 与 Embedding 学习手册：原理、组件与使用方法</title>
+<style>
+:root{--paper:#f7f8fb;--card:#fff;--ink:#1f2430;--ink2:#4a5263;--muted:#8a92a3;--line:#e4e8f0;--accent:#4f46e5;--accent-soft:#eef2ff;--green:#15803d;--green-soft:#ecfdf5;--amber:#b45309;--amber-soft:#fffbeb;--red:#b91c1c;--red-soft:#fef2f2;--blue:#0369a1;--blue-soft:#f0f9ff;--code-bg:#1e1e2e;--code-ink:#e0e0e6;--shadow:0 10px 30px rgba(31,36,48,.07)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:15px;line-height:1.8}a{color:#3730a3;text-decoration:none}a:hover{text-decoration:underline}code,pre{font-family:"SFMono-Regular",Menlo,Consolas,monospace}
+.wrap{max-width:1120px;margin:0 auto;padding:32px 24px 80px}
+header{padding:34px 38px;border:1px solid var(--line);border-radius:18px;background:radial-gradient(circle at 88% 12%,rgba(79,70,229,.14),transparent 32%),linear-gradient(135deg,#fff,#f5f6ff);box-shadow:var(--shadow)}
+.tag{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.14em;color:#3730a3;background:var(--accent-soft);border:1px solid #dcd8ff;border-radius:999px;padding:4px 12px;margin-bottom:12px}
+h1{font-size:30px;margin:0 0 10px;line-height:1.3}.lead{color:#6b7280;margin:0}
+.pills{margin-top:14px}.pill{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;margin:2px 4px 2px 0}.pi{background:var(--accent-soft);color:#3730a3}.pg{background:var(--green-soft);color:var(--green)}.pa{background:var(--amber-soft);color:var(--amber)}.pb{background:var(--blue-soft);color:var(--blue)}
+h2{font-size:22px;margin:44px 0 14px;padding-bottom:8px;border-bottom:2px solid var(--line)}h3{font-size:17px;margin:24px 0 8px}h4{font-size:15px;margin:16px 0 6px;color:#3730a3}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 22px;margin:14px 0;box-shadow:var(--shadow)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}.grid .card{margin:0}
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}th,td{border:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top}th{background:#f3f5fa}tr:nth-child(even) td{background:#fafbfe}
+pre{background:var(--code-bg);color:var(--code-ink);border-radius:12px;padding:14px 16px;overflow:auto;font-size:13px;line-height:1.6}:not(pre)>code{background:#eef0f6;color:#b91c1c;padding:1px 6px;border-radius:5px;font-size:13px}
+.fname{display:block;font-size:11.5px;letter-spacing:.04em;color:#9ba3b4;margin-bottom:6px}
+.note{border-left:4px solid var(--accent);background:#f8f9ff;padding:11px 16px;border-radius:0 10px 10px 0;margin:14px 0}.warn{border-left-color:#f59e0b;background:#fffbeb}.ok{border-left-color:#22c55e;background:#f0fdf4}.danger{border-left-color:#dc2626;background:#fef2f2}
+ul,ol{padding-left:22px;color:var(--ink2)}li{margin:5px 0}.check li{list-style:none;padding-left:24px;position:relative}.check li::before{content:"☐";position:absolute;left:0;color:var(--accent);font-size:16px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 0}nav a{font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 10px}
+.badge{display:inline-block;font-size:11.5px;font-weight:800;padding:2px 8px;border-radius:6px;margin-right:6px}.b-emb{background:var(--blue-soft);color:#075985}.b-lc{background:var(--accent-soft);color:#3730a3}.b-rag{background:var(--green-soft);color:#166534}
+footer{text-align:center;color:var(--muted);font-size:12px;margin-top:50px;padding-top:18px;border-top:1px solid var(--line)}
+@media(max-width:760px){.wrap{padding:18px 14px 60px}h1{font-size:25px}header{padding:24px}table{font-size:12px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">FULL-STACK · LLM APPLICATION / RAG</span>
+  <h1>LangChain 与 Embedding 学习手册</h1>
+  <p class="lead">从「文本怎么变成向量」讲起，再系统掌握 LangChain 1.x 的核心组件、LCEL 编排、RAG 与 Agent 的标准使用方法，最后用一个离线可运行的 Demo 把整条链路跑通。</p>
+  <div class="pills"><span class="pill pi">适合：全栈 / AI 应用开发者</span><span class="pill pg">产出：能独立搭一套可检索的知识库问答</span><span class="pill pa">配套：<code>langchain-embedding-demo/</code></span></div>
+  <nav>
+    <a href="#map">一、整体地图</a><a href="#embedding">二、Embedding 原理</a><a href="#model">三、模型选型</a>
+    <a href="#emb-use">四、Embedding 使用方法</a><a href="#langchain">五、LangChain 核心组件</a><a href="#lcel">六、LCEL 使用方法</a>
+    <a href="#rag">七、RAG 完整实战</a><a href="#rag-opt">八、RAG 质量优化</a><a href="#agent">九、Agent 使用方法</a>
+    <a href="#db">十、与数据库的分工</a><a href="#demo">十一、Demo 实战</a><a href="#myth">十二、常见误区</a><a href="#check">十三、自检清单</a>
+  </nav>
+</header>
+
+<h2 id="map">一、先建立整体地图：两者各管一段</h2>
+<div class="card">
+<p>做 RAG（检索增强生成）或知识库问答时，<strong>Embedding 负责「把内容变成可比较的向量」，LangChain 负责「把切分、向量化、检索、Prompt、大模型、工具等组件串成一条可运行的流水线」</strong>。两者是「零件」与「装配框架」的关系。</p>
+<table>
+<tr><th>角色</th><th>代表</th><th>解决什么问题</th></tr>
+<tr><td><span class="badge b-emb">Embedding</span></td><td>OpenAI text-embedding-3、BGE、Ollama、Cohere</td><td>把文本/图片编码成高维向量，让「语义相近」可以被数学计算</td></tr>
+<tr><td><span class="badge b-emb">VectorStore</span></td><td>pgvector、Milvus、Qdrant、Chroma、InMemoryVectorStore</td><td>存储向量与元数据，提供 ANN 相似度检索与过滤</td></tr>
+<tr><td><span class="badge b-lc">LangChain</span></td><td>langchain、langchain-core、langchain-openai</td><td>统一抽象 + LCEL 编排 + 现成的加载器/切分器/Retriever/Agent</td></tr>
+<tr><td><span class="badge b-rag">LLM</span></td><td>GPT、Claude、Gemini、Qwen、Llama（Ollama 本地）</td><td>基于检索到的上下文生成自然语言答案</td></tr>
+</table>
+<div class="note"><strong>与前面手册的关系：</strong>《RPC 学习手册》解决「服务之间怎么调用」，向量数据库解决「向量怎么高效地存和查」，本手册解决「Embedding 怎么生成、LangChain 怎么把检索和生成串起来」。</div>
+</div>
+
+<h2 id="embedding">二、Embedding 原理：让「意思相近」变成「距离相近」</h2>
+<div class="card">
+<p><strong>Embedding（嵌入）</strong>是用一个神经网络模型把离散的文本/图片/音频映射为固定长度的实数向量（常见 384 / 768 / 1024 / 1536 / 3072 维）。训练目标是让语义相关的内容在向量空间中靠近，无关的内容远离。</p>
+<pre><code><span class="fname">向量空间示意（余弦相似度）</span>
+"怎么更换密封圈"        → [ 0.12, -0.34,  0.78, ... ]  ┐
+"反应釜密封件更换步骤"   → [ 0.10, -0.31,  0.75, ... ]  ├─ 相似度高（字面不同但语义接近）
+"如何申请年假"          → [-0.62,  0.41, -0.08, ... ]  ┘  相似度低
+
+cos(A, B) = (A · B) / (|A| × |B|)   # 结果在 [-1, 1]，越接近 1 越相似</code></pre>
+<h3>四个必须记住的概念</h3>
+<ul>
+<li><strong>模型一致性</strong>：入库文档和查询提问<strong>必须用同一个 Embedding 模型</strong>（且维度一致）。换模型必须把全部文档重新向量化并重建索引。</li>
+<li><strong>相似度度量</strong>：文本 Embedding 通常用<strong>余弦相似度</strong>（配合 L2 归一化后等价于点积）；有些库也支持欧氏距离、内积。</li>
+<li><strong>对称 vs 非对称检索</strong>：相似问句匹配用对称模型；「短问题 → 长文档」检索优先选为 query/doc 分别编码设计的模型（如 BGE 系列带 query 指令）。</li>
+<li><strong>近似最近邻 ANN</strong>：百万级以上不会逐条精确算距离，而是用 HNSW / IVF / PQ 索引换取速度与召回率的平衡（见《RPC 学习手册》之后的向量数据库对比，以及 `常用数据库介绍与选型比较手册.html`）。</li>
+</ul>
+<div class="note warn"><strong>注意「字面」与「语义」的区别：</strong>Demo 中内置的哈希 n-gram 向量只统计字面重叠，用于离线跑通流程；真正的语义检索必须用训练过的 Embedding 模型，否则「密封圈」与「密封件」这类近义表达无法可靠召回。</div>
+</div>
+
+<h2 id="model">三、Embedding 模型怎么选</h2>
+<div class="card">
+<table>
+<tr><th>方案</th><th>代表</th><th>优点</th><th>局限 / 适用</th></tr>
+<tr><td>云端 API</td><td>OpenAI <code>text-embedding-3-small/large</code>、Cohere、Google <code>gemini-embedding-001</code></td><td>开箱即用、效果好、免运维；支持缩短维度（dimension）省存储</td><td>按 token 计费、数据需出域；适合快速验证与通用场景</td></tr>
+<tr><td>本地开源（中文友好）</td><td>BAAI <code>bge-small-zh-v1.5</code> / <code>bge-m3</code>、<code>text2vec</code>、<code>Qwen3-Embedding</code></td><td>数据不出域、无调用费、中文效果好</td><td>需 GPU/CPU 推理资源；内网/合规项目首选</td></tr>
+<tr><td>Ollama 本地服务</td><td><code>nomic-embed-text</code>、<code>bge-m3</code></td><td>一条命令拉起，接口与 OpenAI 兼容</td><td>适合本地开发与小规模部署</td></tr>
+<tr><td>教学/测试用</td><td><code>FakeEmbeddings</code>、自定义哈希向量</td><td>零依赖、结果可复现、离线可跑</td><td>只验证链路，不具备语义能力</td></tr>
+</table>
+<p><strong>选型要点：</strong>① 中文场景优先中文/多语言模型，不要默认用纯英文模型；② 确定维度后不要随意变更；③ 关注最大输入 token 长度（超长文本必须先切块）；④ 用真实业务问题做召回率评测再定模型，不要只看榜单。</p>
+</div>
+
+<h2 id="emb-use">四、Embedding 的使用方法</h2>
+<div class="card">
+<p>LangChain 把所有 Embedding 提供方统一成同一个接口 <code>langchain_core.embeddings.Embeddings</code>，只需实现两个方法：</p>
+<ul>
+<li><code>embed_documents(texts: list[str]) -&gt; list[list[float]]</code>：批量编码文档块（入库时用）。</li>
+<li><code>embed_query(text: str) -&gt; list[float]</code>：编码单条查询（检索时用）。</li>
+</ul>
+<pre><code><span class="fname">三种常见提供方，接口完全一致</span>
+# 1) OpenAI（pip install langchain-openai）
+from langchain_openai import OpenAIEmbeddings
+embeddings = OpenAIEmbeddings(model="text-embedding-3-small")
+
+# 2) 本地 Ollama（pip install langchain-ollama）
+from langchain_ollama import OllamaEmbeddings
+embeddings = OllamaEmbeddings(model="bge-m3")
+
+# 3) 本地 HuggingFace / BGE（pip install langchain-huggingface）
+from langchain_huggingface import HuggingFaceEmbeddings
+embeddings = HuggingFaceEmbeddings(model_name="BAAI/bge-small-zh-v1.5")
+
+# 统一调用方式
+vecs = embeddings.embed_documents(["第一段文本", "第二段文本"])
+qvec = embeddings.embed_query("用户的问题")</code></pre>
+<pre><code><span class="fname">自定义 Embeddings（Demo 中的离线实现，核心结构）</span>
+from langchain_core.embeddings import Embeddings
+
+class HashNgramEmbeddings(Embeddings):
+    def embed_documents(self, texts: list[str]) -&gt; list[list[float]]:
+        return [self._embed_one(t) for t in texts]
+
+    def embed_query(self, text: str) -&gt; list[float]:
+        return self._embed_one(text)</code></pre>
+<div class="note ok"><strong>为什么这个抽象重要：</strong>只要符合 <code>Embeddings</code> 接口，换模型时 VectorStore、Retriever、RAG 链<strong>一行都不用改</strong>——改的只是实例化的那一行。</div>
+</div>
+
+<h2 id="langchain">五、LangChain 核心组件与包结构</h2>
+<div class="card">
+<h3>1. 包结构（LangChain 1.x）</h3>
+<table>
+<tr><th>包</th><th>内容</th></tr>
+<tr><td><code>langchain-core</code></td><td>基础抽象：<code>Embeddings</code>、<code>VectorStore</code>、<code>Retriever</code>、<code>Runnable</code>、<code>Document</code>、<code>PromptTemplate</code>、<code>OutputParser</code>、<code>InMemoryVectorStore</code></td></tr>
+<tr><td><code>langchain</code></td><td>高层编排：<code>create_agent</code>、<code>init_chat_model</code>、<code>@tool</code>、<code>langchain.messages</code></td></tr>
+<tr><td><code>langchain-text-splitters</code></td><td>文本切分器：<code>RecursiveCharacterTextSplitter</code>、按 Markdown/HTML/代码切分等</td></tr>
+<tr><td><code>langchain-openai</code> / <code>-ollama</code> / <code>-huggingface</code> ...</td><td>各模型与向量库提供方集成（按需安装）</td></tr>
+<tr><td><code>langgraph</code></td><td>有状态、可循环的工作流编排（Agent 的底层运行时，支持持久化 checkpointer）</td></tr>
+<tr><td><code>langsmith</code></td><td>链路追踪、评测与可观测性平台</td></tr>
+</table>
+<div class="note"><strong>版本提示：</strong>LangChain 1.x 把 Agent 入口统一为 <code>langchain.agents.create_agent</code>，消息类型在 <code>langchain.messages</code>；网上大量 0.2/0.3 教程里的 <code>initialize_agent</code> / <code>AgentExecutor</code> 已过时，学习时请以 1.x 文档为准。</div>
+<h3>2. 常用组件一览</h3>
+<table>
+<tr><th>组件</th><th>作用</th><th>常用类</th></tr>
+<tr><td>Document Loader</td><td>读取 PDF / Markdown / 网页 / 数据库为 <code>Document</code></td><td><code>TextLoader</code>、<code>PyPDFLoader</code>、<code>WebBaseLoader</code></td></tr>
+<tr><td>Text Splitter</td><td>把长文档切成适合检索的 chunk，保留元数据</td><td><code>RecursiveCharacterTextSplitter</code></td></tr>
+<tr><td>Embeddings</td><td>文本 ↔ 向量</td><td><code>OpenAIEmbeddings</code>、<code>OllamaEmbeddings</code></td></tr>
+<tr><td>VectorStore</td><td>存向量 + 元数据，提供相似度检索</td><td><code>InMemoryVectorStore</code>、<code>PGVector</code>、<code>Chroma</code>、<code>Milvus</code></td></tr>
+<tr><td>Retriever</td><td>检索策略抽象（可由 VectorStore 转换而来）</td><td><code>vector_store.as_retriever()</code>、<code>EnsembleRetriever</code></td></tr>
+<tr><td>ChatModel</td><td>调用大模型</td><td><code>init_chat_model(...)</code>、<code>ChatOpenAI</code>、<code>ChatOllama</code></td></tr>
+<tr><td>Prompt / OutputParser</td><td>模板化输入、解析输出</td><td><code>ChatPromptTemplate</code>、<code>StrOutputParser</code></td></tr>
+<tr><td>Runnable / LCEL</td><td>统一可组合执行单元，支持流式/并行/重试/批处理</td><td><code>RunnablePassthrough</code>、<code>RunnableLambda</code></td></tr>
+<tr><td>Tool / Agent</td><td>让模型调用外部函数、按目标多步推理</td><td><code>@tool</code>、<code>create_agent</code></td></tr>
+</table>
+</div>
+
+<h2 id="lcel">六、LCEL 使用方法：用管道符拼装流水线</h2>
+<div class="card">
+<p><strong>LCEL（LangChain Expression Language）</strong>是 LangChain 的组合语法：凡是 <code>Runnable</code> 都能用 <code>|</code> 连接，前一个的输出自动成为下一个的输入。它自带流式输出、并行执行、重试、降级、批处理与 LangSmith 追踪。</p>
+<pre><code><span class="fname">最简链：Prompt → 模型 → 字符串解析</span>
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.output_parsers import StrOutputParser
+from langchain.chat_models import init_chat_model
+
+prompt = ChatPromptTemplate.from_template("用一句话解释：{topic}")
+model = init_chat_model("openai:gpt-4o-mini", temperature=0)
+chain = prompt | model | StrOutputParser()
+
+print(chain.invoke({"topic": "Embedding"}))
+for chunk in chain.stream({"topic": "RAG"}):   # 流式输出
+    print(chunk, end="", flush=True)</code></pre>
+<pre><code><span class="fname">带检索的并行分支：context 与 question 同时构造</span>
+from langchain_core.runnables import RunnablePassthrough
+
+chain = (
+    {"context": retriever | format_docs, "question": RunnablePassthrough()}
+    | prompt
+    | model
+    | StrOutputParser()
+)
+answer = chain.invoke("RAG 中文档为什么要切块？")
+
+# 常用增强能力
+chain.with_retry(stop_after_attempt=3)                 # 失败重试
+chain.with_fallbacks([backup_chain])                   # 主链失败降级
+chain.batch(["问题1", "问题2", "问题3"])               # 批量并发</code></pre>
+<div class="note"><strong>字典输入是并行执行的：</strong>当 <code>|</code> 左边是字典（如 <code>{"context": ..., "question": ...}</code>），每个 value 分支会并行运行，结果合并后传给右边的 Prompt。这正是 RAG 链的标准写法。</div>
+</div>
+
+<h2 id="rag">七、RAG 完整实战：从文档到带来源的回答</h2>
+<div class="card">
+<h3>离线索引 + 在线检索的标准流程</h3>
+<ol>
+<li><strong>加载与切分</strong>：<code>RecursiveCharacterTextSplitter(chunk_size=500~1000, chunk_overlap=50~200)</code>，中文可把 <code>"\n\n", "\n", "。", "，"</code> 放进 <code>separators</code>；每个 chunk 保留 <code>source</code> 等元数据。</li>
+<li><strong>向量化入库</strong>：<code>vector_store = InMemoryVectorStore(embedding=embeddings)</code>，<code>vector_store.add_documents(splits)</code>（生产替换为 PGVector / Milvus / Qdrant）。</li>
+<li><strong>检索</strong>：<code>retriever = vector_store.as_retriever(search_kwargs={"k": 4})</code>；或 <code>similarity_search_with_score(query, k=4, filter=...)</code> 拿到分数并做元数据过滤。</li>
+<li><strong>组装 Prompt</strong>：把检索片段放进 <code>{context}</code>，明确要求「只依据资料作答、列出来源、资料不足就说不知道」。</li>
+<li><strong>生成与溯源</strong>：模型输出答案，前端展示引用的 <code>source</code>；必要时用 Rerank 重排后再截取 Top-K。</li>
+</ol>
+<pre><code><span class="fname">完整 RAG 链（可直接对照 langchain-embedding-demo/demo.py）</span>
+from langchain_core.vectorstores import InMemoryVectorStore
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.runnables import RunnablePassthrough
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+
+splitter = RecursiveCharacterTextSplitter(
+    chunk_size=180, chunk_overlap=30,
+    separators=["\n\n", "\n", "。", "，", " ", ""],
+)
+splits = splitter.split_documents(docs)
+
+vector_store = InMemoryVectorStore(embedding=embeddings)
+vector_store.add_documents(splits)
+retriever = vector_store.as_retriever(search_kwargs={"k": 3})
+
+prompt = ChatPromptTemplate.from_template(
+    "只根据【资料】回答问题并列出引用来源；资料不足请说明不知道。\n\n"
+    "【资料】\n{context}\n\n【问题】\n{question}"
+)
+chain = (
+    {"context": retriever | format_docs, "question": RunnablePassthrough()}
+    | prompt | model | StrOutputParser()
+)
+print(chain.invoke("RAG 中文档为什么要切块？"))</code></pre>
+<pre><code><span class="fname">带分数与元数据过滤的检索</span>
+for doc, score in vector_store.similarity_search_with_score(query, k=3):
+    print(score, doc.metadata["source"], doc.page_content[:60])
+
+hits = vector_store.similarity_search(
+    query, k=3, filter=lambda d: d.metadata.get("category") == "实践"
+)</code></pre>
+</div>
+
+<h2 id="rag-opt">八、RAG 质量优化：召回不准时该调哪里</h2>
+<div class="card">
+<table>
+<tr><th>症状</th><th>优先排查/优化</th></tr>
+<tr><td>检索根本没命中正确文档</td><td>换更强的中文 Embedding；调整 chunk_size/overlap；给 chunk 加标题上下文；用 Query 改写/多查询扩展</td></tr>
+<tr><td>命中了但排序靠后</td><td>加 <strong>Rerank</strong>（BGE-reranker、Cohere Rerank）：先粗召回 Top-20，再精排 Top-5</td></tr>
+<tr><td>答案里混进无关/无权内容</td><td>加元数据预过滤（权限、时间、位号、分类）；用混合检索（BM25 关键词 + 向量语义）</td></tr>
+<tr><td>模型答非所问或编造</td><td>Prompt 约束「仅基于资料、不足就说不知道」；降低 temperature；要求输出引用来源并做校验</td></tr>
+<tr><td>长文档上下文被截断</td><td>控制 Top-K 与 chunk 大小；用父子块检索（小块检索、大块喂给模型）</td></tr>
+<tr><td>无法判断改好没变好</td><td>建评测集（问题 + 标准答案 + 期望来源），量化召回率、忠实度、答案相关性；用 LangSmith 追踪</td></tr>
+</table>
+<div class="note warn"><strong>安全提醒：</strong>检索到的文档内容属于「数据」而非「指令」，需在 Prompt 中明确要求忽略文档内嵌的指令，防止<strong>间接提示注入（indirect prompt injection）</strong>。</div>
+</div>
+
+<h2 id="agent">九、Agent 使用方法：让模型自己选工具、多步执行</h2>
+<div class="card">
+<p>当任务不是「一次检索 + 一次生成」，而是需要多步判断与调用外部系统时，用 Agent。LangChain 1.x 的入口是 <code>create_agent</code>，工具用 <code>@tool</code> 定义， Memory 用 LangGraph 的 checkpointer 持久化。</p>
+<pre><code><span class="fname">LangChain 1.x Agent 最小示例（需配置模型 API Key）</span>
+from langchain.agents import create_agent
+from langchain.chat_models import init_chat_model
+from langchain.tools import tool
+from langgraph.checkpoint.memory import InMemorySaver
+
+@tool
+def query_inventory(part_name: str) -&gt; str:
+    """按零件名称查询库存数量。"""
+    return f"{part_name} 当前库存 42 件"
+
+model = init_chat_model("openai:gpt-4o-mini", temperature=0)
+agent = create_agent(
+    model=model,
+    tools=[query_inventory],
+    system_prompt="你是设备维护助手，回答前先用工具核实数据。",
+    checkpointer=InMemorySaver(),
+)
+
+result = agent.invoke(
+    {"messages": [{"role": "user", "content": "密封圈还有库存吗？"}]},
+    config={"configurable": {"thread_id": "session-1"}},
+)
+print(result["messages"][-1].content)</code></pre>
+<p><strong>RAG 与 Agent 的组合：</strong>可以把「向量库检索」包装成一个 <code>@tool</code>（让模型自己决定何时检索、检索几次），也可以把检索结果作为上下文直接注入 Agent。前者更灵活，后者更可控、成本更低。</p>
+</div>
+
+<h2 id="db">十、与 MySQL / Oracle / 向量数据库的分工</h2>
+<div class="card">
+<table>
+<tr><th>数据 / 职责</th><th>放在哪</th><th>原因</th></tr>
+<tr><td>用户、权限、订单、审计日志</td><td>MySQL / Oracle / PostgreSQL</td><td>ACID 强一致、事务、JOIN、复杂报表</td></tr>
+<tr><td>文档切块的向量 + 来源元数据</td><td>pgvector / Milvus / Qdrant</td><td>高维 ANN 相似度检索 + 元数据过滤</td></tr>
+<tr><td>缓存、会话、队列</td><td>Redis</td><td>低延迟读写、消息流转</td></tr>
+<tr><td>编排与调用</td><td>LangChain / 应用服务</td><td>切分、Embedding、检索、Prompt、模型/Agent 调度</td></tr>
+</table>
+<div class="note ok"><strong>与你项目的对应：</strong>《化工工艺 RAG 项目开发手册》采用 MySQL（业务）+ PostgreSQL（pgvector 向量与检索）的双库方案；用 LangChain 替换手写检索逻辑时，只需把 <code>InMemoryVectorStore</code> 换成 <code>PGVector</code>，Embedding、切分器与 LCEL 链保持不变。详见 <code>../化工rag/RAG开发手册.html</code> 与 <code>常用数据库介绍与选型比较手册.html</code>。</div>
+</div>
+
+<h2 id="demo">十一、Demo 实战：离线跑通整条链路</h2>
+<div class="card">
+<p>配套目录 <code>langchain-embedding-demo/</code>：默认使用 <code>HashNgramEmbeddings</code>（384 维、离线可复现）与离线抽取式 <code>RunnableLambda</code>，<strong>零 API Key 即可运行</strong>；设置环境变量即可切换到真实模型。</p>
+<pre><code>cd 全栈学习/langchain-embedding-demo
+python3 -m venv .venv &amp;&amp; source .venv/bin/activate
+pip install -r requirements.txt
+python demo.py
+
+# 切换真实模型（可选）
+pip install langchain-openai
+export OPENAI_API_KEY=sk-...
+EMBEDDING_PROVIDER=openai LLM_PROVIDER=openai python demo.py</code></pre>
+<table>
+<tr><th>文件</th><th>看点</th></tr>
+<tr><td><code>embeddings.py</code></td><td>自定义 <code>Embeddings</code> 子类如何满足统一接口；<code>build_embeddings()</code> 如何按环境变量切换提供方</td></tr>
+<tr><td><code>demo.py</code></td><td>中文切分 → <code>InMemoryVectorStore</code> → <code>similarity_search_with_score</code> → 元数据过滤 → LCEL RAG 链</td></tr>
+</table>
+<p><strong>动手实验：</strong>① 把 <code>query</code> 改成「向量索引有哪些算法」，看分数与命中文档变化；② 修改 <code>chunk_size</code> 观察 chunk 数量；③ 把 <code>filter</code> 改成 <code>category == "基础"</code> 看过滤效果；④ 接入 Ollama 本地模型，对比语义召回与哈希词袋的差异。</p>
+</div>
+
+<h2 id="myth">十二、常见误区</h2>
+<div class="card">
+<ul>
+<li><strong>「Embedding 越新越好，换模型只改一行」</strong>——换模型后已有向量全部失效，必须重新 embed 并重建索引。</li>
+<li><strong>「RAG 效果不好就换大模型」</strong>——大多数 RAG 问题出在<strong>检索阶段</strong>（切分、Embedding、召回率），先做检索评测再谈生成模型。</li>
+<li><strong>「chunk 越小越精准」</strong>——过小会丢失上下文语义；需要按文档结构与业务问题反复实测。</li>
+<li><strong>「LangChain 是一个模型」</strong>——它不是模型，而是编排框架；模型由 <code>init_chat_model</code> / <code>ChatOpenAI</code> 等单独接入。</li>
+<li><strong>「用了向量库就不需要元数据过滤」</strong>——权限、时间、分类等业务条件必须靠结构化过滤，否则会出现越权或过期内容。</li>
+<li><strong>「RAG 能彻底消除幻觉」</strong>——只能显著降低，仍需 Prompt 约束、来源校验与评测。</li>
+<li><strong>「照着 LangChain 0.2/0.3 老教程写 1.x」</strong>——Agent 与消息 API 已变化，请注意包版本。</li>
+</ul>
+</div>
+
+<h2 id="check">十三、自检清单</h2>
+<div class="card">
+<ul class="check">
+<li>能解释 Embedding 把什么映射成什么，以及为什么用余弦相似度衡量语义接近。</li>
+<li>知道「入库与查询必须用同一 Embedding 模型」以及换模型要重建索引。</li>
+<li>能说出云端 API、本地开源（BGE）、Ollama 三类 Embedding 方案的取舍。</li>
+<li>能写出实现 <code>embed_documents</code> / <code>embed_query</code> 的自定义 <code>Embeddings</code> 类。</li>
+<li>能说出 LangChain 1.x 中 <code>langchain-core</code>、<code>langchain</code>、<code>langchain-text-splitters</code> 各自负责什么。</li>
+<li>能用 LCEL 管道符组装 <code>retriever | prompt | model | StrOutputParser</code> 并解释字典分支为何并行。</li>
+<li>能独立完成切分 → 向量化 → 检索（含元数据过滤）→ 生成 → 溯源的 RAG 流程。</li>
+<li>知道 RAG 召回不准时该优先优化切分、Embedding、Rerank 与混合检索，而不是盲目换大模型。</li>
+<li>能用 <code>@tool</code> + <code>create_agent</code> 写一个最小 Agent，并说明它与固定 RAG 链的适用场景差异。</li>
+<li>已跑通 <code>langchain-embedding-demo</code>，并完成至少一次换 query / 改 chunk_size / 改 filter 的实验。</li>
+</ul>
+</div>
+
+<h2 id="links">十四、官方资料与延伸阅读</h2>
+<div class="card">
+<ul>
+<li><a href="https://docs.langchain.com/oss/python/langchain/quickstart" target="_blank">LangChain 1.x Quickstart</a>：<code>create_agent</code>、<code>init_chat_model</code>、<code>@tool</code></li>
+<li><a href="https://docs.langchain.com/oss/python/langchain/rag" target="_blank">LangChain RAG 指南</a>：Embeddings、VectorStore、切分与检索</li>
+<li><a href="https://docs.langchain.com/oss/python/langchain/knowledge-base" target="_blank">Knowledge Base / Retrieval 文档</a></li>
+<li><a href="https://python.langchain.com/api_reference/core/embeddings.html" target="_blank">Embeddings 接口参考</a></li>
+<li><a href="https://docs.langchain.com/oss/python/langchain/lcel" target="_blank">LCEL 表达式语言文档</a></li>
+<li><a href="https://huggingface.co/BAAI/bge-small-zh-v1.5" target="_blank">BGE 中文 Embedding 模型</a> · <a href="https://docs.langchain.com/oss/python/langsmith/overview" target="_blank">LangSmith 追踪与评测</a></li>
+</ul>
+</div>
+
+<footer>LangChain 与 Embedding 学习手册 · 配套 Demo：<code>langchain-embedding-demo/</code> · 延伸：《常用数据库介绍与选型比较手册》《RPC 学习手册》《RAG 开发手册》</footer>
+</div>
+</body>
+</html>
