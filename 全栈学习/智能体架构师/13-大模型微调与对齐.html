@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>13 · 大模型微调与对齐｜智能体架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">AGENT ARCHITECT · 13</span>
+  <h1>大模型微调与对齐</h1>
+  <p class="lead">什么时候该微调、什么时候 RAG 或提示词就够？SFT、LoRA、QLoRA、P-tuning、DPO、RLHF 各解决什么问题、成本差多少？微调不是「把知识灌进模型」的万能钥匙，而是用数据改变模型的<strong>行为、格式、风格与领域判断</strong>。这一章给出选型决策树、可跑通的 LoRA 最小示例、数据构造与评测对齐方法，以及「微调对齐项目」怎么做出可写进简历的交付物。</p>
+  <div class="pills">
+    <span class="pill pi">前置：11 Transformer 原理 · 12 推理部署 · 06 效果评测</span>
+    <span class="pill pg">产出：能判断是否微调并完成一次 LoRA SFT 与评测</span>
+    <span class="pill pa">关键词：SFT · LoRA / QLoRA · P-tuning · DPO · 数据质量 · 灾难性遗忘</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>把微调当「知识注入」，钱花了效果还倒退</h4>
+  <p>业务方说：「模型不懂我们的工单话术，给它灌 500 条文档微调一下。」结果微调后输出格式确实更稳了，但通用问答变差、领域知识该编还是编；或者拿 50 条数据训了一版，人工看两条觉得不错就上线，一周后线上回归却没人能定位。根因是把微调当成「往模型里塞文档」，既没判断「缺的是知识还是行为」，也没有数据规范、评测基线与回滚方案。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>用决策树判断：提示词、RAG、微调、换模型、蒸馏各自适用边界。</li>
+  <li>说清 SFT、LoRA/QLoRA、P-tuning、DPO/RLHF 的原理差异与显存成本。</li>
+  <li>能准备 instruction / 对话格式数据集，做去重、去敏、切分与质检。</li>
+  <li>能跑通一次 LoRA SFT（transformers + peft + TRL）并加载适配器推理。</li>
+  <li>能用固定评测集对比基线与微调后模型，识别灾难性遗忘与过拟合。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：微调是「岗前培训」，不是「塞一本手册」</h2>
+<div class="model">
+  <p>把模型想成一位聪明的新员工：<strong>提示词</strong>是岗位说明书，<strong>RAG</strong> 是给它开卷考试的资料，<strong>SFT 微调</strong>是拿一批标准示范做岗前培训，教它「遇到这类输入按这个格式、风格、流程来做」，<strong>DPO/RLHF</strong> 是告诉它「这两个回答里哪个更好、更安全」。培训材料（数据）的质量与覆盖决定上限；培训过头，它会「只会这一种题型」——这就是灾难性遗忘与过拟合。</p>
+  <pre>需求进来先问三件事
+
+   ├─ 缺的是「事实 / 最新知识 / 可溯源」？ ──▶ 用 RAG（05），不要微调
+   ├─ 缺的是「格式 / 风格 / 简单流程」？   ──▶ 先提示词 + few-shot + 结构化输出（10）
+   └─ 提示词与 RAG 都不够，且有高质量示范数据？──▶ 微调
+                                                      │
+        数据准备(格式/去重/去敏/切分) ──▶ SFT ──▶ 评测(06) ──▶ 不够好？
+                                           │                      │
+                                      LoRA / QLoRA 省显存      偏好对齐 DPO
+                                           │                      │
+                                           ▼                      ▼
+                                      合并 / 部署(12) ◀──── 回归通过才上线
+
+关键区分：RAG 改「模型看到什么」，微调改「模型习惯怎么做」。</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>RAG vs 微调</h4><p>RAG 管知识新鲜、私有数据与引用溯源；微调管行为、格式、领域语气与判别边界。两者常组合，不是二选一。</p></div>
+  <div class="mini"><h4>LoRA：只训低秩增量</h4><p>冻结原权重，只训练低秩矩阵 A/B（ΔW = BA），可训练参数与显存大幅下降；适配器可插拔、可多任务并存。</p></div>
+  <div class="mini"><h4>QLoRA：量化基座再训</h4><p>基座 4bit 量化后训练 LoRA，消费级显卡也能微调 7B~70B；代价是速度与精度权衡，需评测验证。</p></div>
+  <div class="mini"><h4>DPO：用偏好对做对齐</h4><p>给同一问题的「更好/更差」两个回答，直接优化策略，比 RLHF 简单稳定；需要偏好数据与评测，防过优化。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.0 从零跑通「最小 LoRA SFT + 适配器推理」（逐行跟做 + 显存账）</h3>
+<p>先用一个 0.5B 小模型把「数据 → LoRA 训练 → 保存适配器 → 加载推理」整条链路跑通，确认模板与流程没问题，再换 7B 用 QLoRA 训练。以下按 TRL 0.9+ 的 <code>SFTConfig</code> 写法，版本不同时按官方文档调整参数位置。</p>
+<pre><code># pip install transformers peft datasets accelerate trl bitsandbytes
+import torch
+from datasets import Dataset
+from transformers import AutoModelForCausalLM, AutoTokenizer
+from peft import LoraConfig, get_peft_model
+from trl import SFTTrainer, SFTConfig
+
+MODEL = "Qwen/Qwen2.5-0.5B-Instruct"          # 先小模型跑通，再换 7B
+tok = AutoTokenizer.from_pretrained(MODEL)
+model = AutoModelForCausalLM.from_pretrained(
+    MODEL, torch_dtype=torch.bfloat16, device_map="auto")
+
+rows = [
+    {"messages": [
+        {"role": "user", "content": "工单：快递三天没动，要求退款。分类？"},
+        {"role": "assistant", "content": "{\"category\":\"LOGISTICS\",\"reason\":\"物流停滞\",\"confidence\":0.9}"},
+    ]},
+    # 真实项目至少几百到几千条高质量示范，覆盖典型与边界
+]
+
+def to_text(r):
+    return {"text": tok.apply_chat_template(
+        r["messages"], tokenize=False, add_generation_prompt=False)}
+
+ds = Dataset.from_list(rows).map(to_text)
+
+lora = LoraConfig(r=16, lora_alpha=32, lora_dropout=0.05,
+                  target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],
+                  task_type="CAUSAL_LM")
+model = get_peft_model(model, lora)
+model.print_trainable_parameters()             # 只训练约 0.1%~1% 的参数
+
+args = SFTConfig(output_dir="out/lora", num_train_epochs=3,
+                 per_device_train_batch_size=2, gradient_accumulation_steps=8,
+                 learning_rate=2e-4, logging_steps=10, save_strategy="epoch",
+                 bf16=True, report_to="none")
+trainer = SFTTrainer(model=model, args=args, train_dataset=ds)
+trainer.train()
+trainer.save_model("out/lora/final")</code></pre>
+<pre><code># 加载基座 + 适配器做推理（训练与推理必须用同一个 chat template）
+from peft import PeftModel
+
+base = AutoModelForCausalLM.from_pretrained(
+    MODEL, torch_dtype=torch.bfloat16, device_map="auto")
+model = PeftModel.from_pretrained(base, "out/lora/final")
+prompt = tok.apply_chat_template(
+    [{"role": "user", "content": "工单：收到的杯子碎了，申请退款。分类？"}],
+    tokenize=False, add_generation_prompt=True)
+inputs = tok(prompt, return_tensors="pt").to(model.device)
+out = model.generate(**inputs, max_new_tokens=64, temperature=0)
+print(tok.decode(out[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True))</code></pre>
+<table>
+<tr><th>逐行要点</th><th>为什么 / 怎么验证</th></tr>
+<tr><td><code>MODEL = 0.5B</code> 先跑通</td><td>先用小模型验证数据格式、模板与流程，排错成本低；再换 7B</td></tr>
+<tr><td><code>apply_chat_template</code></td><td>训练文本必须与推理时的对话模板一致，否则模型学不到预期格式</td></tr>
+<tr><td><code>LoraConfig(r=16, lora_alpha=32)</code></td><td><code>r</code> 是低秩维度，<code>alpha</code> 控制增量缩放；改小 <code>r</code> 看可训练参数下降</td></tr>
+<tr><td><code>target_modules</code></td><td>指定注入 LoRA 的线性层（q/k/v/o）；不同模型层名不同，需查看模型结构</td></tr>
+<tr><td><code>gradient_accumulation_steps=8</code></td><td>显存不够时用累积模拟更大 batch；等效 batch = 2 × 8 = 16</td></tr>
+<tr><td><code>num_train_epochs=3</code></td><td>小数据多 epoch 易过拟合；应配合评测集早停，不是固定 3 轮</td></tr>
+<tr><td><code>learning_rate=2e-4</code></td><td>LoRA 常用 1e-4~3e-4；全参微调要小 1~2 个数量级</td></tr>
+<tr><td><code>save_model</code> / <code>PeftModel</code></td><td>保存的只是适配器；部署时可动态加载或合并进基座（见 12 章部署）</td></tr>
+</table>
+<h4>深入一步：全参微调与 LoRA 的显存账</h4>
+<p>7B 全参 BF16 微调：权重约 14 GiB，梯度约 14 GiB，Adam 优化器状态（fp32 的一阶、二阶动量，每个参数 8 字节）约 56 GiB，再加激活、临时缓冲与通信，单张 80GB 卡远远不够，需要多卡 + ZeRO/FSDP 分片。LoRA 冻结基座，只对适配器保存梯度与优化器状态，可训练参数常降到 0.1%~1%；QLoRA 再把基座 4bit 量化，7B 基座权重约 3.5 GiB，24GB 消费级显卡即可训练 7B，但速度更慢、精度需评测。粗算：5000 条样本、7B LoRA 单卡 A100 约数小时，按云 GPU 每小时数元到十几元计，单次实验成本通常在几十到一两百元量级（以实际云价与实测为准）——所以微调真正的成本不是 GPU，而是<strong>数据标注与评测</strong>。</p>
+
+<h3>3.1 数据构造与质量检查：微调项目 80% 的工作</h3>
+<pre><code>import hashlib, json, re
+
+def normalize(s: str) -> str:
+    return re.sub(r"\s+", " ", s.strip())
+
+def dedup(rows):
+    seen, out = set(), []
+    for r in rows:
+        key = hashlib.md5(json.dumps(r, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        if key not in seen:
+            seen.add(key); out.append(r)
+    return out
+
+def check(rows):
+    bad = []
+    for i, r in enumerate(rows):
+        msgs = r["messages"]
+        if msgs[-1]["role"] != "assistant" or not msgs[-1]["content"].strip():
+            bad.append((i, "缺少 assistant 回复"))
+        if len(msgs[-1]["content"]) > 2000:
+            bad.append((i, "回复过长，可能污染格式"))
+        if re.search(r"1[3-9]\d{9}", json.dumps(msgs, ensure_ascii=False)):
+            bad.append((i, "疑似未脱敏手机号"))
+    return bad
+
+# 切分：按「问题类型/来源」分层抽样，训练集与评测集去重后再切，防泄漏
+# 建议 80/10/10：train / dev（调参早停）/ test（只用于最终验收）</code></pre>
+<table>
+<tr><th>数据检查项</th><th>不做的后果</th><th>做法</th></tr>
+<tr><td>格式一致</td><td>模板混用，模型输出格式漂移</td><td>统一对话结构，assistant 回复只含目标答案</td></tr>
+<tr><td>去重与防泄漏</td><td>训练集与评测集重复，指标虚高</td><td>训练前全局哈希去重，再按样本来源切分</td></tr>
+<tr><td>脱敏与授权</td><td>手机号、身份信息进模型，合规风险</td><td>正则/脱敏工具处理，确认数据授权范围</td></tr>
+<tr><td>覆盖长尾与拒答</td><td>只会常见题，边界题乱答</td><td>加入「应说不知道/转人工」的样本与难例</td></tr>
+<tr><td>质量抽检</td><td>错误示范被模型学会</td><td>人工抽检 + 规则检查，问题样本回炉</td></tr>
+</table>
+
+<h3>3.2 方法选型对照与评测：上线前必须过的一关</h3>
+<table>
+<tr><th>方法</th><th>解决什么</th><th>成本 / 条件</th><th>典型场景</th></tr>
+<tr><td>提示词 / few-shot</td><td>格式、简单风格、少量规则</td><td>最低，无需训练</td><td>先试这个，不行再微调</td></tr>
+<tr><td>RAG</td><td>事实知识、最新政策、引用溯源</td><td>中，需检索与知识库工程</td><td>私有文档问答、客服知识</td></tr>
+<tr><td>全参 SFT</td><td>行为、格式、领域风格的深度改变</td><td>高，需多卡与大量数据</td><td>数据充足、效果要求高</td></tr>
+<tr><td>LoRA / QLoRA SFT</td><td>低成本实现 SFT，可插拔</td><td>中低，单卡可跑</td><td>多数企业微调的首选</td></tr>
+<tr><td>P-tuning / Prompt Tuning</td><td>只训练连续提示向量</td><td>低，参数极少</td><td>显存极紧、多任务共享基座；效果需验证</td></tr>
+<tr><td>DPO / 偏好对齐</td><td>更符合偏好的回答、拒答与安全边界</td><td>中，需偏好对数据</td><td>风格与安全对齐，在 SFT 之后做</td></tr>
+<tr><td>RLHF（PPO 等）</td><td>复杂奖励优化</td><td>高，需奖励模型与训练设施</td><td>大规模对齐；一般团队先用 DPO</td></tr>
+</table>
+<pre><code># 评测口径：固定评测集，基座 vs 微调后逐项对比，不凭肉眼看两条
+# 1) 领域任务：字段完全匹配 / 结构化合法率 / 人工或 LLM-as-Judge 打分（见 06）
+# 2) 通用回归：保留一部分通用问答与指令遵循样本，检测灾难性遗忘
+# 3) 安全与拒答：敏感请求是否正确拒答，越权指令是否被带偏
+# 4) 延迟与成本：适配器加载后的显存、TTFT/TPOT 是否可接受
+report = {
+    "base":      {"format_ok": 0.82, "task_acc": 0.71, "general_reg": 0.90, "refusal_ok": 0.95},
+    "lora_v1":   {"format_ok": 0.99, "task_acc": 0.93, "general_reg": 0.88, "refusal_ok": 0.94},
+}
+# 结论：格式与任务显著提升，通用回归下降 2 个百分点——是否可接受由业务阈值决定，
+# 若不可接受则混入通用数据、降学习率/减 epoch 后重训。</code></pre>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：微调后格式很稳，通用问答却变差</h4>
+  <p><span class="stage">现象</span>领域任务准确率涨了，但通用问答、拒答与指令遵循明显退化，用户抱怨「模型变笨了」。</p>
+  <p><span class="stage">原因</span>训练数据单一、全参微调学习率过高或 epoch 过多，导致灾难性遗忘与过拟合。</p>
+  <p><span class="stage">修复</span>数据里混入 5%~20% 通用指令样本；优先 LoRA、小学习率、早停；评测集固定加入通用回归与安全拒答项；对比基线与微调后逐项报告，退化超阈值就回炉。</p>
+</div>
+<div class="debug">
+  <h4>现场二：拿文档微调想「注入知识」，模型还是编</h4>
+  <p><span class="stage">现象</span>把产品文档做成问答对微调，模型对文档里的细节仍答错或编造，文档更新后还要重训。</p>
+  <p><span class="stage">原因</span>参数记忆不可靠、不可溯源、更新成本高；微调擅长学「怎么答」，不擅长保证「答什么事实」。</p>
+  <p><span class="stage">修复</span>知识查询走 RAG（05 章）并要求引用；微调只负责格式、话术与判别边界；组合方案：RAG 提供事实 + LoRA 稳定输出格式与风格；需要更新知识时只更新知识库。</p>
+</div>
+<div class="debug">
+  <h4>现场三：训练 loss 很低，上线效果却很差</h4>
+  <p><span class="stage">现象</span>训练损失一路下降，团队以为效果很好，上线后真实请求错误率高。</p>
+  <p><span class="stage">原因</span>训练集与评测集重复导致泄漏；数据标签噪声；训练用模板与线上推理模板不一致；评测集不代表线上分布。</p>
+  <p><span class="stage">修复</span>训练前全局去重并按来源切分；人工抽检标签；训练与推理共用 chat template；用线上分布样本做 test 集并设回归门禁；先灰度放量，观察线上指标再全量。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">SFT 监督微调</span></td><td>模型不会按你的格式与流程做事</td><td>有高质量示范数据、要改行为</td><td>以为能可靠注入事实知识</td></tr>
+<tr><td><span class="term">LoRA</span></td><td>全参微调显存与成本扛不住</td><td>绝大多数企业微调</td><td>以为 LoRA 一定不损失效果；需评测与调秩</td></tr>
+<tr><td><span class="term">QLoRA</span></td><td>消费级显卡训不了 7B+</td><td>显存受限的微调实验</td><td>以为量化无损；速度与精度要验证</td></tr>
+<tr><td><span class="term">P-tuning / Prompt Tuning</span></td><td>多任务共享基座时适配成本高</td><td>显存极紧、任务多</td><td>以为一定比 LoRA 好；效果对模型敏感</td></tr>
+<tr><td><span class="term">DPO / 偏好对齐</span></td><td>回答风格与安全边界不受控</td><td>SFT 之后的偏好与拒答优化</td><td>以为有偏好数据就能替代评测与护栏</td></tr>
+<tr><td><span class="term">RLHF / PPO</span></td><td>无法做复杂奖励优化</td><td>大规模对齐、有奖励模型与设施</td><td>以为小团队必须先上 RLHF</td></tr>
+<tr><td><span class="term">灾难性遗忘</span></td><td>微调后通用能力退化却没人发现</td><td>所有微调项目都要防</td><td>只看领域指标，不做通用回归</td></tr>
+<tr><td><span class="term">蒸馏</span></td><td>大模型能力无法低成本落到小模型</td><td>要降本降延迟、有教师模型与数据</td><td>以为蒸馏能突破教师能力上限</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：微调是数据与评测工程，不是炼丹</h2>
+<ul>
+  <li><strong>先问缺知识还是缺行为</strong>：知识走 RAG，行为走微调；能用提示词与结构化输出解决就不训练。</li>
+  <li><strong>数据是核心资产也是合规风险</strong>：格式统一、去重防泄漏、脱敏与授权、覆盖长尾与拒答；数据质量决定上限。</li>
+  <li><strong>评测先行</strong>：训练前就固定评测集与基线，包含领域任务、通用回归、安全拒答；没有评测的微调不上线。</li>
+  <li><strong>默认 LoRA，全参慎用</strong>：小学习率、早停、混通用数据；适配器与基座、数据版本、评测报告一起版本化，可回滚。</li>
+  <li><strong>交付物完整</strong>：一个可写进简历的「微调对齐项目」应包含数据规范与质检报告、训练脚本与配置、基座对比评测、上线部署与回滚方案，以及 DPO 偏好对齐的迭代记录。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜选型判断</strong><p>以下四个需求分别该用什么手段？A 公司报销政策每周更新，客服要准确回答；B 工单分类输出 JSON 字段总是不稳定；C 客服回复语气不像公司话术；D 模型经常给出不安全的操作建议，需要更保守。</p></div>
+<div class="answer"><strong>参考答案：</strong>A 用 RAG + 引用溯源，知识库随政策更新，不重训模型；B 先用结构化输出与 JSON Schema 约束（10 章），仍不稳定且有大量标注数据再上 LoRA SFT 固定格式；C 用 LoRA SFT 学习话术与风格，配合少量 few-shot；D 用偏好对齐（DPO，准备安全/不安全回答对）+ 输出护栏与服务端规则，不能只靠微调。</div>
+<div class="exercise"><strong>题 2｜显存账</strong><p>7B 模型做全参 BF16 微调，单卡 80GB 为什么不够？LoRA 与 QLoRA 分别省在哪里？</p></div>
+<div class="answer"><strong>参考答案：</strong>全参训练除权重 14 GiB 外，还要梯度约 14 GiB、Adam 优化器状态（fp32 一阶二阶动量约 8 字节/参数）约 56 GiB，再加激活与临时缓冲，总量远超 80GB，需要多卡 + ZeRO/FSDP。LoRA 冻结基座，只对低秩适配器保存梯度与优化器状态，可训练参数降到 0.1%~1%，显存主要花在基座权重与激活上；QLoRA 再把基座 4bit 量化（7B 约 3.5 GiB），进一步降到消费级显卡可承受，但速度更慢、精度需评测。</div>
+<div class="exercise"><strong>题 3｜评测设计</strong><p>如何证明微调后的模型既提升了领域任务，又没有把通用能力训坏？请给出评测方案。</p></div>
+<div class="answer"><strong>参考答案：</strong>训练前固定评测集并切出独立 test：① 领域任务（格式合法率、字段准确率、LLM-as-Judge 或人工评分）；② 通用回归（通用问答与指令遵循样本，对比基座）；③ 安全拒答（敏感请求拒答率、注入样本不被带偏）；④ 延迟与成本（适配器加载后 TTFT/TPOT、显存）。训练集与评测集先全局去重防泄漏，指标与基线逐项对比并设阈值门禁，通过后灰度上线、线上采样复核。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>什么情况下应该用 RAG 而不是微调？两者如何组合？</li>
+  <li>SFT、LoRA、QLoRA、P-tuning 各自的参数与显存开销差在哪？</li>
+  <li>全参微调 7B 为什么单卡 80GB 不够？LoRA 省掉了什么？</li>
+  <li>灾难性遗忘怎么发现、怎么缓解？</li>
+  <li>一个可交付的「微调对齐项目」应包含哪些材料？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>模型行为调好了，下一步管好它看到的上下文与运行环境：<a href="./14-Context-Engineering上下文工程.html">14 Context Engineering 与上下文工程</a>；评测方法回看 <a href="./06-智能体效果评测与回归.html">06 智能体效果评测与回归</a>；知识库回看 <a href="./05-RAG知识库与检索工程.html">05 RAG 知识库与检索工程</a>；部署回看 <a href="./12-vLLM与SGLang推理部署.html">12 vLLM 与 SGLang 推理部署</a>。也可回 <a href="./00-智能体架构师技能地图.html">技能地图</a>。</p>
+
+<footer>智能体架构师学习手册 · 13/20 · 大模型微调与对齐</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>17 · 多框架生态与 Agent Skills｜智能体架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">AGENT ARCHITECT · 17</span>
+  <h1>多框架生态与 Agent Skills</h1>
+  <p class="lead">LangGraph 不是唯一答案。DeepAgents 的规划—子代理模式、AgentScope 的多智能体消息机制、Agent Skills 的「按需加载能力包」、以及把循环/沙箱/可观测托管出去的 Managed Agent，各自解决不同问题。选型不是比谁更火，而是看<strong>任务形态、团队栈、可控性与迁移成本</strong>。这一章给出四类框架的定位对比、最小可运行示例与「什么场景不该换框架」的判断标准。</p>
+  <div class="pills">
+    <span class="pill pi">前置：01 / 02 LangGraph · 08 MCP · 09 平台架构</span>
+    <span class="pill pg">产出：能做框架选型并实现一个可被按需加载的 Agent Skill</span>
+    <span class="pill pa">关键词：DeepAgents · AgentScope · Agent Skills · Managed Agent · 按需加载</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>在框架对比上吵了两周，业务一点没推进</h4>
+  <p>团队用 LangGraph 搭好了客服 Agent，现在业务要「做深度研究报告」「多角色辩论」「让运营自己配技能包」。有人提议全迁 DeepAgents，有人说 AgentScope 更好，还有人想直接买 Managed Agent。没人说得清各自边界与迁移成本，结果在框架对比上吵了两周。根因是把「框架」当成信仰选择，而不是按任务形态、可控性、团队栈与成本做工程决策。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>说清 LangGraph、DeepAgents、AgentScope 的定位与适用任务形态。</li>
+  <li>理解 Agent Skills 的组织方式（说明 + 脚本 + 资源，按需加载）与 MCP 的区别。</li>
+  <li>能写出一个最小 Skill 并在 Agent 中按需触发、按需加载。</li>
+  <li>理解 Managed Agent 托管什么、不托管什么，能评估锁定与合规风险。</li>
+  <li>能做框架选型决策：任务形态、团队栈、生态、可控性、迁移成本。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：框架是不同形态的流水线，Skills 是按需取用的工具箱</h2>
+<div class="model">
+  <p>把框架想成<strong>不同形态的流水线</strong>：<strong>LangGraph</strong> 是「显式流程图」——节点、边、状态由你画，可控可恢复；<strong>DeepAgents</strong> 是「带项目经理的规划团队」——主代理做计划、派子代理并行干活、最后汇总；<strong>AgentScope</strong> 是「消息驱动的多角色剧组」——演员（Agent）通过消息交互，支持分布式协作。<strong>Agent Skills</strong> 是「按需取用的工具箱/操作手册」——平时只放目录，用到才加载详细说明与脚本；<strong>Managed Agent</strong> 是「外包托管的后厨」——运行时、沙箱、记忆、监控由平台负责。</p>
+  <pre>任务形态决定框架形态
+
+确定性流程 / 强可控 / 需断点恢复 ──▶ LangGraph（图 + 状态 + Checkpointer）
+研究 / 长任务 / 多子任务并行    ──▶ DeepAgents（规划 → 子代理 → 汇总）
+多角色协作 / 对话式多智能体      ──▶ AgentScope（消息 + 角色 + 分布式）
+需要给 Agent 动态加能力包       ──▶ Agent Skills（目录按需加载：说明 + 脚本 + 资源）
+不想自建运行时 / 要快上线       ──▶ Managed Agent（托管循环 / 沙箱 / 记忆 / 可观测）
+
+它们不是互斥的：
+  LangGraph 编排主干 + Skills 挂能力 + MCP 接工具 + 12/15 的推理与沙箱底座
+  MCP 管「工具怎么接」，Skills 管「能力包怎么组织与按需加载」，两者互补。</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>LangGraph：显式可控</h4><p>状态图、条件边、Checkpointer 断点恢复、人工确认；适合流程清楚、要审计与恢复的生产主干。</p></div>
+  <div class="mini"><h4>DeepAgents：规划与委派</h4><p>主代理做计划、子代理并行执行、汇总结果；适合开放式研究与长任务拆解，轨迹长、成本与可控性要评估。</p></div>
+  <div class="mini"><h4>AgentScope：消息与多角色</h4><p>面向多智能体消息传递与角色协作，支持分布式；适合对话式多 Agent，生态与版本变化需评估。</p></div>
+  <div class="mini"><h4>Skills 与 Managed Agent</h4><p>Skills 把能力包化、按需加载省上下文；Managed Agent 托管运行时，快上线但要看数据边界与锁定。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.0 从零跑通「最小 Agent Skill：SKILL.md + 目录按需加载」（纯标准库可运行）</h3>
+<p>先建一个技能目录，再写一个加载器：启动时只读取每个技能的「名称 + 描述」作为目录放进 system，模型决定用哪个技能后才加载完整说明。这样几十个技能也不会把上下文撑爆。</p>
+<pre><code># 目录结构
+skills/
+  order-refund/
+    SKILL.md
+    scripts/calc_refund.py</code></pre>
+<pre><code>&lt;!-- skills/order-refund/SKILL.md --&gt;
+---
+name: order-refund
+description: 处理订单退款咨询：核对订单状态、计算可退金额、给出话术。当用户提到退款、退货、退钱时使用。
+---
+
+# 退款处理技能
+
+## 步骤
+1. 调用 scripts/calc_refund.py 计算可退金额（参数：order_id、paid_amount、used_coupon）
+2. 只依据工具返回结果回答；金额不确定时转人工
+
+## 约束
+- 不承诺到账时间
+- 超过 500 元退款需要人工确认（见 15 章人工审批）</code></pre>
+<pre><code># skill_loader.py —— 纯标准库，直接运行：python3 skill_loader.py
+import os, re
+
+def parse_skill_md(path: str) -> dict:
+    text = open(path, encoding="utf-8").read()
+    m = re.match(r"^---\n(.*?)\n---\n(.*)$", text, re.S)
+    meta = dict(line.split(": ", 1) for line in m.group(1).splitlines() if ": " in line)
+    return {"name": meta["name"], "description": meta["description"],
+            "body": m.group(2).strip()}
+
+class SkillRegistry:
+    def __init__(self, root="skills"):
+        self.root = root
+        self.skills = {}
+        for d in os.listdir(root):
+            p = os.path.join(root, d, "SKILL.md")
+            if os.path.isfile(p):
+                self.skills[d] = parse_skill_md(p)
+
+    def catalog(self) -> str:
+        # 只把「名称 + 描述」放进 system，节省上下文
+        return "\n".join(f"- {k}: {v['description']}"
+                         for k, v in self.skills.items())
+
+    def load(self, name: str) -> str:
+        s = self.skills[name]
+        return f"# {s['name']}\n{s['body']}"     # 用到时才加载完整说明
+
+reg = SkillRegistry("skills")
+print("== 技能目录（常驻上下文）==")
+print(reg.catalog())
+print("== 按需加载 ==")
+print(reg.load("order-refund")[:200])</code></pre>
+<table>
+<tr><th>逐行要点</th><th>为什么 / 怎么验证</th></tr>
+<tr><td>frontmatter 的 <code>description</code></td><td>模型靠它判断「什么时候用这个技能」，要写清触发词与边界；写含糊就会漏触发或误触发</td></tr>
+<tr><td><code>catalog()</code> 只放摘要</td><td>常驻上下文只花名称与描述的钱；把 40 个技能全文塞进去会挤爆预算（见 14）</td></tr>
+<tr><td><code>load()</code> 用到才读全文</td><td>按需加载：一次请求最多加载 1~2 个技能说明</td></tr>
+<tr><td>脚本执行</td><td>SKILL.md 里引用的脚本必须走 15 章的沙箱与权限裁决，不能直接信任</td></tr>
+<tr><td>目录结构约定</td><td>一个技能一个目录，说明与脚本放一起，便于版本化、评审与分发</td></tr>
+</table>
+<h4>深入一步：按需加载省了多少上下文</h4>
+<p>假设有 40 个技能，每个完整说明约 600 tokens。若全文常驻 system，就是 40 × 600 = <strong>24,000 tokens</strong>，大多数 8K/16K 窗口直接爆掉；改成目录只放「名称 + 描述」约 40 × 30 = <strong>1,200 tokens</strong>，命中后只加载 1 个技能约 600 tokens，合计约 <strong>1,800 tokens</strong>，省下 90% 以上上下文，且模型选择时不被无关技能干扰。这和 14 章「工具定义按需加载」是同一原理：<strong>上下文里只放当前决策需要的元信息，细节按需取。</strong></p>
+
+<h3>3.0.1 从本地技能目录到平台资产：上传、校验与版本（对应实战项目 02）</h3>
+<p>本地开发时技能就是一个目录；一旦放到「用户可上传」的智能体中台，<code>SKILL.md</code> 与脚本就变成了<strong>不可信输入</strong>。平台侧接收技能包至少要过四道关：清单校验、安全解包、版本化存储、运行时锁定。</p>
+<pre><code># 平台侧：上传不是「解压到磁盘」，而是「校验后读入内存 / 对象存储」
+def accept_skill(manifest: dict, zip_bytes: bytes) -&gt; dict:
+    name = manifest["name"]          # 小写字母/数字/连字符，2~40 位
+    desc = manifest["description"]   # 至少 8 个字符，且含触发条件（当/如果/when）
+    files = safe_extract_zip(zip_bytes)   # 拒绝 ../、绝对路径、符号链接、坏后缀、超量与超大
+    if not any(f == "SKILL.md" for f, _ in files):
+        raise ValueError("技能包根目录必须包含 SKILL.md")
+    return {"name": name, "description": desc, "files": [f for f, _ in files],
+            "sha256": hashlib.sha256(zip_bytes).hexdigest()[:12], "status": "ready"}</code></pre>
+<table>
+  <tr><th>校验点</th><th>拦截什么</th><th>为什么不能省</th></tr>
+  <tr><td>name 格式 + description 含触发词</td><td>命名冲突、模型不知道何时加载</td><td>description 是技能路由依据，含糊会漏触发/误触发</td></tr>
+  <tr><td>路径穿越与绝对路径（<code>../</code>、<code>/etc/...</code>）</td><td>覆盖服务器任意文件</td><td>zip 条目名可被构造，<code>extractall()</code> 会照写</td></tr>
+  <tr><td>符号链接条目</td><td>通过链接读到 <code>/etc/passwd</code> 等文件</td><td>检查 <code>external_attr</code> 的 <code>S_ISLNK</code> 位</td></tr>
+  <tr><td>扩展名白名单 + 文件数/总大小上限</td><td>上传可执行脚本、zip 炸弹</td><td>只允许 <code>.md/.py/.json/.txt/.yaml/.yml</code>，限制条目数与总字节</td></tr>
+  <tr><td>压缩包 sha256 + 不可变版本快照</td><td>技能内容被静默替换、无法回滚</td><td>运行时按指纹锁定版本；平台发布只追加不覆盖</td></tr>
+  <tr><td>租户复合键 <code>(tenant, name)</code></td><td>租户 B 引用或覆盖租户 A 的技能</td><td>引用、读取、回滚都必须带租户校验</td></tr>
+</table>
+<div class="note ok"><strong>动手验证：</strong>完整可运行实现与测试（路径穿越、符号链接、坏后缀、跨租户用例）见 <a href="../实战/02-智能体中台管理平台.html">项目 02 智能体中台管理平台</a> 与 <code>实战/project/agent-hub/</code>；技能脚本真正执行时的沙箱与权限裁决见 <a href="./15-Harness工程与Sandbox沙箱.html">15 Harness 与 Sandbox</a>。</div>
+
+<h3>3.1 三个框架的定位对照与最小调用形态</h3>
+<pre><code># DeepAgents（langchain 生态）：主代理规划 + 子代理委派（示意，API 以官方文档为准）
+from deepagents import create_deep_agent
+
+agent = create_deep_agent(
+    tools=[search_docs, run_python],
+    system_prompt="你是研究助理：先列计划，再分派子任务并行调研，最后汇总并给出引用。",
+)
+result = agent.invoke({"messages": [{"role": "user", "content": "调研 RAG 重排方案并做对比"}]})</code></pre>
+<pre><code># AgentScope：多智能体消息与角色协作（示意，API 以官方文档为准）
+from agentscope.agent import ReActAgent
+from agentscope.model import DashScopeChatModel
+from agentscope.message import Msg
+
+agent = ReActAgent(
+    name="Researcher",
+    sys_prompt="你负责检索资料并给出带引用的结论。",
+    model=DashScopeChatModel(model_name="qwen-max", api_key=os.environ["DASHSCOPE_API_KEY"]),
+    toolkit=toolkit,
+)
+reply = await agent(Msg("user", "对比 RAG 重排方案", "user"))</code></pre>
+<table>
+<tr><th>维度</th><th>LangGraph</th><th>DeepAgents</th><th>AgentScope</th></tr>
+<tr><td>核心抽象</td><td>图 / 节点 / 边 / 状态</td><td>规划 + 子代理 + 工具与文件</td><td>消息 / 角色 / 多智能体</td></tr>
+<tr><td>适合任务</td><td>流程确定、要恢复与人工确认、强审计</td><td>开放式研究、长任务拆解、并行子任务</td><td>多角色对话协作、分布式多 Agent</td></tr>
+<tr><td>可控性</td><td>高：每步可见、可恢复</td><td>中：规划由模型决定，轨迹长</td><td>中：消息流可追踪，依赖框架调度</td></tr>
+<tr><td>学习与调试</td><td>需设计图与状态；调试清晰</td><td>上手快；需 trace 与步数/预算限制</td><td>需理解消息机制与分布式部署</td></tr>
+<tr><td>主要风险</td><td>图设计过度复杂</td><td>成本与循环难控、结果不稳定</td><td>生态/版本变化、运维复杂度</td></tr>
+</table>
+
+<h3>3.2 Managed Agent：托管什么、不托管什么，怎么评估</h3>
+<table>
+<tr><th>托管给平台</th><th>必须留在自己手里</th></tr>
+<tr><td>Agent 循环、模型接入与路由、沙箱执行、记忆存储、可观测与扩缩容</td><td>工具与业务权限、租户与数据边界、评测集与质量门禁、审计与合规、SLA 与退出迁移方案</td></tr>
+</table>
+<table>
+<tr><th>评估项</th><th>要问的问题</th><th>不合格的信号</th></tr>
+<tr><td>数据边界</td><td>数据存哪、是否出境、能否脱敏、日志保留多久</td><td>说不清存储地域与删除机制</td></tr>
+<tr><td>合规</td><td>能否满足等保/行业审计要求，是否支持私有化</td><td>只有公有云 SaaS 版本</td></tr>
+<tr><td>锁定与迁移</td><td>trace、配置、记忆、评测数据能否导出；业务逻辑是否被平台 DSL 绑死</td><td>导出格式不可读，迁移需重写</td></tr>
+<tr><td>成本与弹性</td><td>单价、峰谷计费、并发限额、超额策略</td><td>账单不可按租户/功能归因</td></tr>
+<tr><td>SLA 与可观测</td><td>可用性承诺、延迟指标、故障通知、trace 能否对接自有监控</td><td>只有平台内看板，无法接入告警</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：追新框架全量迁移，成本翻倍、上线延期</h4>
+  <p><span class="stage">现象</span>把稳定的 LangGraph 客服流程整体迁到 DeepAgents，结果子代理轨迹长、成本翻倍、问题难复现，上线延期一个月。</p>
+  <p><span class="stage">原因</span>任务形态本不需要开放式规划；忽略迁移成本、可控性与团队熟悉度；没有试点与评测对比。</p>
+  <p><span class="stage">修复</span>按任务形态选型：主干保留显式图，只在开放式子任务（如深度调研）引入规划/子代理；先做小范围试点，用同一评测集对比质量、成本、延迟与可观测性，再决定是否扩大。</p>
+</div>
+<div class="debug">
+  <h4>现场二：40 个技能全文塞进 system，上下文爆了还选错技能</h4>
+  <p><span class="stage">现象</span>技能越加越多，system 涨到几万 token，成本飙升、超窗截断，模型经常选错技能或不触发。</p>
+  <p><span class="stage">原因</span>没有按需加载；description 写得含糊、触发词重叠；没有技能选择评测。</p>
+  <p><span class="stage">修复</span>目录只放名称 + 描述；description 写清触发场景与边界、避免重叠；命中后才加载全文；对技能选择建评测集（该触发/不该触发）；监控技能 token 占比与误触发率；脚本执行走沙箱。</p>
+</div>
+<div class="debug">
+  <h4>现场三：Managed Agent 快上线，客户要私有化交付不了</h4>
+  <p><span class="stage">现象</span>用托管平台两周上线，签大客户时对方要求数据不出境/私有化部署与审计对接，平台不支持，只能推倒重来。</p>
+  <p><span class="stage">原因</span>选型时只看开发速度，没评估数据驻留、合规、锁定与退出方案。</p>
+  <p><span class="stage">修复</span>把合规与迁移评估前置：优先把工具层、评测集、提示词与业务逻辑保持可迁移，不写死在平台 DSL；敏感数据脱敏或选私有化版本；合同里约定数据导出与退出协助；关键路径保留自建备选。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">DeepAgents</span></td><td>开放式长任务缺少规划与子任务拆解</td><td>研究、多步调研、并行子任务</td><td>以为能替代所有显式流程编排</td></tr>
+<tr><td><span class="term">AgentScope</span></td><td>多角色对话协作缺少消息与角色抽象</td><td>多智能体对话、分布式协作</td><td>以为多 Agent 一定比单 Agent 效果好</td></tr>
+<tr><td><span class="term">Agent Skills</span></td><td>能力散落提示词里，越加越乱、上下文爆掉</td><td>需要按需给 Agent 扩展能力包</td><td>以为 Skills 就是 MCP 的替代品</td></tr>
+<tr><td><span class="term">SKILL.md</span></td><td>技能说明与脚本没有统一组织，难以版本化</td><td>每个技能目录的入口说明</td><td>description 写得太泛，导致误触发</td></tr>
+<tr><td><span class="term">按需加载</span></td><td>所有说明与工具常驻上下文，成本高且干扰选择</td><td>技能/工具数量多时</td><td>以为加载越全模型越聪明</td></tr>
+<tr><td><span class="term">子代理委派</span></td><td>主代理被中间过程淹没，长任务失控</td><td>可并行的独立子任务</td><td>不设步数与预算上限</td></tr>
+<tr><td><span class="term">Managed Agent</span></td><td>重复造运行时，上线慢</td><td>快速上线、团队缺基础设施</td><td>以为托管就不用管数据与合规</td></tr>
+<tr><td><span class="term">供应商锁定</span></td><td>想迁走时发现配置与数据拿不出来</td><td>选型与合同阶段</td><td>上线后才评估迁移成本</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：框架服务于任务形态，不是反过来</h2>
+<ul>
+  <li><strong>先定任务形态再选框架</strong>：流程确定要可控选显式图；开放研究用规划与子代理；多角色对话看消息框架；不要用「最火」当理由。</li>
+  <li><strong>主干可控、局部自治</strong>：生产主干用 LangGraph + Checkpointer + 人工确认，开放式子任务在子图或子代理里自治，并用步数与预算封顶。</li>
+  <li><strong>能力包化</strong>：Skills 管能力包的组织与按需加载，MCP 管工具协议与集成，两者互补；description 与触发评测同等重要。</li>
+  <li><strong>托管先过五关</strong>：数据边界、合规、锁定与迁移、成本弹性、SLA 与可观测；工具层与评测集保持可迁移。</li>
+  <li><strong>反模式</strong>：为追新全量迁移；所有技能全文常驻；不评估就买托管；把业务逻辑写死在平台 DSL；忽略迁移成本。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜框架选型</strong><p>公司要做两个功能：① 报销审批 Agent，流程固定、需要人工审批与断点恢复；② 开放式竞品调研，需要拆解子任务并汇总带引用的报告。分别选什么？如何组合？</p></div>
+<div class="answer"><strong>参考答案：</strong>① 报销审批用 LangGraph：显式状态图 + Checkpointer 断点恢复 + interrupt 人工审批（见 01、02），流程可控可审计；② 竞品调研可在子图里用 DeepAgents 或 LangGraph 子代理模式做规划与并行调研，强制步数、超时与 token 预算上限，并要求带引用的结构化结论；工具接入统一走 MCP（08）；可复用的能力包（如报告模板、检索流程）做成 Skills；先小范围试点，用同一评测集对比质量、成本与延迟。</div>
+<div class="exercise"><strong>题 2｜写一个 Skill</strong><p>为一个「发票验真」能力写 SKILL.md 的 frontmatter 与步骤要点（含触发条件、工具调用、失败处理与约束）。</p></div>
+<div class="answer"><strong>参考答案：</strong>frontmatter：<code>name: invoice-verify</code>；<code>description: 核验发票真伪与重复报销。当用户上传发票或询问发票是否有效、是否重复时使用。</code>正文步骤：① 调用验真工具（参数：发票代码、号码、金额、日期），工具调用走服务端权限与沙箱；② 校验返回结构，失败或超时按 15 章错误分类处理（超时转人工、参数错误有限修正）；③ 只依据工具结果输出结论与依据，不承诺财务入账；④ 约束：敏感信息脱敏、不展示完整税号、重复报销命中时提示转人工；⑤ 脚本与工具 schema 放同一技能目录并版本化。</div>
+<div class="exercise"><strong>题 3｜Managed Agent 评估清单</strong><p>准备采购一个托管 Agent 平台，请列出至少 6 个必须确认的问题。</p></div>
+<div class="answer"><strong>参考答案：</strong>① 数据存储地域与是否出境、日志保留与删除机制；② 是否支持私有化或专有云，能否满足等保与行业审计；③ trace、配置、记忆、评测数据能否导出，迁移需不需要重写业务逻辑；④ 模型与工具是否锁定，能否接自有模型与内部 MCP 工具；⑤ 单价、峰谷计费、并发限额与超额策略，账单能否按租户/功能归因；⑥ SLA、故障通知、延迟指标与可观测能否接入自有监控；⑦ 退出条款与数据迁移协助。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>LangGraph、DeepAgents、AgentScope 各适合什么任务形态？各自的主要风险是什么？</li>
+  <li>Agent Skills 与 MCP 的区别是什么？为什么两者互补？</li>
+  <li>按需加载如何节省上下文？description 写不好会怎样？</li>
+  <li>Managed Agent 托管什么、不托管什么？选型要评估哪些维度？</li>
+  <li>为什么不应该为了追新框架全量迁移？如何做小范围验证？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>框架与能力包选好后，把开发流程本身工程化：<a href="./18-SDD规范驱动编程与AI编码工具.html">18 SDD 规范驱动编程与 AI 编码工具</a> 讲规范驱动、Codex / Claude Code 工作流与质量门禁；<a href="./19-RAG问题改写与多路召回.html">19 RAG 问题改写与多路召回</a> 深化检索；<a href="./08-MCP与工具服务集成.html">08 MCP 与工具服务集成</a> 回看工具协议；<a href="./09-智能体平台架构与质量保障.html">09 智能体平台架构与质量保障</a> 回看平台化。也可回 <a href="./00-智能体架构师技能地图.html">技能地图</a>。</p>
+
+<footer>智能体架构师学习手册 · 17/20 · 多框架生态与 Agent Skills</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>18 · SDD 规范驱动编程与 AI 编码工具｜智能体架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">AGENT ARCHITECT · 18</span>
+  <h1>SDD 规范驱动编程与 AI 编码工具</h1>
+  <p class="lead">Vibe coding 能让你快速「跑起来」，但也会让代码变成没人敢改的黑箱：需求在聊天里、改动无评审、测试靠手点、AI 生成的东西没人能验证。<strong>SDD（Spec-Driven Development，规范驱动开发）</strong>把「先写清要什么、验收怎么判」放在编码之前，让 Codex、Claude Code 等 AI 编码工具在规范、任务清单与测试的约束下工作。这一章给出 SDD 的工件与流程、AI 编码工具的实操工作流，以及如何给 AI 生成代码设质量门禁。</p>
+  <div class="pills">
+    <span class="pill pi">前置：02 Git 工程化与自动化测试 · 09 平台质量保障 · 06 效果评测</span>
+    <span class="pill pg">产出：能用 SDD 流程驱动 AI 编码工具并设置质量门禁</span>
+    <span class="pill pa">关键词：SDD · Spec · 验收标准 · 任务清单 · Codex · Claude Code · 质量门禁</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>两周做完很惊艳，三周后没人敢改</h4>
+  <p>团队用 AI 编码工具两周做完一个功能，演示效果很好；三周后要改一个字段，没人说得清会影响哪里；AI 生成的代码没有测试、错误处理缺失、还悄悄改了范围外的文件；PR 越来越大，评审只剩一句「能跑就行」。问题不是 AI 写代码不行，而是没有规范与门禁——把 AI 当「许愿池」，而不是「按规格施工的承包方」。Vibe coding 适合探索，但交付必须回到 SDD。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>说清 Vibe coding 与 SDD 的边界：探索阶段可以 vibe，进入交付必须规范与验收。</li>
+  <li>写出可执行的 Spec：背景/目标/非目标、接口契约、可测的验收标准、约束与风险。</li>
+  <li>把 Spec 拆成可验证的任务清单，每项绑定测试或验收方式。</li>
+  <li>熟练使用 Codex / Claude Code 类工具的工作流：计划 → 小步修改 → 测试 → 自审 → 提交。</li>
+  <li>为 AI 生成代码设质量门禁：测试、静态检查、评审清单、最小 diff、回滚。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：SDD 是「先画施工图再让施工队干活」</h2>
+<div class="model">
+  <p>把开发想成盖房子：<strong>Spec</strong> 是施工图与验收标准，<strong>任务清单</strong>是工序表，<strong>测试</strong>是监理，<strong>AI 编码工具</strong>是效率极高的施工队——施工队再快，没有图纸与监理也会盖歪。<strong>Vibe coding</strong> 适合「先搭个样板间看看感觉」，但交付给用户的房子必须按图施工、按标准验收。SDD 不是写冗长文档，而是把「要什么、不要什么、怎么算完成」变成人和 AI 都能对照检查的短文本。</p>
+  <pre>SDD 流程（每个功能 / 每个迭代）
+
+需求 / 问题
+  │
+  ▼
+① Spec 规格：目标 / 非目标 + 接口契约 + 验收标准(可测) + 约束与风险
+  │          └─ 人评审通过（spec review）才进入下一步
+  ▼
+② Plan / Tasks：拆成小任务，写清改哪些文件、怎么验证、依赖顺序
+  │
+  ▼
+③ 实现：AI 编码工具按任务小步修改（一次一个任务，小 diff）
+  │          ├─ 每步跑测试 / 静态检查
+  │          └─ 失败就修，不扩大改动范围
+  ▼
+④ 验证：自动化测试 + 人工评审清单 + 验收标准逐条对照
+  │
+  ▼
+⑤ 提交 / 合并：可回滚、变更说明、文档同步；缺陷回流到 Spec 与测试</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>Spec 先行</h4><p>把「要什么、不要什么、怎么算完成」写下来并评审；AI 工具与人都按它对齐，不靠聊天记忆。</p></div>
+  <div class="mini"><h4>验收标准可测</h4><p>每条验收标准对应一个测试或明确的人工检查；不写「体验流畅」这种无法判定的句子。</p></div>
+  <div class="mini"><h4>小步 + 小 diff</h4><p>一次只做一个任务，diff 小到人能读懂；大重构先拆任务、加开关、分多次提交。</p></div>
+  <div class="mini"><h4>门禁不放水</h4><p>测试、lint、类型检查、评审清单是硬门禁；AI 生成的代码不享受豁免，人要对合并结果负责。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.0 从零跑通「Spec → 测试 → 实现 → 验收」的最小闭环</h3>
+<p>选一个小而完整的接口需求：订单列表支持租户过滤与分页。先写 Spec（验收标准可测），再把验收标准翻译成 pytest 用例，最后实现到全绿。这个顺序就是 SDD 的核心：<strong>测试是验收标准的可执行版本</strong>。</p>
+<pre><code>&lt;!-- specs/orders-tenant-pagination.md --&gt;
+# Spec: 订单查询接口支持租户过滤与分页
+
+## 背景与目标
+客服后台订单列表数据量增长后变慢，且必须确保只返回当前租户数据。
+
+## 非目标
+- 不改订单表结构；不引入新的搜索中间件
+
+## 接口契约
+GET /api/orders?page=1&amp;size=20
+Header: Authorization: Bearer token-&lt;tenant&gt;
+200: {"items":[{"id","status"}],"page":int,"size":int,"total":int}
+401: 未认证；403: 访问其他租户；422: 参数非法
+
+## 验收标准（可测）
+- AC1 给定租户 t1 有 25 条订单，请求 page=1&amp;size=20 返回 20 条且 total=25
+- AC2 当前用户属于 t1 却传 tenant_id=t2，返回 403
+- AC3 未带认证头，返回 401
+- AC4 page=0 或 size&gt;100，返回 422</code></pre>
+<pre><code># app.py —— 实现（pip install fastapi pytest httpx）
+from fastapi import FastAPI, Header, HTTPException, Query
+
+app = FastAPI()
+
+class FakeDB:
+    def __init__(self): self.rows = []
+    def reset(self, tenant, count):
+        self.rows = [{"id": f"{tenant}-{i}", "status": "PAID"} for i in range(count)]
+    def query(self, tenant):
+        return [r for r in self.rows if r["id"].startswith(tenant + "-")]
+
+fake_db = FakeDB()
+
+@app.get("/api/orders")
+def list_orders(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=100),
+                tenant_id: str | None = None,
+                authorization: str | None = Header(None)):
+    if not authorization or not authorization.startswith("Bearer token-"):
+        raise HTTPException(status_code=401, detail="未认证")
+    tenant = authorization.removeprefix("Bearer token-")
+    if tenant_id and tenant_id != tenant:
+        raise HTTPException(status_code=403, detail="无权访问其他租户")
+    rows = fake_db.query(tenant)
+    start = (page - 1) * size
+    return {"items": rows[start:start + size], "page": page,
+            "size": size, "total": len(rows)}</code></pre>
+<pre><code># tests/test_orders_spec.py —— 每条测试对应一条验收标准
+import pytest
+from fastapi.testclient import TestClient
+from app import app, fake_db
+
+@pytest.fixture
+def client():
+    fake_db.reset(tenant="t1", count=25)
+    return TestClient(app)
+
+def auth(t="t1"):
+    return {"Authorization": f"Bearer token-{t}"}
+
+def test_ac1_pagination(client):                    # AC1
+    r = client.get("/api/orders?page=1&amp;size=20", headers=auth())
+    assert r.status_code == 200
+    body = r.json()
+    assert len(body["items"]) == 20 and body["total"] == 25
+
+def test_ac2_cross_tenant_forbidden(client):        # AC2
+    r = client.get("/api/orders?tenant_id=t2", headers=auth("t1"))
+    assert r.status_code == 403
+
+def test_ac3_unauthenticated(client):               # AC3
+    assert client.get("/api/orders").status_code == 401
+
+def test_ac4_invalid_params(client):                # AC4
+    assert client.get("/api/orders?page=0", headers=auth()).status_code == 422
+    assert client.get("/api/orders?size=101", headers=auth()).status_code == 422
+
+# 运行：pytest tests/test_orders_spec.py -q</code></pre>
+<table>
+<tr><th>逐行要点</th><th>为什么 / 怎么验证</th></tr>
+<tr><td>AC 编号 ↔ 测试函数</td><td>评审时能逐条对照「验收标准是否被验证」，不靠口头保证</td></tr>
+<tr><td>租户来自 Header，不来自查询参数</td><td>与 15 章租户隔离一致：参数里的 tenant_id 不可信，传别的租户直接 403</td></tr>
+<tr><td><code>Query(ge=1, le=100)</code></td><td>参数校验由框架确定性完成，返回 422；边界值写进测试</td></tr>
+<tr><td>分页 <code>start = (page-1)*size</code></td><td>用 AC1 的 25 条数据验证首页 20 条、total 25</td></tr>
+<tr><td>先写测试再实现</td><td>可以先跑测试看到红，再让 AI 工具按测试实现到绿，避免「写完再说怎么测」</td></tr>
+</table>
+<h4>深入一步：SDD 的成本与收益账</h4>
+<p>小改动（一个接口参数、一个校验）Spec 只需几行 + 几条测试，成本以分钟计；中等功能 Spec 一到两页 + 任务清单。看似多花了 10%~20% 的前期时间，换来的是：AI 生成一次做对的概率更高、评审有依据、改动可回归、三周后还能改。反之，没有 Spec 的 vibe 项目在第一次变更时往往付出数倍返工——<strong>Spec 是给 AI 的输入质量工程，测试是 AI 时代最值得投资的资产</strong>。</p>
+
+<h3>3.1 Codex / Claude Code 的实操工作流：计划、小步、自审、证据</h3>
+<pre><code># ① 只读与计划：先不让改代码
+"阅读 specs/orders-tenant-pagination.md、app.py、tests/。
+输出：需要改哪些文件、每个任务对应哪条验收标准、风险点。不要修改任何文件。"
+
+# ② 一次只做一个任务，限制改动范围
+"实现任务 T1（分页参数校验），只改 app.py，不要改测试。
+完成后运行 pytest tests/test_orders_spec.py -q 并贴出输出。"
+
+# ③ 自审并给证据，不接受口头结论
+"对照 AC1~AC4 逐条说明如何满足，并贴出测试输出；不要声称未运行的检查已通过。"
+
+# ④ 人工审查（不可跳过）
+git diff --stat          # 先看改了哪些文件，范围是否超出任务
+git diff                 # 逐行看逻辑、边界、安全与测试是否真的断言行为
+pytest -q                # 本地复跑，不信 AI 转述的结果
+
+# ⑤ 提交前门禁
+ruff check . &amp;&amp; pytest -q &amp;&amp; git status
+# 提交说明写清：对应 Spec 与 AC、改动范围、回滚方式</code></pre>
+<table>
+<tr><th>阶段</th><th>给 AI 的指令要点</th><th>人的检查点</th></tr>
+<tr><td>计划</td><td>先读 Spec 与代码，只输出计划，不改文件</td><td>计划是否覆盖所有 AC、是否漏了影响面</td></tr>
+<tr><td>实现</td><td>一次一个任务，明确允许修改的文件</td><td>diff 是否超范围、是否新增不必要依赖</td></tr>
+<tr><td>自审</td><td>逐条对照 AC + 贴运行输出</td><td>抽查输出是否真实、测试是否有效</td></tr>
+<tr><td>验证</td><td>让 AI 修失败，但要求先解释根因</td><td>不接受「删掉失败测试」式修复</td></tr>
+<tr><td>提交</td><td>生成变更说明与回滚方案</td><td>本地复跑门禁后人工合并</td></tr>
+</table>
+
+<h3>3.2 质量门禁：AI 代码与人类代码同一把尺</h3>
+<pre><code># .github/workflows/ci.yml 片段（按团队栈替换）
+name: ci
+on: [pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: ruff check .
+      - run: mypy app            # 迁移期可按模块逐步收紧，但要有计划
+      - run: pytest -q --maxfail=1</code></pre>
+<table>
+<tr><th>评审清单项</th><th>要检查什么</th><th>AI 生成代码的高发问题</th></tr>
+<tr><td>改动范围</td><td>是否只改了任务允许的文件；diff 是否过大</td><td>顺手重构无关模块、删除看似无用的校验</td></tr>
+<tr><td>测试有效性</td><td>断言的是行为还是 mock 自己；是否覆盖边界</td><td>测试只验证「调用了」而不验证结果；边界缺失</td></tr>
+<tr><td>错误处理与安全</td><td>401/403/422、注入、密钥、租户隔离</td><td>异常吞掉、日志打印敏感信息、权限只在提示词里</td></tr>
+<tr><td>依赖与性能</td><td>新增依赖是否必要；是否有 N+1、无界查询</td><td>为一个小功能引入重依赖；查询不带 limit</td></tr>
+<tr><td>可运维性</td><td>变更说明、回滚方式、监控指标</td><td>没有回滚方案、失败无日志无指标</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：Vibe coding 两周上线，三周后改不动</h4>
+  <p><span class="stage">现象</span>功能能跑但没人敢改；改一个字段引发连锁错误，回滚也找不到上一个可用版本。</p>
+  <p><span class="stage">原因</span>无 Spec、无测试、无架构约束；AI 每次生成风格不一，影响面不可知。</p>
+  <p><span class="stage">修复</span>对已上线系统先补关键路径的契约测试与特征测试，锁定现有行为；新需求走 SDD：先写 Spec 与 AC，再让 AI 按任务小步实现；CI 门禁与人工评审；大重构先加开关分步迁移。</p>
+</div>
+<div class="debug">
+  <h4>现场二：AI 生成的测试全绿，线上还是错</h4>
+  <p><span class="stage">现象</span>测试覆盖率看起来很高，上线后分页、权限边界仍然出错。</p>
+  <p><span class="stage">原因</span>测试只 mock 自己、断言太弱、没有按验收标准写边界用例（401/403/422）。</p>
+  <p><span class="stage">修复</span>验收标准先翻译成测试再实现；测试断言真实行为与边界；人工评审测试本身；补集成测试与契约测试；把线上缺陷回流成新的 AC 与回归用例。</p>
+</div>
+<div class="debug">
+  <h4>现场三：AI 悄悄改了范围外文件，PR 太大没人细看</h4>
+  <p><span class="stage">现象</span>一个小需求提交了上千行 diff，还夹带了依赖升级和删除校验，评审直接点了通过。</p>
+  <p><span class="stage">原因</span>任务粒度太大、没有范围约束与 diff 审查、没有门禁。</p>
+  <p><span class="stage">修复</span>一次一个任务并明确允许修改的文件；diff 超过阈值要求拆分；评审先看 <code>git diff --stat</code> 再看逐行；新增依赖与删除逻辑必须单独说明理由；CI 门禁不通过不合并。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">SDD 规范驱动开发</span></td><td>需求散在聊天里，AI 与人理解不一致</td><td>所有要交付的功能</td><td>以为就是写很长的文档</td></tr>
+<tr><td><span class="term">Spec</span></td><td>不知道做什么、不做什么、怎么算完成</td><td>开发前，人评审通过</td><td>只写目标不写非目标与验收标准</td></tr>
+<tr><td><span class="term">验收标准 AC</span></td><td>「做完了」靠感觉，无法回归</td><td>每条需求必须可测</td><td>写成「体验流畅」这类不可判定的句子</td></tr>
+<tr><td><span class="term">任务清单</span></td><td>AI 一次改太多，diff 无法评审</td><td>Spec 通过后拆解</td><td>任务不绑定验证方式</td></tr>
+<tr><td><span class="term">Vibe coding</span></td><td>探索快，但交付不可维护</td><td>原型、验证想法阶段</td><td>把探索阶段的代码直接当生产交付</td></tr>
+<tr><td><span class="term">Codex / Claude Code</span></td><td>人工逐行敲，效率低</td><td>按 Spec 小步实现、写测试、自审</td><td>把 AI 当许愿池，不给规范也不审查</td></tr>
+<tr><td><span class="term">质量门禁</span></td><td>坏改动直接进主干</td><td>所有 PR / 合并前</td><td>以为 AI 生成的代码可以豁免</td></tr>
+<tr><td><span class="term">回归测试</span></td><td>改一处坏一片，且不知道</td><td>每次改动与缺陷修复后</td><td>只测新功能不测旧行为</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：规范是常量，工具是变量</h2>
+<ul>
+  <li><strong>Spec 是给 AI 的输入质量工程</strong>：短而可测，包含非目标与约束；人先评审 Spec 再让 AI 动手。</li>
+  <li><strong>测试是核心资产</strong>：AC ↔ 测试一一对应；先写测试再实现；缺陷回流成回归用例。</li>
+  <li><strong>小步与范围控制</strong>：一次一个任务、小 diff、明确可改文件；大改先开关与分步迁移。</li>
+  <li><strong>人类审查重点</strong>：范围、测试有效性、安全与权限、依赖与性能、回滚方案；AI 自审只作为辅助证据。</li>
+  <li><strong>反模式</strong>：把 vibe 原型直接上线；让 AI 改测试来迁就实现；只看「测试全绿」不看断言；PR 过大无人细看。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜写 Spec</strong><p>为「登录失败 5 次锁定 15 分钟」写目标、非目标与至少 4 条可测验收标准。</p></div>
+<div class="answer"><strong>参考答案：</strong>目标：同一账号连续 5 次密码错误后锁定 15 分钟，期间拒绝登录；非目标：不做验证码、不做 IP 维度限制、不改注册流程。AC1：连续 5 次错误后第 6 次请求返回 423/429 并提示锁定剩余时间；AC2：锁定 15 分钟后使用正确密码可登录成功；AC3：成功登录后失败计数清零；AC4：不同账号互不影响；AC5：锁定状态与时间来自可注入的时钟，测试可控制时间推进而不 sleep 15 分钟。</div>
+<div class="exercise"><strong>题 2｜设计 AI 编码工作流</strong><p>需求是「订单状态字段从枚举改为支持自定义状态」。请写出 5 步 SDD + AI 编码流程与每步的人工检查点。</p></div>
+<div class="answer"><strong>参考答案：</strong>① 写 Spec：字段兼容规则、迁移方案、非目标、AC（旧数据可读、新状态可写、筛选兼容）；② 计划：让 AI 读 Spec 与相关代码，输出影响文件、迁移步骤、测试清单，人评审范围；③ 分任务实现：先加新字段/兼容读取与测试，再迁移数据，再切写入，每步小 diff；④ 验证：跑单测/集成/迁移脚本回滚演练，人工逐行看 diff 与测试断言；⑤ 灰度发布与回滚：开关控制新状态写入，监控错误率，异常回滚；缺陷回流到 Spec 与回归测试。</div>
+<div class="exercise"><strong>题 3｜评审 AI 生成的代码</strong><p>列出你评审 AI 代码时至少 5 个必查点，并说明为什么不能只看「测试通过」。</p></div>
+<div class="answer"><strong>参考答案：</strong>必查：① 改动范围是否超出任务、是否删除或弱化既有校验；② 测试是否断言真实行为与边界（而非 mock 自己或只验证调用）；③ 错误处理、权限与租户隔离、敏感信息是否进日志；④ 新增依赖是否必要、是否有 N+1/无界查询/超时缺失；⑤ 回滚与变更说明、监控指标。不能只看测试通过，是因为测试可能覆盖不足、断言太弱或被 AI 修改来迁就实现——测试通过只说明「被测到的部分没坏」，不等于需求与安全都满足。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>Vibe coding 与 SDD 的边界在哪里？什么时候可以 vibe，什么时候必须 SDD？</li>
+  <li>一份可执行的 Spec 应包含哪些部分？验收标准为什么必须可测？</li>
+  <li>使用 Codex / Claude Code 时，如何防止改动范围失控与「测试造假」？</li>
+  <li>AI 生成代码的评审清单应包含哪些项？为什么测试全绿还不够？</li>
+  <li>线上缺陷如何回流到 Spec 与测试，避免同类问题复发？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>把检索链路再做深：<a href="./19-RAG问题改写与多路召回.html">19 RAG 问题改写与多路召回</a>；把项目治理与交付验收补齐：<a href="./20-AI项目治理与交付验收.html">20 AI 项目治理与交付验收</a>；自动化测试与 Git 流程回看 <a href="../运维部署安全等保其他/02-Git工程化与自动化测试体系.html">02 Git 工程化与自动化测试体系</a>；平台质量保障回看 <a href="./09-智能体平台架构与质量保障.html">09 智能体平台架构与质量保障</a>。也可回 <a href="./00-智能体架构师技能地图.html">技能地图</a>。</p>
+
+<footer>智能体架构师学习手册 · 18/20 · SDD 规范驱动编程与 AI 编码工具</footer>
+</div>
+</body>
+</html>

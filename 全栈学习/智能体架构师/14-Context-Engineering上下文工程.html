@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>14 · Context Engineering 与上下文工程｜智能体架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">AGENT ARCHITECT · 14</span>
+  <h1>Context Engineering 与上下文工程</h1>
+  <p class="lead">提示词写得再好，也救不了「把整个对话、整本手册、全部工具返回一股脑塞进窗口」的系统。上下文工程关注的是：在有限窗口与有限预算里，给模型<strong>放什么、按什么顺序放、放多少、什么时候压缩、什么时候隔离到子代理</strong>。它把「上下文」从一句话变成可预算、可裁剪、可评测的工程资源，也是记忆断层、长会话质量下降、token 账单失控的共同根因。</p>
+  <div class="pills">
+    <span class="pill pi">前置：10 提示词工程 · W6 记忆系统 · 05 RAG 知识库</span>
+    <span class="pill pg">产出：能设计上下文预算、压缩与隔离策略并做评测</span>
+    <span class="pill pa">关键词：Context Window · Token 预算 · 摘要压缩 · 子代理隔离 · 上下文污染</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>提示词改了一轮又一轮，问题其实在「上下文结构」</h4>
+  <p>一个客服 Agent 上线后：system 提示 2K token、工具 schema 3K、检索结果 8K、历史对话越聊越长，到第 15 轮超窗报错或触发截断；为了不超窗把历史粗暴砍掉，结果用户前文给的订单号丢了；每次请求都重发全部工具定义与全量检索结果，账单翻倍；子代理把中间过程原样回传，主对话被无关内容污染。团队一直在改提示词，真正的问题是没人管理「上下文的预算与结构」——什么该放、什么该压缩、什么该外置、什么该隔离。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>把上下文拆成层：system/规则、工具定义、任务状态、检索证据、历史对话、当前输入。</li>
+  <li>为每层分配 token 预算，设定裁剪、压缩、隔离策略与淘汰优先级。</li>
+  <li>实现会话摘要压缩与关键事实外置（结构化状态对象）。</li>
+  <li>用子代理隔离中间过程，识别上下文污染、漂移与中间遗忘并修复。</li>
+  <li>用评测验证上下文策略提升质量且不超预算，并与 Prefix Caching 配合。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：上下文窗口是「会议桌」，不是「仓库」</h2>
+<div class="model">
+  <p>把上下文窗口想成一张<strong>会议桌</strong>：桌上只放当前议题需要的材料——议程（system 规则）、参考资料（RAG 证据）、会议纪要（压缩后的历史）、当前发言（用户输入）。不用的材料收进档案柜（向量库、状态对象、文件），需要时再取。子代理是「另开一间会议室」，各自只看自己议题，形成结构化结论后再带回主桌。<strong>桌面面积（窗口）有限，摆得越多越乱，重要材料会被淹没。</strong></p>
+  <pre>上下文窗口（以 8K 预算为例）
+
+┌──────────────────────────────────────────────────┐
+│ 1 system + 规则         固定，约 1.0~1.5K，稳定前缀 │
+│ 2 工具定义（按需加载）    只挂当前步骤需要的工具       │
+│ 3 任务状态（结构化）      订单号/步骤/约束，0.3~0.8K  │
+│ 4 检索证据（引用+截断）   按相关性取 top-k，约 3~4K   │
+│ 5 对话历史（近 N 轮原文 + 更早摘要） 约 1~2K         │
+│ 6 当前用户输入           约 0.1~0.5K                │
+└──────────────────────────────────────────────────┘
+         │ 预算不足时按优先级淘汰：
+         ▼ 低价值检索片段 → 旧对话原文(压成摘要) → 非当前工具定义
+外部记忆：向量库(长期) / 状态对象(任务) / 文件(大结果) / 摘要(历史)
+子代理隔离：独立小窗口干活，只把结构化结论与引用回传主代理
+
+放置顺序原则：稳定的在前（利于 Prefix Caching），易变的在后（用户输入、检索结果）。</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>预算先行</h4><p>给每层设 token 上限，超了按优先级淘汰；不是「窗口能塞就塞」。预算表要进设计文档与监控。</p></div>
+  <div class="mini"><h4>稳定前缀</h4><p>system 与固定工具定义放最前且尽量不变，便于推理引擎复用前缀缓存（见 12），降低 TTFT 与成本。</p></div>
+  <div class="mini"><h4>摘要与外置</h4><p>旧历史压成事实摘要；订单号、步骤、约束等关键事实放结构化状态，每轮注入，不靠模型「记住」。</p></div>
+  <div class="mini"><h4>子代理隔离</h4><p>研究、检索、代码执行等中间过程多的子任务用独立上下文，只回传结论、引用与置信度，避免污染主对话。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.0 从零跑通「上下文预算器 + 压缩 + 外置状态」（纯 Python 可运行）</h3>
+<p>不依赖任何框架，先写一个上下文构建器：每层带优先级与是否可压缩，超预算时按优先级保留、对可压缩层截断，最后按稳定顺序拼装。生产环境把估算函数换成真实 tokenizer 即可。</p>
+<pre><code># context_budget.py —— 直接运行：python3 context_budget.py
+def est_tokens(text: str) -> int:
+    # 粗略估算：中文约 1 字 1 token，英文约 4 字符 1 token
+    # 正式环境务必用模型 tokenizer 精确计数
+    cjk = sum(1 for ch in text if "\u4e00" &lt;= ch &lt;= "\u9fff")
+    return cjk + (len(text) - cjk) // 4
+
+def build_context(layers, max_tokens=8000, reserve_output=1000):
+    """layers: [{"name","prio","content","compressible","order"}]"""
+    budget = max_tokens - reserve_output
+    kept, used = [], 0
+    for layer in sorted(layers, key=lambda x: x["prio"]):
+        t = est_tokens(layer["content"])
+        if used + t &lt;= budget:
+            kept.append(layer); used += t
+        elif layer["compressible"] and budget - used > 80:
+            room = budget - used
+            cut = room * 2                      # 粗估 2 字符≈1 token
+            kept.append({**layer, "content": layer["content"][:cut] + "…(已截断)"})
+            used = budget
+    kept.sort(key=lambda x: x["order"])
+    text = "\n\n".join(f"[{x['name']}]\n{x['content']}" for x in kept)
+    return text, used
+
+layers = [
+    {"name": "system",  "order": 1, "prio": 1, "compressible": False,
+     "content": "你是售后客服。只依据证据回答；不确定时转人工。"},
+    {"name": "state",   "order": 2, "prio": 2, "compressible": False,
+     "content": "order_id=SO-20261228-001; step=refund_pending"},
+    {"name": "evidence","order": 3, "prio": 4, "compressible": True,
+     "content": "退款政策：签收 7 天内可申请…" * 80},
+    {"name": "history", "order": 4, "prio": 5, "compressible": True,
+     "content": "用户：订单号是 SO-20261228-001。客服：已记录。…" * 60},
+    {"name": "user",    "order": 5, "prio": 3, "compressible": False,
+     "content": "我的退款进度怎么样了？"},
+]
+ctx, used = build_context(layers, max_tokens=2000, reserve_output=300)
+print(f"已用预算: {used} tokens")
+print(ctx[:600])</code></pre>
+<table>
+<tr><th>逐行要点</th><th>为什么 / 怎么验证</th></tr>
+<tr><td><code>est_tokens</code> 粗估</td><td>先保证逻辑可跑；生产换 <code>tiktoken</code> 或对应模型 tokenizer，否则预算会算偏</td></tr>
+<tr><td><code>reserve_output</code></td><td>输出也要占窗口，必须预留；不预留会在生成中途被截断</td></tr>
+<tr><td>按 <code>prio</code> 排序保留</td><td>预算不足时先保 system / state / user，证据与历史让位</td></tr>
+<tr><td><code>compressible</code> 截断</td><td>可压缩层被裁剪而不是整体丢弃；改成 <code>False</code> 观察它被直接丢弃的后果</td></tr>
+<tr><td><code>order</code> 重新排序</td><td>展示顺序与保留优先级解耦：稳定的 system 永远在前，利于 Prefix Caching</td></tr>
+</table>
+<h4>深入一步：8K 窗口的预算分配表</h4>
+<p>假设模型 8K 上下文，输出预留 1K，可用 7K：system 与规则 1.2K、工具定义（当前步骤 5 个工具）1K、结构化状态 0.4K、当前输入 0.3K，剩给证据与历史 4.1K。若一次检索 6 段每段 0.8K = 4.8K 已超支，说明必须<strong>先重排再截断</strong>（只留 top-3 约 2.4K），历史再占 1.7K（最近 4 轮原文 + 更早摘要）。每层实际 token 占比应进监控：如果某天工具定义从 1K 涨到 3K，答案质量下降就能立刻归因，而不是怀疑「模型变笨」。</p>
+
+<h3>3.1 历史摘要压缩 + 关键事实外置</h3>
+<pre><code>def compress_history(history, keep_recent=4, summarize=None):
+    """保留最近 keep_recent 轮原文；更早历史压成事实摘要。"""
+    recent, older = history[-keep_recent:], history[:-keep_recent]
+    if not older:
+        return {"summary": "", "recent": recent}
+    return {"summary": summarize(older) if summarize else "", "recent": recent}
+
+def rule_summarize(older):
+    # 规则版演示：生产用 LLM 按固定 JSON 输出「已确认事实/用户偏好/未完成事项」
+    facts = [m["content"] for m in older if m.get("fact")]
+    return "已确认事实：" + "；".join(facts[-5:])
+
+history = [
+    {"role": "user", "content": "订单号 SO-20261228-001", "fact": True},
+    {"role": "assistant", "content": "已记录订单号"},
+    {"role": "user", "content": "我要退款"},
+    {"role": "assistant", "content": "好的，已提交申请"},
+    {"role": "user", "content": "进度呢？"},
+    {"role": "assistant", "content": "审核中"},
+]
+print(compress_history(history, keep_recent=2, summarize=rule_summarize))
+
+# 关键事实外置：结构化状态每轮注入，不依赖模型记住原始对话
+state = {"order_id": "SO-20261228-001", "step": "refund_pending", "notify": "sms"}</code></pre>
+<table>
+<tr><th>策略</th><th>解决什么</th><th>注意</th></tr>
+<tr><td>最近 N 轮原文</td><td>保留近期语气与指代上下文</td><td>N 按任务调，过大吃预算，过小丢指代</td></tr>
+<tr><td>更早历史摘要</td><td>压缩 token 又保留关键事实</td><td>摘要要求固定字段输出，并做事实核对；摘要本身也可能失真</td></tr>
+<tr><td>结构化状态外置</td><td>订单号、步骤、约束不靠「记忆」</td><td>由程序更新与校验，模型只读；避免模型编造状态</td></tr>
+<tr><td>重要事实回填</td><td>摘要丢了的细节可重新查</td><td>保留来源 ID，必要时回原始记录取，而不是让模型猜</td></tr>
+</table>
+
+<h3>3.2 子代理隔离与上下文污染治理</h3>
+<pre><code># 子代理只回传结构化结论与引用，不把检索原文/中间推理塞回主上下文
+def research_subagent(question, search_fn, top_k=5):
+    snippets = search_fn(question, k=top_k)          # 大量中间材料留在子代理
+    conclusion = {
+        "answer": "签收 7 天内可申请退款，需提供订单号。",
+        "citations": [s["id"] for s in snippets[:2]],
+        "confidence": 0.82,
+    }
+    return conclusion                                 # 主代理只拿到这一小段
+
+def main_agent_loop(question, state, search_fn):
+    result = research_subagent(question, search_fn)
+    if result["confidence"] &lt; 0.6:                    # 低置信度：回退或追问，不硬答
+        return {"reply": "我需要再确认一下，请稍等。", "state": state}
+    return {"reply": result["answer"], "citations": result["citations"], "state": state}</code></pre>
+<table>
+<tr><th>问题模式</th><th>典型症状</th><th>治理手段</th></tr>
+<tr><td>上下文污染</td><td>无关工具输出/失败重试堆在对话里，模型被带偏</td><td>只回传结论与引用；原始内容外置到文件/对象存储，按 ID 取</td></tr>
+<tr><td>上下文漂移</td><td>长对话后模型忘记 system 约束或早期约定</td><td>system 固定前置；关键约束在 state 中每轮重申；定期校验</td></tr>
+<tr><td>中间遗忘</td><td>关键证据放在长上下文中部被忽略</td><td>重排后把最关键证据放前面或末尾；缩短无关上下文；分段处理</td></tr>
+<tr><td>预算挤压</td><td>工具定义与历史挤掉证据，答案质量下降</td><td>按需加载工具、历史摘要、监控每层 token 占比</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：聊到第 15 轮突然超窗，截断后忘了订单号</h4>
+  <p><span class="stage">现象</span>前面还能用，十几轮后开始报超上下文错误，或者历史被截断后模型反问「您的订单号是多少？」</p>
+  <p><span class="stage">原因</span>历史无限增长，没有预算与压缩；关键事实只存在于原始对话里，被截断就丢了。</p>
+  <p><span class="stage">修复</span>分层预算 + 最近 N 轮原文 + 更早摘要；订单号等关键事实抽取到结构化 state 每轮注入；超预算时按优先级裁剪而不是整体截断；对长会话做专门评测。</p>
+</div>
+<div class="debug">
+  <h4>现场二：检索结果塞得越多，答案反而越差</h4>
+  <p><span class="stage">现象</span>为了「提高召回」把 top-20 片段全塞进上下文，模型引用错、答非所问，甚至被无关片段带偏。</p>
+  <p><span class="stage">原因</span>上下文污染与注意力稀释；相关度低的片段干扰判断，长上下文中部内容容易被忽略。</p>
+  <p><span class="stage">修复</span>检索重排后收紧 top-k（2~4 段），设置相关度阈值；去重与压缩；给证据编号并要求引用；把最关键证据放前后位置；用评测集验证「加更多证据是否真的更好」。</p>
+</div>
+<div class="debug">
+  <h4>现场三：工具越加越多，账单涨了，模型还选错工具</h4>
+  <p><span class="stage">现象</span>工具从 5 个加到 40 个，每次请求都带全部 schema，token 成本翻倍，模型经常调错或调用不存在的工具。</p>
+  <p><span class="stage">原因</span>所有工具定义常驻上下文，挤占预算并造成选择干扰；描述冗长、命名相近。</p>
+  <p><span class="stage">修复</span>按步骤/意图动态加载工具子集（工具路由或分组）；精简 schema 与描述、避免语义重叠；固定工具定义放前缀缓存；监控每次请求的工具 token 占比与错误调用率。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">Context Window</span></td><td>不知道能放多少，超窗报错</td><td>所有模型调用与容量规划</td><td>以为窗口大就能随便塞</td></tr>
+<tr><td><span class="term">Context Engineering</span></td><td>只调提示词，上下文结构混乱、成本失控</td><td>多轮、RAG、Agent 系统设计</td><td>以为就是写更长的 system prompt</td></tr>
+<tr><td><span class="term">Token 预算</span></td><td>某层悄悄膨胀挤掉关键信息</td><td>每层上下文设计</td><td>只算输入不算输出预留</td></tr>
+<tr><td><span class="term">摘要压缩</span></td><td>历史无限增长或粗暴截断丢事实</td><td>长对话、多轮任务</td><td>以为摘要一定保真；需要固定字段与核对</td></tr>
+<tr><td><span class="term">上下文隔离 / 子代理</span></td><td>中间过程污染主对话、主窗口被撑爆</td><td>研究、检索、代码执行等子任务</td><td>以为隔离后主代理不需要任何细节；应回传引用与置信度</td></tr>
+<tr><td><span class="term">上下文污染</span></td><td>模型被无关或错误内容带偏</td><td>工具返回、检索结果、多轮历史</td><td>以为加了「忽略无关内容」就能解决</td></tr>
+<tr><td><span class="term">上下文漂移</span></td><td>长对话忘记 system 约束与早期约定</td><td>长会话、多任务切换</td><td>只靠模型自觉遵守，不重申关键约束</td></tr>
+<tr><td><span class="term">中间遗忘</span></td><td>关键证据放中部被忽略，答案错</td><td>长文档、长上下文问答</td><td>以为上下文越长越好</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：上下文是预算，不是垃圾桶</h2>
+<ul>
+  <li><strong>先画预算表再写提示词</strong>：每层 token 上限、淘汰顺序、输出预留；预算表随架构评审一起过。</li>
+  <li><strong>结构优先于堆砌</strong>：稳定内容前置（利于 Prefix Caching），易变内容后置；检索先重排再截断。</li>
+  <li><strong>状态外置、过程隔离</strong>：关键事实进结构化 state；子代理只回传结论、引用与置信度，原始材料可追溯。</li>
+  <li><strong>可观测</strong>：记录每层实际 token 占比、截断次数、子代理回传大小；异常膨胀要告警。</li>
+  <li><strong>反模式</strong>：窗口能塞就塞；历史无限追加；检索 top-k 越大越好；所有工具常驻；把摘要当无损压缩。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜预算分配</strong><p>模型 8K 窗口，输出预留 1K，system 1K、工具 1K、状态 0.5K、用户输入 0.5K，剩 4K 给证据与历史。一次检索返回 6 段各 0.8K，历史有 12 轮。请给出分配与裁剪方案。</p></div>
+<div class="answer"><strong>参考答案：</strong>剩余 4K 中证据先经重排只保留 top-3（约 2.4K），历史保留最近 4 轮原文（约 1K）+ 更早摘要（约 0.5K），合计约 3.9K；若仍超支，先压缩更早历史为事实摘要、再降证据到 top-2；关键事实（订单号、约束）放结构化状态而非历史。输出预留 1K 不能动。把该策略写成预算表并监控每层占比。</div>
+<div class="exercise"><strong>题 2｜修复记忆断层</strong><p>用户第 3 轮给出订单号，第 20 轮问退款进度时模型却反问订单号。请分析原因并给出修复方案。</p></div>
+<div class="answer"><strong>参考答案：</strong>原因：长对话触发了历史截断或摘要丢失了订单号，关键事实只存在于原始对话。修复：① 每轮从对话中抽取订单号、步骤、约束写入结构化 state，每轮注入上下文；② 更早历史用固定字段摘要（已确认事实/未完成事项）并保留来源 ID，必要时回原始记录取；③ 最近 N 轮原文保留以维持指代；④ 加评测用例覆盖「关键信息出现在早期轮次」的长会话场景。</div>
+<div class="exercise"><strong>题 3｜什么时候用子代理隔离</strong><p>哪些任务适合交给子代理独立上下文？回传什么？有什么风险？</p></div>
+<div class="answer"><strong>参考答案：</strong>适合中间过程产生大量材料、且主对话只需要结论的任务：多源检索研究、长文档分析、代码执行与测试、批量数据抽取。回传结构化结论（答案、引用 ID、置信度、未解决项），不把原始检索片段与中间推理塞回主上下文。风险：结论可能丢失关键细节或引用失真——应要求可追溯引用、置信度低时回退追问、必要时主代理按引用 ID 再取原文，并评测隔离策略是否降低答案质量。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>上下文窗口应该怎么分层？各层的预算与淘汰优先级如何定？</li>
+  <li>为什么稳定内容要放前面、易变内容放后面？对 Prefix Caching 有什么影响？</li>
+  <li>历史摘要压缩会丢信息，如何降低风险？哪些信息应该外置到结构化状态？</li>
+  <li>子代理隔离解决什么问题？回传内容应包含什么？</li>
+  <li>上下文污染、上下文漂移、中间遗忘分别是什么症状？怎么治理？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>上下文之外，模型还需要一层可靠的「工程外壳」：<a href="./15-Harness工程与Sandbox沙箱.html">15 Harness 工程与 Sandbox 沙箱</a> 讲工具执行、代码沙箱与租户隔离；<a href="./16-Agent并发调度与记忆断层.html">16 Agent 高并发、记忆断层与评估闭环</a> 讲并发与记忆断层的系统级修复；Prefix Caching 的引擎侧原理回看 <a href="./12-vLLM与SGLang推理部署.html">12 vLLM 与 SGLang 推理部署</a>。也可回 <a href="./00-智能体架构师技能地图.html">技能地图</a>。</p>
+
+<footer>智能体架构师学习手册 · 14/20 · Context Engineering 与上下文工程</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>16 · Agent 高并发、记忆断层与评估闭环｜智能体架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">AGENT ARCHITECT · 16</span>
+  <h1>Agent 高并发、记忆断层与评估闭环</h1>
+  <p class="lead">一个 Agent Demo 跑得通，不代表十个用户同时用还能用：请求堆在进程里、token 吞吐打满、流式连接卡住、一个慢工具拖死整条链路。聊到第 20 轮，模型忘了第 3 轮的关键事实——这不是「模型笨」，而是记忆架构断层。上线后没人知道效果是变好还是变坏：没有线上采样、失败回流与门禁，评测只是一次性考试。这一章把<strong>并发调度、记忆断层与评估闭环</strong>连成一套持续运行的工程机制。</p>
+  <div class="pills">
+    <span class="pill pi">前置：03 FastAPI 生产服务 · 06 效果评测 · 14 上下文工程</span>
+    <span class="pill pg">产出：能设计 Agent 并发架构、修复记忆断层、搭评估闭环</span>
+    <span class="pill pa">关键词：任务队列 · 背压 · 限流 · 记忆分层 · 线上采样 · 数据飞轮</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>上线首周三件事同时爆发</h4>
+  <p>客服 Agent 上线第一周：早高峰 200 并发，FastAPI 同步调模型 + 同步查库，worker 被占满，P95 延迟 40 秒、超时雪崩；用户投诉「我前面说了订单号，它又问一遍」；运营说「这周改完提示词感觉变好了」，但没人有数据证明，直到大客户投诉答错才发现回归。根因分别是：没有并发调度与背压、没有记忆分层与外置状态、没有线上评测闭环——三者都指向同一个问题：<strong>Demo 思维，没有生产运行机制</strong>。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>设计 Agent 请求的并发架构：网关限流、异步 worker、任务队列、背压、超时取消。</li>
+  <li>处理 token 速率限制：全局/租户配额、排队与降级策略。</li>
+  <li>理解流式响应下的并发与断线取消，避免连接与资源泄漏。</li>
+  <li>识别并修复记忆断层：工作记忆 / 会话记忆 / 长期记忆分层，关键事实外置。</li>
+  <li>搭评估闭环：线上采样 → 失败回流 → 评测集扩充 → CI 门禁 → 灰度验证。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：并发像餐厅翻台，记忆像三层档案，评估像体检—病历—复查</h2>
+<div class="model">
+  <p><strong>并发</strong>像餐厅：不能把客人全放进厨房，要在门口排队（队列）、按桌数放行（并发上限）、厨房忙不过来时通知等位或转外卖（背压与降级）。<strong>记忆</strong>像三层档案：桌面便签（工作记忆 = 当前上下文）、本次会话笔记本（会话记忆 = 结构化状态 + 摘要 + 最近 N 轮）、公司档案柜（长期记忆 = 向量库/结构化档案，按需检索）。<strong>评估闭环</strong>像体检—病历—复查：线上采样发现问题 → 沉淀为病历（失败样本）→ 进评测集 → 每次改动复查门禁。</p>
+  <pre>并发链路
+
+用户 ──▶ API 网关（鉴权 / 租户 / 限流 / 并发上限）
+            │ 超限 → 429 或排队提示
+            ▼
+      任务队列（按租户公平调度，防止单租户占满）
+            │
+            ▼
+  Worker 池（异步 asyncio，每个请求带总超时与取消）
+     ├─ 模型调用（限速器 + 重试退避 + 降级模型）
+     ├─ 工具调用（超时 + 熔断，见 15）
+     └─ 记忆读写（会话存储 + 长期记忆检索）
+            │
+            ▼
+      SSE / 流式返回 ── 客户端断线即取消，释放 worker 与配额
+
+记忆三层
+工作记忆（当前上下文） ◀─ 会话记忆（状态 / 摘要 / 最近 N 轮） ◀─ 长期记忆（向量库 / 档案）
+     超窗压缩               每轮更新、可恢复                  按需检索、带来源
+
+评估闭环
+线上采样 ──▶ 失败样本回流 ──▶ 评测集 / 回归用例 ──▶ CI 门禁 ──▶ 灰度发布 ──▶ 线上监控
+   ▲                                                                        │
+   └────────────────────────── 指标与告警 ◀─────────────────────────────────┘</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>队列 + 并发上限</h4><p>入口限流与 worker 池上限，防止把系统压垮；按租户公平队列，避免大客户饿死小客户。</p></div>
+  <div class="mini"><h4>背压与降级</h4><p>队列变长时快速失败、排队提示、降级到便宜模型或缓存答案，而不是无限堆积到雪崩。</p></div>
+  <div class="mini"><h4>记忆分层</h4><p>工作/会话/长期三层；关键事实外置、可恢复；摘要保留来源 ID，必要时回原始记录。</p></div>
+  <div class="mini"><h4>评估闭环</h4><p>线上采样与失败回流让评测集持续长大；每次改动过门禁，灰度验证后才全量。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.0 从零跑通「带并发上限与背压的异步 Agent 入口」（FastAPI + asyncio）</h3>
+<p>先用最小服务演示三件事：同时在途的模型调用有上限（信号量）、等待队列满了快速返回 429（背压）、总超时到了自动取消（防止慢请求占死资源）。运行后可用并发压测工具观察 200 与 429 的比例。</p>
+<pre><code># pip install fastapi uvicorn
+import asyncio
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
+
+app = FastAPI()
+MODEL_CONCURRENCY = 8      # 单实例同时在途的模型请求上限
+MAX_QUEUE = 32             # 等待队列上限，超过直接 429
+sem = asyncio.Semaphore(MODEL_CONCURRENCY)
+waiting = 0
+
+class AskReq(BaseModel):
+    tenant: str
+    question: str
+
+async def fake_model(q: str) -> dict:
+    await asyncio.sleep(0.5)            # 模拟模型调用
+    return {"answer": f"echo: {q}"}
+
+@app.post("/ask")
+async def ask(req: AskReq):
+    global waiting
+    if sem.locked() and waiting >= MAX_QUEUE:
+        raise HTTPException(status_code=429, detail="排队已满，请稍后重试")
+    waiting += 1
+    try:
+        async with sem:                 # 超过并发上限就排队等待
+            waiting -= 1
+            async with asyncio.timeout(15):      # Python 3.11+；低版本用 wait_for
+                return await fake_model(req.question)
+    except TimeoutError:
+        raise HTTPException(status_code=504, detail="模型超时，请重试")
+    finally:
+        if waiting &lt; 0:
+            waiting = 0
+
+# 启动：uvicorn app:app --host 127.0.0.1 --port 8000</code></pre>
+<table>
+<tr><th>逐行要点</th><th>为什么 / 怎么验证</th></tr>
+<tr><td><code>Semaphore(8)</code></td><td>限制同时在途的模型请求数，保护下游 GPU 与连接池；改成 1 压测看排队</td></tr>
+<tr><td><code>MAX_QUEUE</code> 返回 429</td><td>背压：队列满了快速失败，而不是无限堆积；压测时统计 200/429 比例</td></tr>
+<tr><td><code>asyncio.timeout(15)</code></td><td>总超时到就取消上游调用，释放资源；用 <code>await asyncio.sleep(20)</code> 模拟慢调用验证 504</td></tr>
+<tr><td><code>waiting</code> 计数</td><td>演示队列长度；生产用队列中间件或指标系统维护，并做按租户公平调度</td></tr>
+<tr><td>同步代码会阻塞事件循环</td><td>模型/数据库客户端都要用异步版本；同步 SDK 放线程池 <code>run_in_executor</code></td></tr>
+</table>
+<h4>深入一步：并发容量怎么算（连接数 ≠ token 吞吐）</h4>
+<p>用 Little's Law 估算在途请求：<strong>并发数 = QPS × 平均耗时</strong>。若峰值 5 QPS、平均每次 4 秒，在途约 20 个，看起来远低于并发上限 64。但真正的瓶颈常常是 token 吞吐：每次请求输入 2000 + 输出 300 = 2300 tokens，5 QPS 需要 11,500 tokens/s；若单副本实测只能跑到 1500 tokens/s，就需要约 8 个副本（11,500 ÷ 1500），再留 30% 余量约 10~11 个。降低输入 token（压缩上下文、前缀缓存、精简工具定义）往往比加机器更划算。流式场景还要单独看连接数、SSE 缓冲区与断线取消，避免「客户端走了、服务端还在算」。</p>
+
+<h3>3.1 记忆断层修复：三层记忆 + 关键事实外置（可直接运行）</h3>
+<pre><code>class SessionMemory:
+    def __init__(self, keep_recent=4):
+        self.keep_recent = keep_recent
+        self.facts = {}        # 关键事实外置：订单号、步骤、偏好
+        self.turns = []        # 最近对话原文
+        self.summary = ""      # 更早对话的摘要
+
+    def add_turn(self, role: str, content: str, facts: dict | None = None):
+        self.turns.append({"role": role, "content": content})
+        if facts:
+            self.facts.update(facts)
+        if len(self.turns) > self.keep_recent:
+            old = self.turns[:-self.keep_recent]
+            self.turns = self.turns[-self.keep_recent:]
+            # 生产用 LLM 按固定字段摘要；这里演示保留事实与来源
+            self.summary = (f"更早对话 {len(old)} 轮已压缩；"
+                            f"已确认事实: {self.facts}")
+
+    def build_context(self) -> dict:
+        return {"facts": dict(self.facts), "summary": self.summary,
+                "recent": list(self.turns)}
+
+m = SessionMemory(keep_recent=2)
+m.add_turn("user", "订单号 SO-20261228-001，我要退款",
+           facts={"order_id": "SO-20261228-001"})
+for i in range(4):
+    m.add_turn("user", f"第 {i} 轮追问")
+    m.add_turn("assistant", "处理中")
+
+ctx = m.build_context()
+print(ctx["facts"])     # 原文被压缩后，关键事实仍在
+print(ctx["summary"])   # 更早对话摘要
+print(len(ctx["recent"]))  # 最近 2 轮原文</code></pre>
+<table>
+<tr><th>断层类型</th><th>典型症状</th><th>修复</th></tr>
+<tr><td>截断断层</td><td>历史被砍后忘了早期订单号/约束</td><td>关键事实外置到 <code>facts</code> 每轮注入；最近 N 轮原文保留</td></tr>
+<tr><td>摘要断层</td><td>摘要丢了关键细节或写错数字</td><td>摘要按固定字段输出 + 保留来源 ID；重要数字回到结构化事实核对</td></tr>
+<tr><td>跨会话断层</td><td>新开会话完全不认识老用户</td><td>长期记忆按 <code>user_id</code> 关联，按需检索用户档案与历史摘要</td></tr>
+<tr><td>子代理断层</td><td>主代理不知道子代理做过什么、改过什么</td><td>子代理返回结构化结果与变更记录，写入会话状态；必要时落审计日志</td></tr>
+<tr><td>记忆污染</td><td>把错误或过期事实长期保存</td><td>事实带来源、时间与置信度；支持覆盖与撤销；敏感信息不落长期记忆</td></tr>
+</table>
+
+<h3>3.2 评估闭环：把线上失败变成会复发的门禁用例</h3>
+<pre><code># 线上采样 → 失败回流 → 评测集 → 门禁（配合 06 的评测框架）
+def on_online_sample(sample: dict, user_flag: bool, judge_score: float):
+    """sample: {input, output, trace, model, prompt_version}"""
+    is_failure = user_flag or judge_score &lt; 0.6
+    if is_failure:
+        # 脱敏后加入评测集，标注失败类型，作为回归用例
+        add_eval_case(sample, source="online",
+                      reason="user_flag" if user_flag else "low_judge_score")
+    # 记录线上指标：采样通过率、点踩率、转人工率、工具错误率、P95、单请求成本
+
+# 发布流程（制度而非可选）：
+# 1) 改动 prompt/模型/工具/上下文策略 → 跑固定评测集 + 线上回流用例
+# 2) 与基线对比：核心指标不降、成本与 P95 不显著上升 → 才允许合并
+# 3) 灰度 5% → 观察线上指标与采样 → 无异常再逐步放量
+# 4) 异常一键回滚；每周复盘失败模式并补用例</code></pre>
+<table>
+<tr><th>闭环环节</th><th>关键动作</th><th>缺了它会怎样</th></tr>
+<tr><td>线上采样</td><td>按比例采样完整 trace，含输入、工具调用、输出、版本</td><td>出了问题无法复现与定位</td></tr>
+<tr><td>失败回流</td><td>用户点踩、转人工、低 Judge 分、工具异常 → 脱敏入评测集</td><td>同样的错反复发生</td></tr>
+<tr><td>评测集管理</td><td>分层（核心/边界/历史失败）、去重、定期淘汰过时样本</td><td>评测集越跑越长却不代表线上</td></tr>
+<tr><td>CI 门禁</td><td>与基线对比阈值；逐 Case diff 报告</td><td>改一句提示词就悄悄回归</td></tr>
+<tr><td>灰度与回滚</td><td>5% → 25% → 全量；指标异常立即回滚版本</td><td>一次坏改动影响全部用户</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：早高峰 200 并发，服务雪崩</h4>
+  <p><span class="stage">现象</span>请求全部超时，P95 飙到 40 秒，重启后很快再次被压垮；日志里大量等待连接与重复调用。</p>
+  <p><span class="stage">原因</span>同步阻塞调用模型与工具占满 worker；入口没有限流与队列，请求无限堆积；超时没有取消上游调用，资源继续消耗。</p>
+  <p><span class="stage">修复</span>全链路异步 + 信号量/worker 池并发上限；入口网关限流与按租户配额；队列满时 429 或排队提示；总超时到即取消上游调用；压测找吞吐拐点并按 token 吞吐而非连接数扩副本；对慢工具设超时与熔断。</p>
+</div>
+<div class="debug">
+  <h4>现场二：第 20 轮忘了第 3 轮的订单号，新会话更是失忆</h4>
+  <p><span class="stage">现象</span>用户反复补充相同信息，或换个会话就要重新说一遍偏好；客服记录里关键信息时有时无。</p>
+  <p><span class="stage">原因</span>只靠原始对话历史，超窗后粗暴截断或摘要丢细节；没有结构化事实外置；跨会话没有长期记忆关联。</p>
+  <p><span class="stage">修复</span>三层记忆：工作记忆（上下文预算）、会话记忆（facts + summary + 最近 N 轮）、长期记忆（按 user_id 检索用户档案）；关键事实每轮注入并核对；评测集覆盖「关键信息出现在早期轮次」和「跨会话」场景。</p>
+</div>
+<div class="debug">
+  <h4>现场三：改了提示词「感觉更好」，一周后线上错误率上升没人知道</h4>
+  <p><span class="stage">现象</span>团队凭人工试几条就发布，线上答错与转人工率缓慢上升，直到大客户投诉才发现，却查不出是哪次改动引入的。</p>
+  <p><span class="stage">原因</span>没有线上采样与失败回流，评测集是几个月前的一次性考卷；没有版本绑定、门禁与灰度。</p>
+  <p><span class="stage">修复</span>建立评估闭环：线上采样 + 用户反馈信号（点踩、转人工、低分）回流失败样本；评测集持续更新；prompt/模型/工具/上下文策略作为发布单元过 CI 门禁；灰度放量并监控线上指标，异常回滚；每周复盘失败模式。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">背压 Backpressure</span></td><td>队列无限增长，内存与延迟雪崩</td><td>高并发入口与下游限流</td><td>以为排队总比拒绝好；过载时要快速失败</td></tr>
+<tr><td><span class="term">信号量 / 并发上限</span></td><td>下游被打爆、连接池耗尽</td><td>保护模型与工具下游</td><td>只限入口不限在途请求数</td></tr>
+<tr><td><span class="term">任务队列</span></td><td>突发流量直接打到 worker，无法削峰与公平调度</td><td>异步任务、多租户调度</td><td>以为加了队列延迟就变好；要配合背压</td></tr>
+<tr><td><span class="term">Little's Law</span></td><td>拍脑袋估并发与副本数</td><td>容量规划</td><td>只看并发连接数，不看 token 吞吐</td></tr>
+<tr><td><span class="term">记忆分层</span></td><td>长会话失忆、跨会话失忆、上下文超窗</td><td>多轮与长期 Agent</td><td>以为上下文越长记忆越好</td></tr>
+<tr><td><span class="term">记忆断层</span></td><td>用户反复提供同一信息，体验崩坏</td><td>长会话、多代理、跨会话</td><td>归因于「模型笨」而不是架构缺层</td></tr>
+<tr><td><span class="term">评估闭环 / 数据飞轮</span></td><td>回归无人知，同类错误反复发生</td><td>所有生产 Agent 的持续迭代</td><td>以为有离线评测集就够，不做线上回流</td></tr>
+<tr><td><span class="term">线上采样</span></td><td>问题无法复现、无法定位版本</td><td>线上质量监控</td><td>采样不带 trace 与版本，等于没采</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：并发是容量问题，记忆是架构问题，评估是制度问题</h2>
+<ul>
+  <li><strong>入口限流 → 队列 → worker 并发上限 → 下游超时熔断</strong>：每一层都要有上限与降级，不把压力一路传到 GPU。</li>
+  <li><strong>按 token 吞吐而不是连接数规划副本</strong>：Little's Law 算并发，实测吞吐算副本；压缩上下文与 Prefix Caching 往往最省钱（见 12、14）。</li>
+  <li><strong>记忆分层 + 事实外置</strong>：工作记忆控预算，会话记忆存状态与摘要，长期记忆按需检索；关键事实由程序维护，不靠模型记。</li>
+  <li><strong>评估闭环是制度</strong>：采样、回流、门禁、灰度、复盘缺一不可；每次发布绑定 prompt/模型/工具/上下文版本，可回滚。</li>
+  <li><strong>反模式</strong>：同步阻塞 + 无限排队；只靠原始历史记忆；评测集一成不变；改了东西直接全量；没有 trace 与版本信息。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜容量估算</strong><p>峰值 5 QPS，每次请求平均输入 2000 tokens、输出 300 tokens，单副本实测吞吐 1500 tokens/s。需要几个副本？还有哪些降本手段？</p></div>
+<div class="answer"><strong>参考答案：</strong>每请求 2300 tokens，5 QPS 需要 11,500 tokens/s，11,500 ÷ 1500 ≈ 7.7，至少 8 个副本，留 30% 余量约 10~11 个。Little's Law 检查在途：5 QPS × 4 秒 = 20，远低于并发上限，说明瓶颈在 token 吞吐而非连接数。降本手段：压缩上下文与工具定义、Prefix Caching 复用固定前缀、缩短输出、简单请求路由到小模型、缓存高频问答。</div>
+<div class="exercise"><strong>题 2｜修复记忆断层</strong><p>用户第 3 轮给出订单号，第 20 轮问进度时模型却反问订单号。请给出三层记忆的修复方案。</p></div>
+<div class="answer"><strong>参考答案：</strong>工作记忆：按预算裁剪上下文；会话记忆：每轮抽取订单号、步骤、约束写入 <code>facts</code> 结构化状态并每轮注入，最近 N 轮保留原文，更早历史按固定字段摘要并保留来源 ID；长期记忆：按 <code>user_id</code> 关联用户档案与历史摘要，按需检索。另加评测用例覆盖「关键信息出现在早期轮次」的长会话，监控摘要是否丢事实。</div>
+<div class="exercise"><strong>题 3｜设计评估闭环</strong><p>线上发现三类新失败：工具超时导致答非所问、长会话忘订单号、被注入后越权查询。如何让评测集与门禁持续覆盖？</p></div>
+<div class="answer"><strong>参考答案：</strong>① 线上采样完整 trace 并记录版本；② 用用户点踩、转人工、低 Judge 分、工具异常等信号识别失败样本，脱敏去重后标注失败类型（工具超时 / 记忆断层 / 注入越权）；③ 将三类样本分别加入评测集并配确定性断言（超时降级话术、事实保留、越权拒绝）与 Judge 评分；④ CI 门禁与基线对比，改动不通过即阻断；⑤ 灰度观察线上指标并回滚异常版本；⑥ 每周复盘失败模式，补用例与规则。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>并发链路里有哪些必须设的上限？背压与降级分别在什么时候触发？</li>
+  <li>为什么连接数不是唯一瓶颈？如何用 Little's Law 与 token 吞吐估算副本数？</li>
+  <li>记忆分哪三层？关键事实为什么要外置？如何避免摘要断层与跨会话断层？</li>
+  <li>评估闭环包含哪些环节？线上失败如何变成门禁用例？</li>
+  <li>流式响应下客户端断线应该发生什么？不做会怎样？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>运行时机制补齐后，看生态与工具选型：<a href="./17-多框架生态与Agent-Skills.html">17 多框架生态与 Agent Skills</a> 讲 DeepAgents、AgentScope、Skills 与 Managed Agent；<a href="./06-智能体效果评测与回归.html">06 智能体效果评测与回归</a> 回看评测框架；<a href="./14-Context-Engineering上下文工程.html">14 Context Engineering 与上下文工程</a> 回看上下文预算；<a href="./03-Python与FastAPI生产级服务.html">03 Python 与 FastAPI 生产级服务</a> 回看异步服务。也可回 <a href="./00-智能体架构师技能地图.html">技能地图</a>。</p>
+
+<footer>智能体架构师学习手册 · 16/20 · Agent 高并发、记忆断层与评估闭环</footer>
+</div>
+</body>
+</html>

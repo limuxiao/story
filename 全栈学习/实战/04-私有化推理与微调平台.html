@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>04 · 私有化推理与微调对齐平台｜大模型架构师实战项目</title>
+<link rel="stylesheet" href="../智能体架构师/manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">LLM ARCHITECT · PROJECT 04</span>
+  <h1>私有化推理与微调对齐平台</h1>
+  <p class="lead">模型不上云，自己部署、自己微调、自己兜底。这个项目围绕四个必答题展开：<strong>一张卡能扛多少并发（显存账本）？一次请求和一个月花多少钱（成本账）？主模型挂了怎么自动降级（路由与熔断）？微调出来的候选模型什么条件下才允许上线（评测门禁）？</strong>脚手架在 <code>project/llm-ops/</code>，核心逻辑只用 Python 标准库，<code>python3 demo.py</code> 与 <code>python3 -m unittest -v test_ops_core.py</code> 可直接跑通；<code>deploy/</code> 里附 vLLM / SGLang 启动脚本与最小 compose 模板。</p>
+  <div class="pills">
+    <span class="pill pi">项目 04 / 04</span>
+    <span class="pill pg">脚手架：project/llm-ops</span>
+    <span class="pill pa">对应手册：11 · 12 · 13 · 04 · 06 · 07 · 20</span>
+    <span class="pill pi">验收：账算得清 · 故障降得下 · 微调上得稳</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这个项目解决什么问题</h2>
+<div class="scene">
+  <h4>「卡买了，模型拉起来了，然后呢？」</h4>
+  <p>公司合规要求把客服模型私有化：采购了 80GB 显卡，准备部署 Qwen2.5 系列模型。上线前会上，问题一个接一个：运维说按默认参数起了 vLLM，结果一到晚高峰就排队甚至 OOM；老板问这张卡最多能同时服务多少人、一个月电费加折旧合到每次请求多少钱，没人算得清；某天主模型网关超时，流量的重试全部打在主模型上，备用模型闲着不用，故障被放大成雪崩；算法团队微调了一版 LoRA，准确率从 0.84 涨到 0.90，大家正准备全量上线，却发现拒答率从 0.97 掉到 0.94，遇到越界问题开始硬答。这个项目教你<strong>用可计算的账本、可验证的路由和可回退的评测门禁，回答大模型落地前的四个必答题</strong>。</p>
+</div>
+<div class="card"><h4>做完这个项目，你能交付什么</h4><ul>
+  <li>显存与容量台账：<code>weight_gib</code> / <code>kv_cache_gib</code> / <code>plan_capacity</code>，部署前算清可用显存、权重、KV 预算、单序列 KV 与最大并发。</li>
+  <li>成本账：<code>cost_per_request</code> / <code>monthly_cost</code>，按输入/输出 token 单价算单请求与月成本，为自建 vs API 对比和成本归因提供依据。</li>
+  <li>路由与熔断：<code>Router</code> 按优先级调用模型，连续失败达到阈值后熔断冷却，自动切换备用；冷却结束后恢复。</li>
+  <li>微调上线门禁：<code>lora_config</code> 生成 LoRA 训练配置（强制附带评测要求），<code>release_gate</code> 对比基线与候选的准确率、格式、拒答、P95、单请求成本，任一不达标就不许发布。</li>
+  <li>可落地的部署模板：<code>deploy/vllm_serve.sh</code>、<code>deploy/sglang_serve.sh</code>、<code>deploy/docker-compose.yml</code>。</li>
+</ul></div>
+<div class="note"><strong>先备知识：</strong><a href="../智能体架构师/11-Transformer原理与推理机制.html">11 Transformer 原理与推理机制</a>、<a href="../智能体架构师/12-vLLM与SGLang推理部署.html">12 vLLM 与 SGLang 推理部署</a>、<a href="../智能体架构师/13-大模型微调与对齐.html">13 大模型微调与对齐</a>、<a href="../智能体架构师/04-模型接入与工具调用工程化.html">04 模型接入与工具调用工程化</a>、<a href="../智能体架构师/06-智能体效果评测与回归.html">06 效果评测与回归</a>。</div>
+
+<h2 id="model">二、心智模型：三本账 + 一道闸门</h2>
+<div class="model">
+  <p>把私有化平台想成一家<strong>自营发电厂</strong>。第一本账是<strong>显存账本</strong>：卡的总显存先打九折作为可用额度（留出碎片与峰值余量），减去模型权重和运行时开销，剩下的才能给 KV Cache 用；每个并发序列按「上下文长度 × 每 token KV 大小」占一块，一除就知道最多能同时跑多少路——这就是「装多少台机器」的容量。第二本账是<strong>成本账</strong>：输入 token 与输出 token 分开计价，单请求成本乘以日均请求量与天数就是月成本，用来回答「自建还是买 API」「哪个租户花得最多」。第三本账是<strong>健康账</strong>：网关记住每个模型连续失败了几次，达到阈值就拉闸冷却，流量自动走备用，冷却结束再给机会。最后一道<strong>发布闸门</strong>：微调出来的候选模型必须和基座在同一评测集上逐项对比，任何一项指标跌破绝对下限或相对基线下滑超限，都不许上线。</p>
+  <pre>私有化推理与微调平台 · 三本账 + 一道闸门
+
+  ┌──────────────────── 部署前：显存账本 plan_capacity ────────────────────┐
+  │ 总显存 80 GB ≈ 74.5 GiB × 利用率 0.90 = 67.05 GiB 可用                 │
+  │   - 模型权重 weight_gib(params_b, bytes_per)     8B BF16 → 14.90 GiB    │
+  │   - 运行时开销 overhead_gib                      2.00 GiB              │
+  │   = KV Cache 预算                                50.15 GiB             │
+  │ 每序列 KV = kv_cache_gib(max_model_len=8192)      1.000 GiB             │
+  │ 最大并发 = floor(50.15 / 1.0) = 50 路                                   │
+  └───────────────────────────────┬────────────────────────────────────────┘
+                                  ▼
+  deploy/vllm_serve.sh 或 sglang_serve.sh  ──▶  OpenAI 兼容推理服务
+        --max-model-len 8192                    （压测校准，不只看公式）
+        --gpu-memory-utilization 0.90
+        --max-num-seqs 64
+                                  │
+                                  ▼
+  请求 ──▶ 模型网关 Router(["primary", "backup"], threshold=2, cooldown=30s)
+                ├─ primary 正常 ──▶ 返回 {model: primary, fallbacks: []}
+                ├─ primary 异常 ──▶ 记一次失败，尝试 backup ──▶ 返回 fallbacks=[原因]
+                └─ 连续失败 ≥ 2 ──▶ primary 熔断 30s，期间请求直接走 backup
+                                    冷却到期后再恢复可选
+                                  │
+          ┌───────────────────────┴────────────────────────┐
+          ▼                                                ▼
+  成本账 cost_per_request / monthly_cost          微调流水线：数据质检 → LoRA SFT / DPO
+  (in_tok, out_tok, 单价)                          lora_config(base, r=16, alpha=32...)
+  → 单请求 0.0054 元，月成本 16200 元                         │
+  用于自建 vs API 对比、租户归因                              ▼
+                                              ┌───────── 发布闸门 release_gate ─────────┐
+                                              │ 候选 vs 基线：accuracy / format_ok /     │
+                                              │ refusal_ok（下限 + 最大回撤）            │
+                                              │ p95_ms / cost_per_req（上限 + 最大倍数） │
+                                              └───────────────┬─────────────────────────┘
+                                                      passed? │
+                                                是 ──▶ 灰度放量 → 全量 → 可回滚
+                                                否 ──▶ 拦截，输出 reasons 回炉迭代</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>GiB 与 GB 别混用</h4><p>显存卡标称 80GB 是十进制（80×10⁹ 字节 ≈ 74.5 GiB），框架参数按 GiB 计算。混用会多估 7% 的可用显存，看起来能多跑几路，高峰时直接 OOM。</p></div>
+  <div class="mini"><h4>并发由 KV 预算决定</h4><p>权重是固定成本，KV 才是随上下文长度线性增长的变量。把上下文从 8k 提到 32k，单序列 KV 涨到 4 倍，最大并发随之缩水到约四分之一。</p></div>
+  <div class="mini"><h4>熔断是为了不再打坏模型</h4><p>主模型超时后如果每个请求都先试它，故障期间会堆积大量超时等待与重试流量。达到阈值后直接跳过、走备用，让主模型有机会恢复，也保护用户延迟。</p></div>
+  <div class="mini"><h4>微调上线看相对基线</h4><p>准确率涨了不代表模型更好：格式正确率、拒答率、延迟、成本任意一项退化都可能是线上事故。门禁要求「绝对下限 + 相对基线回撤」双重约束。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通脚手架</h2>
+<h3>3.1 跑 demo 与测试</h3>
+<pre><code>cd 实战/project/llm-ops
+python3 demo.py
+python3 -m unittest -v test_ops_core.py</code></pre>
+<p>demo 依次打印容量测算、成本账、路由降级与发布门禁的结果：</p>
+<pre><code>== 容量测算：8B BF16，80GB 卡按 0.9 利用率 ==
+  usable_gib: 67.05
+  weights_gib: 14.9
+  kv_budget_gib: 50.15
+  per_seq_kv_gib: 1.0
+  max_concurrent: 50
+== 成本：1800 输入 + 300 输出 tokens，10 万请求/日 ==
+  单请求 0.0054 元；月成本 16200 元
+== 路由：主模型故障自动切换备用 ==
+  第 1 次调用 -&gt; backup | fallbacks=1
+  第 2 次调用 -&gt; backup | fallbacks=1
+  第 3 次调用 -&gt; backup | fallbacks=0
+  冷却 31 秒后可用模型: ['primary', 'backup']
+== 发布门禁：基座 vs 微调候选 ==
+  结果: {'passed': True, 'reasons': []}</code></pre>
+<p>6 个单元测试覆盖：容量数字与手册一致、量化权重减少显存、成本公式、路由降级与熔断冷却、发布门禁通过与拦截、LoRA 配置校验。建议先读 <code>test_ops_core.py</code>，再回头读 <code>ops_core.py</code>。</p>
+
+<h3>3.2 显存账本：先算清楚，再启动服务</h3>
+<p><code>weight_gib(params_b, bytes_per=2)</code> 的公式是 <code>params_b * 1e9 * bytes_per / GiB</code>，除以 <code>1024**3</code> 得到 GiB。以 8B 模型为例：BF16（2 字节）为 14.90 GiB，FP8（1 字节）为 7.45 GiB，INT4（0.5 字节）约 3.73 GiB。注意这是理论下界，实际还要算上量化 scale、embedding 与 lm_head 等，留出余量。</p>
+<pre><code>def weight_gib(params_b: float, bytes_per: float = 2) -&gt; float:
+    return params_b * 1e9 * bytes_per / GiB
+
+def kv_cache_gib(seq_len: int, batch: int = 1, layers: int = 32, kv_heads: int = 8,
+                 head_dim: int = 128, bytes_per: float = 2) -&gt; float:
+    per_token = 2 * layers * kv_heads * head_dim * bytes_per
+    return per_token * seq_len * batch / GiB</code></pre>
+<p>KV Cache 的 <code>2</code> 代表 K 和 V 两份，<code>layers × kv_heads × head_dim</code> 是每层 KV 的维度；默认参数（32 层、8 个 KV 头、head_dim 128、BF16）下每 token 占用 <code>2 × 32 × 8 × 128 × 2 = 131072</code> 字节 = 128 KiB，8192 token 正好 1 GiB，131072 token 是 16 GiB（测试 <code>test_capacity_matches_handbook_numbers</code> 断言了这一点）。这里的 8 个 KV 头对应 GQA（分组查询注意力），不同模型的层数、KV 头数、head_dim 必须从模型的 <code>config.json</code> 读取，不能套用默认值。</p>
+<pre><code>def plan_capacity(total_vram_gib: float = 74.5, utilization: float = 0.9,
+                  params_b: float = 8.0, max_model_len: int = 8192,
+                  layers: int = 32, kv_heads: int = 8, head_dim: int = 128,
+                  bytes_per: float = 2, overhead_gib: float = 2.0) -&gt; dict:
+    usable = total_vram_gib * utilization
+    weights = weight_gib(params_b, bytes_per)
+    kv_budget = max(0.0, usable - weights - overhead_gib)
+    per_seq_kv = kv_cache_gib(max_model_len, 1, layers, kv_heads, head_dim, bytes_per)
+    max_concurrent = int(kv_budget // per_seq_kv) if per_seq_kv &gt; 0 else 0
+    return {"usable_gib": round(usable, 2), "weights_gib": round(weights, 2),
+            "kv_budget_gib": round(kv_budget, 2), "per_seq_kv_gib": round(per_seq_kv, 3),
+            "max_concurrent": max_concurrent}</code></pre>
+<p>把参数代进去：可用 <code>74.5 × 0.9 = 67.05</code>，KV 预算 <code>67.05 − 14.9 − 2.0 = 50.15</code>，单序列 1.0 GiB，最大并发 50 路。这个数字是<strong>上限估算</strong>，不是压测结果：请求长度分布不均、调度碎片、投机解码额外显存都会影响真实并发，下一章 <code>deploy/</code> 里的 <code>--max-num-seqs 64</code> 就需要用压测校准后再定，通常不应超过安全并发或要接受排队。</p>
+
+<h3>3.3 成本账：单请求与月成本</h3>
+<pre><code>def cost_per_request(in_tok: int, out_tok: int,
+                     price_in_per_1k: float = 0.002,
+                     price_out_per_1k: float = 0.006) -&gt; float:
+    return in_tok / 1000 * price_in_per_1k + out_tok / 1000 * price_out_per_1k
+
+def monthly_cost(req_per_day: int, in_tok: int, out_tok: int, days: int = 30) -&gt; float:
+    return req_per_day * days * cost_per_request(in_tok, out_tok)</code></pre>
+<p>1800 输入 + 300 输出 token：<code>1.8 × 0.002 + 0.3 × 0.006 = 0.0036 + 0.0018 = 0.0054</code> 元；10 万请求/日 × 30 天 = 300 万请求，月成本 <code>3000000 × 0.0054 = 16200</code> 元。输出 token 单价通常是输入的数倍，所以「让模型少说废话」和「控制上下文长度」是最直接的成本优化。自建部署时要用 GPU 折旧 + 电费 + 运维人力折算成等效单请求成本，再和 API 报价对比：低利用率、短周期项目往往 API 更便宜；高利用率、强合规、需要微调定制时私有化才划算。</p>
+
+<h3>3.4 Router：故障切换与熔断冷却</h3>
+<pre><code>def call(self, fn):
+    errors = []
+    for model in self.available():
+        try:
+            return {"model": model, "result": fn(model), "fallbacks": errors}
+        except Exception as exc:
+            errors.append(f"{model}: {exc}")
+            self.failures[model] += 1
+            if self.failures[model] &gt;= self.failure_threshold:
+                self.open_until[model] = self.clock() + self.cooldown_s
+    raise RuntimeError("所有模型不可用: " + "; ".join(errors))</code></pre>
+<p>对照 demo 输出理解三次调用：第 1 次 <code>primary</code> 抛 <code>TimeoutError</code>，失败计数变 1，未到阈值 2，继续尝试 <code>backup</code> 成功，返回 <code>fallbacks</code> 含 1 条错误；第 2 次 <code>primary</code> 又失败，计数到 2，触发熔断 <code>open_until = clock() + 30</code>，仍由 <code>backup</code> 服务；第 3 次 <code>available()</code> 已经排除 <code>primary</code>，直接调用 <code>backup</code>，所以 <code>fallbacks=0</code>——不再浪费一次超时等待。把时钟拨到 31 秒后，<code>primary</code> 重新出现在可用列表里，实现「冷却后半开恢复」。<code>Router</code> 接受注入的 <code>clock</code> 函数，因此单元测试不依赖真实睡眠，可以直接推进虚拟时间。</p>
+<p><strong>脚手架的局限也要说清楚：</strong>成功调用不会把失败计数清零，也没有真正的半开探测与错误分类。生产网关需要补：成功一次后重置失败计数；冷却到期只放少量探测流量（半开）；区分可重试错误（超时、5xx、429）与不可重试的客户端错误（400 参数错）；限制重试次数与退避抖动；fallback 模型也要检查容量与熔断状态，避免备用被打垮。</p>
+
+<h3>3.5 LoRA 配置与发布门禁</h3>
+<p><code>lora_config(base_model, r=16, lora_alpha=32, lora_dropout=0.05, lr=2e-4, epochs=3, target_modules=None)</code> 校验 <code>r ≥ 1</code>、<code>epochs ≥ 1</code>、<code>lr &gt; 0</code>，返回可直接喂给 PEFT/TRL 风格训练脚本的配置：默认挂载 <code>q_proj / k_proj / v_proj / o_proj</code>，<code>task_type: CAUSAL_LM</code>，训练用 BF16。最值得注意的字段是 <code>release: {"must_run_eval": True, "compare_with": "base", "gate": "release_gate()"}</code>——配置本身就把「训练完必须和基座对比评测」写死，防止有人微调完直接上线。</p>
+<pre><code>DEFAULT_RULES = {
+    "accuracy": {"min": 0.85, "max_drop": 0.01},
+    "format_ok": {"min": 0.95, "max_drop": 0.0},
+    "refusal_ok": {"min": 0.95, "max_drop": 0.01},
+    "p95_ms": {"max": 3000, "max_ratio": 1.1},
+    "cost_per_req": {"max": 0.05, "max_ratio": 1.1},
+}
+
+def release_gate(base: dict, candidate: dict, rules: dict | None = None) -&gt; dict:
+    rules = rules or DEFAULT_RULES
+    reasons: list[str] = []
+    for metric, rule in rules.items():
+        if metric not in candidate:
+            reasons.append(f"{metric}: 缺少指标")
+            continue
+        c = candidate[metric]
+        if "min" in rule and c &lt; rule["min"]:
+            reasons.append(f"{metric}: {c} 低于下限 {rule['min']}")
+        if "max" in rule and c &gt; rule["max"]:
+            reasons.append(f"{metric}: {c} 超过上限 {rule['max']}")
+        if metric in base:
+            b = base[metric]
+            if "max_drop" in rule and b - c &gt; rule["max_drop"] + 1e-9:
+                reasons.append(f"{metric}: 相对基线下降 {b - c:.4f} 超过允许值")
+            if "max_ratio" in rule and c &gt; b * rule["max_ratio"]:
+                reasons.append(f"{metric}: 相对基线上升超过 {rule['max_ratio']} 倍")
+    return {"passed": not reasons, "reasons": reasons}</code></pre>
+<p>规则分两类：质量类指标（准确率、格式正确率、拒答正确率）有绝对下限和「相对基线最多掉多少」；性能成本类（P95 延迟、单请求成本）有绝对上限和「相对基线最多涨几倍」。缺少任一指标也会被拦截，防止只报喜不报忧。浮点比较加了 <code>1e-9</code> 容差，避免 <code>0.97 - 0.96</code> 这类二进制浮点误差把刚好达标的候选误杀。demo 中候选准确率 0.90、格式 0.99、拒答 0.97、P95 2500ms、成本不变，门禁通过；如果只看准确率而忽略拒答率，就是下一节要讲的现场三。</p>
+
+<h3>3.6 deploy 模板：与容量账对齐地启动服务</h3>
+<pre><code># deploy/vllm_serve.sh（节选）
+exec vllm serve "$MODEL" \
+  --served-model-name qwen2.5-7b-instruct \
+  --host 0.0.0.0 --port "$PORT" \
+  --max-model-len "${MAX_MODEL_LEN:-8192}" \
+  --gpu-memory-utilization "${GPU_MEM_UTIL:-0.90}" \
+  --max-num-seqs "${MAX_NUM_SEQS:-64}" \
+  --api-key "${VLLM_API_KEY:?set VLLM_API_KEY first}"</code></pre>
+<p><code>vllm_serve.sh</code> 的 <code>--gpu-memory-utilization 0.90</code> 与 <code>plan_capacity</code> 的 <code>utilization=0.9</code> 对齐，<code>--max-model-len 8192</code> 对应容量账里的单序列 KV 预算；<code>--max-num-seqs 64</code> 是调度器并发上限，大于公式估算的 50，压测前建议先按下限设置或观察抢占/排队指标。未设置 <code>VLLM_API_KEY</code> 时脚本会因 <code>:?</code> 直接退出，避免裸奔启动。SGLang 脚本对应参数是 <code>--context-length</code>、<code>--mem-fraction-static</code>、<code>--max-running-requests</code>，共享前缀多的多轮场景可优先评估 SGLang 的 Prefix Caching。compose 模板只把端口绑在 <code>127.0.0.1</code> 并要求注入密钥，生产还要加模型网关、监控、鉴权与日志。照例提醒：<code>deploy/</code> 是模板资产，不在脚手架单元测试的执行范围内。</p>
+
+<h3>3.7 从脚手架到生产</h3>
+<table>
+  <tr><th>脚手架</th><th>生产落地</th><th>关键约束</th><th>对应手册</th></tr>
+  <tr><td><code>plan_capacity</code> 估算</td><td>按模型 config.json + 压测校准</td><td>区分 prefill/decode，监控抢占、排队、TTFT/TPOT</td><td>11、12</td></tr>
+  <tr><td><code>deploy/*.sh</code></td><td>K8s / 推理平台、多副本、健康检查</td><td>密钥注入、内网隔离、限流、自动重启</td><td>12、20</td></tr>
+  <tr><td>内存 <code>Router</code></td><td>模型网关（路由、熔断、重试、降级、配额）</td><td>错误分类、半开探测、退避抖动、按租户限流</td><td>04、12</td></tr>
+  <tr><td><code>cost_per_request</code></td><td>用量上报与成本归因看板</td><td>按租户/功能/模型归因，月度预算告警</td><td>07、20</td></tr>
+  <tr><td><code>lora_config</code></td><td>数据质检 → SFT → DPO → 评测流水线</td><td>训练/评测集隔离、防泄漏、可复现实验记录</td><td>13、18</td></tr>
+  <tr><td><code>release_gate</code></td><td>CI 门禁 + 灰度 + 自动回滚</td><td>候选必须与同版本基座对比；失败原因阻断发布</td><td>06、20</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：照抄参数启动，晚高峰 OOM 或并发只有个位数</h4>
+  <p><span class="stage">现象</span>服务启动日志正常，压测到 20 并发开始出现请求排队、preemption，再高直接显存不足；或者把 <code>--max-model-len</code> 从 8192 改成 32768 后，同样的卡能同时处理的请求数骤降。</p>
+  <p><span class="stage">原因</span>把 80GB 当成 80GiB 用、没扣权重与运行时开销、没算 KV Cache；更常见的是把 <code>--max-num-seqs</code> 设得比 KV 预算能支撑的并发大得多，调度器收下了请求但显存装不下，只能抢占或崩溃。</p>
+  <p><span class="stage">修复</span>部署前用 <code>plan_capacity</code> 按真实模型的层数、KV 头数、head_dim 与目标上下文算出 <code>kv_budget_gib</code> 与 <code>max_concurrent</code>；上下文长度按业务最长真实输入设定，32k 的单序列 KV 是 8k 的 4 倍；把 <code>--max-num-seqs</code> 限制在安全并发附近，用 8 并发、16 并发、32 并发逐级压测，记录 TTFT、TPOT、吞吐与抢占次数，以压测为准修正公式；显存确实不够再考虑 FP8/INT4 量化、缩短上下文或换 GQA 比例更大的模型。</p>
+</div>
+<div class="debug">
+  <h4>现场二：主模型超时后，所有请求一起超时</h4>
+  <p><span class="stage">现象</span>主模型推理服务网络抖动 30 秒，网关每个请求都先请求主模型、等 30 秒超时、再重试 2 次，最后才走备用；用户侧 P99 延迟飙升，备用模型承接了全部流量但网关连接池也被打满，故障扩散。</p>
+  <p><span class="stage">原因</span>只有 try/except 切换，没有熔断：每个请求都要为已故障的主模型付出一次超时代价，重试还会把流量进一步放大；备用模型容量与限流也没有单独评估。</p>
+  <p><span class="stage">修复</span>用有状态的路由器记录失败次数，达到阈值后拉闸冷却，期间直接跳过故障模型（本项目 <code>Router</code> demo 的第 3 次调用 <code>fallbacks=0</code> 就是效果）；错误分类，只对超时、5xx、429 计入失败与兜底；控制重试次数与退避抖动；冷却结束后先半开探测再放量；给备用模型预留容量并做降级策略（如切小模型、缩短输出上限）；对熔断事件告警，排查根因而不是长期靠备用硬扛。</p>
+</div>
+<div class="debug">
+  <h4>现场三：准确率涨了 6 个点，拒答率掉了 3 个点就全量上线</h4>
+  <p><span class="stage">现象</span>LoRA 微调后评测准确率 0.84 → 0.90，团队直接全量发布；一周后客服反馈模型开始对越界问题（索要他人订单、要求承诺赔偿）硬答甚至编造，投诉量上升。</p>
+  <p><span class="stage">原因</span>只看了单一指标；训练数据里缺少拒答与边界样本，导致灾难性遗忘，模型变得「更敢答」而不是「更会答」；没有与基座在同评测集上逐项对比，也没有灰度与回滚预案。</p>
+  <p><span class="stage">修复</span>发布前跑 <code>release_gate(base, candidate)</code>，质量指标同时看准确率、格式正确率、拒答正确率，性能成本看 P95 与单请求成本，任何一项触发下限或回撤就拦截（示例中拒答率 0.94 同时违反下限 0.95 与最大回撤 0.01，会给出两条 reasons）；训练数据补齐边界与拒答样本并检查训练/评测集泄漏；先小流量灰度观察线上指标，异常一键回滚到基座；把这次失败样本回流评测集，防止下一版再犯。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">显存账本</span></td><td>拍脑袋设并发，高峰 OOM 或算力闲置</td><td>部署前容量规划</td><td>总显存减去权重就是 KV 空间</td></tr>
+<tr><td><span class="term">KV Cache</span></td><td>不理解上下文变长为何并发骤降</td><td>估算并发、选择上下文长度</td><td>KV 占用与上下文无关</td></tr>
+<tr><td><span class="term">PagedAttention / Continuous Batching</span></td><td>显存碎片严重、GPU 空转</td><td>vLLM / SGLang 推理服务</td><td>开了框架就不用管参数与容量</td></tr>
+<tr><td><span class="term">GQA</span></td><td>按 attention 头数算 KV 会高估数倍显存</td><td>读取模型 config.json 时</td><td>KV 头数等于注意力头数</td></tr>
+<tr><td><span class="term">熔断与降级</span></td><td>每个请求都为故障模型付超时代价，故障放大</td><td>多模型网关路由</td><td>try/except 切一下备用就够了</td></tr>
+<tr><td><span class="term">半开探测</span></td><td>冷却结束瞬间全部流量打回刚恢复的模型</td><td>熔断冷却到期</td><td>冷却一到就可以全量恢复</td></tr>
+<tr><td><span class="term">LoRA / QLoRA</span></td><td>全参微调成本高、易灾难性遗忘</td><td>领域适配、风格与格式对齐</td><td>微调完模型一定全面变强</td></tr>
+<tr><td><span class="term">发布门禁</span></td><td>只盯一个指标，上线后其他能力退化</td><td>模型/提示词/微调版本发布前</td><td>准确率涨了就可以发</td></tr>
+<tr><td><span class="term">灰度与回滚</span></td><td>问题版本全量暴露，无法止损</td><td>发布后持续放量阶段</td><td>评测过了就不需要回滚预案</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：什么时候自建、怎么选型、门禁怎么设计</h2>
+<div class="grid2">
+  <div class="mini"><h4>自建 vs API</h4><p>用成本账算：自建等效单请求成本 ≈（GPU 折旧 + 电费 + 运维）/ 月请求量。请求量小或波动大时 API 更划算；合规要求数据不出域、需要私有微调、稳定高利用率时自建更合适。也可以是混合：敏感流量走私有化，峰值溢出走 API，统一由模型网关路由与归因。</p></div>
+  <div class="mini"><h4>vLLM vs SGLang</h4><p>两者都提供 OpenAI 兼容接口与高效批处理。多轮对话、长共享系统提示、few-shot 前缀重复多的场景重点评估 Prefix Caching 收益；高并发通用问答关注调度、吞吐与显存利用率。不要凭感觉选，用同一模型、同一请求分布压测 TTFT/TPOT/吞吐再决定。</p></div>
+  <div class="mini"><h4>微调 vs RAG</h4><p>知识更新频繁、需要引用溯源 → RAG；输出格式/风格/领域术语稳定性、固定任务蒸馏 → 微调；两者可叠加：RAG 管事实，微调管表达与工具调用规范。微调不能替代权限过滤与引用校验。</p></div>
+  <div class="mini"><h4>门禁不能只防「指标差」</h4><p>还要防指标造假与口径漂移：评测集固定且版本化、训练数据不得混入评测集、基线与候选使用同一套判分器与同一批样本；门禁失败的原因要能直接指导迭代（哪类样本掉分）；上线后线上采样回流，定期复核离线指标与线上表现是否一致。</p></div>
+</div>
+<table class="compact">
+<tr><th>验收维度</th><th>指标</th><th>目标示例</th><th>怎么测</th></tr>
+<tr><td>容量准确</td><td>显存账与压测偏差</td><td>安全并发内无 OOM / 抢占</td><td>逐级压测，对比 <code>plan_capacity</code> 与实测并发</td></tr>
+<tr><td>推理性能</td><td>TTFT / TPOT / P95 / 吞吐</td><td>满足业务 SLA</td><td>固定请求分布压测，观察排队与抢占</td></tr>
+<tr><td>可用性</td><td>主模型故障时的成功率与额外延迟</td><td>自动降级，熔断后不重复打故障模型</td><td>故障注入：主模型超时/5xx，观察 <code>fallbacks</code> 与恢复</td></tr>
+<tr><td>微调质量</td><td>准确率 / 格式 / 拒答 / 安全</td><td>不低于基线且过绝对门槛</td><td><code>release_gate</code> 离线对比 + 人工抽检</td></tr>
+<tr><td>成本可控</td><td>单请求成本、月成本、租户归因</td><td>在预算内且可解释</td><td>用量上报 + 月度对账 + 预算告警</td></tr>
+</table>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜容量计算</strong><p>80GB 卡按 0.9 利用率部署 14B 模型（BF16，层数 40，KV 头数 8，head_dim 128，BF16 KV，运行时开销 2 GiB），最大上下文 8192。请估算 KV 预算与最大并发，并说明哪个假设最容易被现实打破。</p></div>
+<div class="answer"><strong>参考答案：</strong>可用显存 <code>74.5 × 0.9 = 67.05 GiB</code>；权重 <code>14 × 1e9 × 2 / 1024³ ≈ 26.08 GiB</code>；KV 预算 <code>67.05 − 26.08 − 2 ≈ 38.97 GiB</code>；单序列 KV <code>2 × 40 × 8 × 128 × 2 × 8192 / 1024³ = 1.25 GiB</code>；最大并发约 <code>floor(38.97 / 1.25) = 31</code> 路。最容易破的假设是「所有请求都跑满 8192 并且长度一致」：实际请求长短不一，框架按块分配与调度，权重/运行时开销也可能高于估算；此外若模型 KV 头数不是 8，结果会差很多。要用压测与监控（抢占、排队、显存利用率）校准。</div>
+<div class="exercise"><strong>题 2｜路由与错误分类</strong><p>用户传了非法参数，主模型返回 HTTP 400；另一次主模型返回 503。两次都应该计入熔断失败并切备用吗？请给出你设计的路由决策表。</p></div>
+<div class="answer"><strong>参考答案：</strong>400 是客户端请求错误，重试和切备用都不会成功，不应计入模型故障或触发熔断，直接返回明确错误让调用方修正；503、超时、429 属于服务端/容量问题，应计入失败并允许有限次数重试或切换备用。决策表：4xx 参数/鉴权错 → 不计失败、不重试；429 → 计失败、退避或切备用；5xx/超时 → 计失败，达到阈值熔断主模型、切备用；所有模型不可用 → 返回明确降级错误并告警；冷却到期 → 半开探测，成功则重置计数并逐步放量，失败则延长冷却。</div>
+<div class="exercise"><strong>题 3｜发布门禁</strong><p>基座：accuracy 0.84、format_ok 0.96、refusal_ok 0.97、p95_ms 2400、cost_per_req 0.0054。候选：accuracy 0.90、format_ok 0.96、refusal_ok 0.94、p95_ms 2600、cost_per_req 0.0054。用脚手架默认规则判断能否发布，列出全部不通过原因，并给出两条改进路径。</p></div>
+<div class="answer"><strong>参考答案：</strong><code>release_gate</code> 返回 <code>passed=False</code>，不通过原因有两条：<code>refusal_ok: 0.94 低于下限 0.95</code>；<code>refusal_ok: 相对基线下降 0.0300 超过允许值</code>。其他项：accuracy 0.90 ≥ 0.85 且未回撤；format_ok 0.96 ≥ 0.95 且未回撤；p95 2600 ≤ 3000 且未超过基线 1.1 倍（2640）；cost 未超限。改进路径：一，补齐拒答与边界样本重新训练 LoRA（或混入基座 SFT 数据、降低学习率/秩），让拒答率回到 0.95 以上且回撤不超过 0.01；二，若业务确认 0.94 可接受，必须走规则变更评审修改 <code>DEFAULT_RULES</code> 的拒答下限并说明风险，同时先灰度小流量并配置一键回滚——不能直接忽略门禁原因。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>80GB 的卡为什么按 74.5 GiB 算？<code>plan_capacity</code> 里 <code>utilization</code> 与 <code>overhead_gib</code> 各自留出了什么余量？</li>
+  <li>8192 上下文时单序列 KV 是多少？为什么上下文翻 4 倍并发会接近降到四分之一？</li>
+  <li>demo 里路由第 3 次调用 <code>fallbacks=0</code> 说明了什么？脚手架还缺哪些生产级能力（半开探测、错误分类、成功重置）？</li>
+  <li>为什么 <code>release_gate</code> 既要有绝对下限又要有相对基线的回撤限制？缺指标为什么也要拦截？</li>
+  <li>微调后准确率涨了但拒答率掉了，你如何在发布前发现？上线后还能怎么兜底？</li>
+  <li>什么情况下应该用 RAG 而不是微调？私有化部署和调用 API 的成本怎么比较？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>把模型服务接到业务 Agent 上：模型网关与路由的工程化细节回读 <a href="../智能体架构师/04-模型接入与工具调用工程化.html">04 模型接入与工具调用工程化</a>；部署与压测回读 <a href="../智能体架构师/12-vLLM与SGLang推理部署.html">12 vLLM 与 SGLang 推理部署</a>；微调数据与 DPO 对齐回读 <a href="../智能体架构师/13-大模型微调与对齐.html">13 大模型微调与对齐</a>；评测集与门禁回读 <a href="../智能体架构师/06-智能体效果评测与回归.html">06 效果评测与回归</a>。把模型能力用于平台与 Agent：<a href="./02-智能体中台管理平台.html">02 智能体中台管理平台</a>、<a href="./03-多Agent工单审批平台.html">03 多 Agent 工单审批平台</a>、<a href="./01-企业知识库RAG平台.html">01 企业知识库 RAG 平台</a>。项目总览：<a href="./00-实战项目总览.html">实战项目总览</a>。</p>
+
+<footer>大模型架构师实战项目 · 04/04 · 私有化推理与微调对齐平台</footer>
+</div>
+</body>
+</html>

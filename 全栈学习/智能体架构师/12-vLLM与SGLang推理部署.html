@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>12 · vLLM 与 SGLang 推理部署｜智能体架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">AGENT ARCHITECT · 12</span>
+  <h1>vLLM 与 SGLang 推理部署</h1>
+  <p class="lead">用 transformers 逐条 generate，吞吐上不去、并发一高就 OOM；换成 vLLM 后同一张卡吞吐翻几倍，但 <code>max_model_len</code>、<code>gpu_memory_utilization</code>、并发数一配错照样崩。这一章把 PagedAttention、Continuous Batching、Prefix Caching、量化与投机解码讲成可算账的工程决策，并给出 OpenAI 兼容服务的启动、压测与容量规划方法。</p>
+  <div class="pills">
+    <span class="pill pi">前置：11 Transformer 原理与推理机制 · 03 Python 与 FastAPI</span>
+    <span class="pill pg">产出：能部署、压测并算清 vLLM / SGLang 容量</span>
+    <span class="pill pa">关键词：PagedAttention · Continuous Batching · Prefix Caching · 量化 · 压测</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>能启动 ≠ 能扛住：私有化推理的容量账没人算</h4>
+  <p>团队要私有化部署一个 7B 开源模型给内部 Agent 用。用 transformers 写了个 FastAPI 接口，单请求还行，10 个人同时用就排队超时，GPU 利用率只有三成；换 vLLM 后吞吐上去了，但 <code>max_model_len</code> 设 32K、<code>gpu_memory_utilization</code> 设 0.95、并发不设上限，结果长请求一来就 OOM 或新请求被抢占饿死。根因是把推理引擎当「启动一下就有接口」的黑盒，没有按显存账本与压测拐点做容量规划。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>说清 PagedAttention 如何分页管理 KV Cache、Continuous Batching 如何把不同请求拼批提升吞吐。</li>
+  <li>会用 OpenAI 兼容方式启动 vLLM / SGLang，并用 curl 与 Python 客户端验证。</li>
+  <li>会写压测脚本，测出 TTFT、TPOT、吞吐与并发拐点。</li>
+  <li>能按显存与 SLA 推算最大并发、副本数与每百万 token 成本。</li>
+  <li>知道 Prefix Caching、量化、投机解码、张量并行的适用场景与代价，并知道如何读源码定位问题。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：推理引擎是「按页记账、不停翻台」的后厨</h2>
+<div class="model">
+  <p>把推理引擎想成餐厅后厨：请求是点单，Prefill 是备菜（吃算力），Decode 是逐道出菜（吃显存带宽）。<strong>PagedAttention</strong> 像把 KV Cache 切成固定大小的「页」，按需分配、用页表映射，不要求每个请求占一整块连续显存——碎片少了，同样的显存能装更多并发，相同前缀还能共享页。<strong>Continuous Batching</strong> 像不等一桌吃完才翻台：每个解码步都重新组批，做完的请求立刻退出、排队的请求立刻补位，GPU 不空转。</p>
+  <pre>推理引擎内部数据流
+
+请求 A(长 prompt) ─┐
+请求 B(短 prompt) ─┼──▶ [Scheduler 调度器]  每一步决定谁进批、谁抢占、谁退出
+请求 C(生成中)   ─┘            │
+                               ▼
+                 ┌──────────────────────────────┐
+                 │ Block Manager / KV 页管理      │  ← 分页分配、回收、前缀共享
+                 └──────────────────────────────┘
+                               │
+                               ▼
+                 [Worker: GPU 前向计算 Prefill / Decode]
+                               │
+                               ▼
+                  OpenAI 兼容 API（/v1/chat/completions，支持 SSE）
+
+吞吐瓶颈不在「一张卡一次能算多快」，
+而在「每个解码步 GPU 有没有被填满」以及「KV 显存够不够装下并发」。</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>PagedAttention：分页治碎片</h4><p>KV Cache 切成固定页，按需分配、页表映射；避免为每个请求预留整块连续显存，支持共享前缀页，显存利用率显著提高。</p></div>
+  <div class="mini"><h4>Continuous Batching：每步重排</h4><p>调度粒度从「整批」变成「每步」；请求完成即退出、新请求即补位，batch 始终填得较满，吞吐随并发上升。</p></div>
+  <div class="mini"><h4>Prefix Caching：复用前缀</h4><p>相同 system prompt / 工具定义 / 多轮历史的 KV 页直接复用，省 Prefill 计算与显存；对 Agent 的固定前缀收益很大。</p></div>
+  <div class="mini"><h4>容量三件套要一起设</h4><p><code>max_model_len</code>（单请求上限）、<code>gpu_memory_utilization</code>（显存占比）、<code>max_num_seqs</code>（并发上限）缺一个就 OOM 或饿死。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.0 从零跑通「启动 OpenAI 兼容服务 → 发请求 → 压测」（逐行跟做 + 容量实测）</h3>
+<p>先准备一张 GPU 和 Python 环境，用 vLLM 启动一个 7B 级模型（以 Qwen2.5-7B-Instruct 为例，其他模型同理），然后分别用 curl 和 Python 客户端验证，最后跑并发压测看吞吐拐点。</p>
+<pre><code># 1. 安装（按官方文档选与 CUDA 匹配的版本）
+pip install vllm openai httpx
+
+# 2. 启动 OpenAI 兼容服务（关键参数按 3.2 的账本设，不要照抄生产）
+vllm serve Qwen/Qwen2.5-7B-Instruct \
+  --served-model-name qwen2.5-7b-instruct \
+  --host 127.0.0.1 --port 8000 \
+  --max-model-len 8192 \
+  --gpu-memory-utilization 0.90 \
+  --max-num-seqs 64 \
+  --api-key sk-local
+
+# 3. 另开终端验证服务与模型列表
+curl -s http://127.0.0.1:8000/v1/models -H "Authorization: Bearer sk-local"</code></pre>
+<pre><code># 4. 用 OpenAI 兼容客户端发一次请求
+from openai import OpenAI
+client = OpenAI(base_url="http://127.0.0.1:8000/v1", api_key="sk-local")
+resp = client.chat.completions.create(
+    model="qwen2.5-7b-instruct",
+    messages=[{"role": "user", "content": "用三句话解释 KV Cache"}],
+    max_tokens=128, temperature=0,
+)
+print(resp.choices[0].message.content)
+print("tokens:", resp.usage.prompt_tokens, resp.usage.completion_tokens)</code></pre>
+<table>
+<tr><th>逐行要点</th><th>为什么 / 怎么验证</th></tr>
+<tr><td><code>--served-model-name</code></td><td>客户端请求里的 model 名，和路径解耦；改了它不用改业务代码</td></tr>
+<tr><td><code>--max-model-len 8192</code></td><td>单请求上下文上限，直接决定 KV 显存峰值；设 32K 前先算账</td></tr>
+<tr><td><code>--gpu-memory-utilization 0.90</code></td><td>引擎按此比例使用显存，留 10% 给 CUDA 上下文与碎片；设 0.98 常在上线后 OOM</td></tr>
+<tr><td><code>--max-num-seqs 64</code></td><td>同时处理的序列上限，防止突发请求把 KV 池吃空触发抢占</td></tr>
+<tr><td><code>--api-key</code> 且绑定 127.0.0.1</td><td>不要裸奔暴露公网；对外由网关做鉴权、限流与审计（见 03、07）</td></tr>
+<tr><td><code>resp.usage</code></td><td>核对 prompt/completion token，用于成本归因与压测口径</td></tr>
+</table>
+<h4>深入一步：一张 80GB 卡能开多少并发</h4>
+<p>沿用 11 章的账本：8B BF16 权重约 14.9 GiB，每 token 每序列 KV 约 128 KiB。80GB 卡按 0.90 可用约 67 GiB，扣掉权重 14.9 GiB 与激活/框架约 2 GiB，留给 KV 约 <strong>50 GiB</strong>。若 <code>max_model_len=8192</code>，单序列满上下文 KV = 128 KiB × 8192 = <strong>1 GiB</strong>，理论上限约 50 路；设 <code>max_num_seqs=48~64</code> 留余量。若业务平均上下文只有 2K（0.25 GiB/序列），同样 50 GiB 可支撑约 200 路 KV，此时上限由 <code>max_num_seqs</code>、GPU 算力和 SLA 决定，而不是显存。注意：<strong>长请求会把池子吃满</strong>，所以要么限制 <code>max_model_len</code>，要么把长请求分流到单独实例。</p>
+
+<h3>3.1 压测：找到吞吐拐点与 P95 延迟的交点</h3>
+<pre><code># pip install openai httpx
+import asyncio, statistics, time
+from openai import AsyncOpenAI
+
+client = AsyncOpenAI(base_url="http://127.0.0.1:8000/v1", api_key="sk-local")
+MODEL = "qwen2.5-7b-instruct"
+MAX_TOKENS = 128
+
+async def one(i: int):
+    t0 = time.perf_counter()
+    first = None
+    stream = await client.chat.completions.create(
+        model=MODEL, stream=True, max_tokens=MAX_TOKENS,
+        messages=[{"role": "user", "content": f"第 {i} 个请求：介绍一下 RAG"}],
+    )
+    async for chunk in stream:
+        if first is None and chunk.choices and chunk.choices[0].delta.content:
+            first = time.perf_counter()          # 首个内容 chunk 到达时刻
+    return first - t0, time.perf_counter() - t0
+
+async def main(concurrency: int):
+    t0 = time.perf_counter()
+    res = await asyncio.gather(*[one(i) for i in range(concurrency)])
+    total = time.perf_counter() - t0
+    ttfts = sorted(r[0] for r in res)
+    p95 = ttfts[min(len(ttfts) - 1, int(concurrency * 0.95) - 1)]
+    print(f"并发={concurrency:3d} 总耗时={total:6.2f}s "
+          f"吞吐≈{concurrency * MAX_TOKENS / total:6.1f} tok/s "
+          f"TTFT p50={statistics.median(ttfts)*1000:5.0f}ms p95={p95*1000:5.0f}ms")
+
+for c in (1, 8, 32, 64):
+    asyncio.run(main(c))</code></pre>
+<table>
+<tr><th>看什么</th><th>怎么判断</th><th>怎么做</th></tr>
+<tr><td>吞吐随并发的曲线</td><td>并发 1→8→32 吞吐上升，到某点后持平甚至下降，就是拐点</td><td>生产并发设在拐点前 70%~80%，超出的排队或拒绝</td></tr>
+<tr><td>TTFT P95</td><td>长 prompt 与排队让 P95 远高于中位数</td><td>对 SLA 设阈值；超过阈值限流或扩副本</td></tr>
+<tr><td>错误率与超时</td><td>OOM、抢占、连接超时会在日志与 5xx 里出现</td><td>监控 KV 使用率、排队数、抢占次数（引擎 metrics 端点）</td></tr>
+<tr><td>测试数据要真实</td><td>全用短 prompt 会高估容量</td><td>按线上 prompt 长度分布采样，包含最长 10% 的请求</td></tr>
+</table>
+
+<h3>3.2 关键参数、SGLang 对照与源码阅读路线</h3>
+<pre><code># SGLang 启动（OpenAI 兼容接口同样在 /v1/chat/completions）
+python -m sglang.launch_server \
+  --model-path Qwen/Qwen2.5-7B-Instruct \
+  --host 127.0.0.1 --port 30000 \
+  --context-length 8192 \
+  --mem-fraction-static 0.85 \
+  --max-running-requests 64
+
+# 客户端只需改 base_url
+# OpenAI(base_url="http://127.0.0.1:30000/v1", api_key="sk-local")</code></pre>
+<table>
+<tr><th>维度</th><th>vLLM</th><th>SGLang</th></tr>
+<tr><td>核心显存优化</td><td>PagedAttention + 分页 KV 管理</td><td>RadixAttention（基数树前缀共享）</td></tr>
+<tr><td>擅长场景</td><td>通用 OpenAI 兼容服务、模型覆盖广、生态成熟</td><td>多轮对话、共享长前缀、结构化/多分支生成等前缀复用多的场景</td></tr>
+<tr><td>常用参数</td><td><code>--max-model-len</code> <code>--gpu-memory-utilization</code> <code>--max-num-seqs</code></td><td><code>--context-length</code> <code>--mem-fraction-static</code> <code>--max-running-requests</code></td></tr>
+<tr><td>共同能力</td><td colspan="2">张量并行（<code>--tensor-parallel-size</code>）、前缀缓存、量化（AWQ/GPTQ/FP8 等，视版本与硬件）、投机解码、SSE 流式</td></tr>
+</table>
+<pre><code># 读源码不要从第一个文件开始，按「请求生命周期」追一条链路
+git clone --depth 1 https://github.com/vllm-project/vllm.git
+cd vllm
+grep -rn "class .*Scheduler" vllm/ | head          # ① 调度入口：谁进批、谁被抢占
+grep -rn "PagedAttention\|block_size\|BlockPool\|KVCacheManager" vllm/ | head  # ② 分页 KV 管理
+grep -rn "chat/completions" vllm/ | head          # ③ OpenAI 兼容入口与流式实现
+# 类名与目录随版本演进，按关键词定位再读；重点看「一次请求从进入调度到输出 token」</code></pre>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：参数全拉满，长请求一来就 OOM / 抢占</h4>
+  <p><span class="stage">现象</span><code>max_model_len</code> 设 32K、<code>gpu_memory_utilization</code> 设 0.95、并发不限制；上线后长对话一多，出现显存溢出、请求被抢占重算，延迟抖动严重。</p>
+  <p><span class="stage">原因</span>KV 池被长请求吃满，新请求无处分配只能抢占或失败；显存占比留得太少，CUDA 上下文与碎片导致 OOM。</p>
+  <p><span class="stage">修复</span>按账本留余量（显存占比 0.85~0.90）；按业务裁剪 <code>max_model_len</code>；设 <code>max_num_seqs</code> 与网关并发上限；长上下文请求单独队列或降级；监控 KV 使用率与抢占指标并告警。</p>
+</div>
+<div class="debug">
+  <h4>现场二：换 vLLM 吞吐没涨，TTFT 反而更差</h4>
+  <p><span class="stage">现象</span>以为换了引擎就自动变快，结果低并发下延迟和原来差不多，甚至更慢；有人把 <code>max_num_batched_tokens</code> 开得很大，长 prompt 一来就把短请求挤在后面。</p>
+  <p><span class="stage">原因</span>吞吐要靠并发把 batch 填满，单请求测试测不出 Continuous Batching 的价值；长 prompt 的 Prefill 会占用调度配额，造成队头阻塞。</p>
+  <p><span class="stage">修复</span>按并发梯度压测找拐点；区分延迟型与吞吐型负载；合理设 <code>max_num_batched_tokens</code> 与 <code>max_num_seqs</code>；开启 Prefix Caching 复用公共前缀；对超长 prompt 做分块或单独路由。</p>
+</div>
+<div class="debug">
+  <h4>现场三：多轮 Agent 每次都很慢，明明前缀一样</h4>
+  <p><span class="stage">现象</span>同一个 Agent 的 system prompt 和工具定义完全一样，每轮请求的 TTFT 却居高不下，GPU 指标显示大量重复 Prefill。</p>
+  <p><span class="stage">原因</span>前缀缓存没生效：要么没开，要么 prompt 前部每次插入时间戳/随机 ID/变化的检索片段，导致 token 前缀对不上，缓存命中不了。</p>
+  <p><span class="stage">修复</span>把稳定内容（system、工具 schema、固定示例）放最前，变化内容（用户问题、检索结果）放后面；确认开启前缀缓存；SGLang 的 RadixAttention 对共享前缀更友好；多租户场景评估前缀共享的隔离与隐私边界。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">PagedAttention</span></td><td>KV 连续预分配碎片严重，并发上不去</td><td>自建推理引擎选型、显存优化</td><td>以为它减少计算量；它主要提升显存利用率与共享</td></tr>
+<tr><td><span class="term">Continuous Batching</span></td><td>整批等待，GPU 空转，吞吐低</td><td>在线服务高并发</td><td>以为单请求延迟也会线性下降</td></tr>
+<tr><td><span class="term">Prefix Caching / RadixAttention</span></td><td>公共前缀反复 Prefill，TTFT 高、算力浪费</td><td>固定 system、多轮对话、多分支生成</td><td>以为开了就一定命中；前缀一变就失效</td></tr>
+<tr><td><span class="term">gpu_memory_utilization</span></td><td>设太高 OOM，设太低并发不足</td><td>所有自建部署</td><td>以为越接近 1 越省钱</td></tr>
+<tr><td><span class="term">max_num_seqs</span></td><td>突发流量把 KV 池吃空、请求被抢占</td><td>在线服务限流与容量保护</td><td>以为只和显存有关，忽略 SLA 与排队</td></tr>
+<tr><td><span class="term">张量并行 TP</span></td><td>大模型单卡装不下、单条延迟降不下来</td><td>70B 级部署、低延迟单请求</td><td>以为多卡自动加速；必须显式配置且通信有开销</td></tr>
+<tr><td><span class="term">量化（AWQ/GPTQ/FP8）</span></td><td>显存不够、成本高</td><td>显存受限或吞吐受限时</td><td>以为无损；必须用评测集验证精度</td></tr>
+<tr><td><span class="term">投机解码</span></td><td>小 batch 解码带宽受限，延迟降不下来</td><td>低并发、低延迟场景</td><td>以为任何场景都加速；高 batch 时收益有限</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：推理引擎是容量与成本的承重墙</h2>
+<ul>
+  <li><strong>先定 SLA 再定引擎参数</strong>：延迟型（低并发、低 TTFT/TPOT）与吞吐型（高并发批处理）优化方向不同，不能一套参数打天下。</li>
+  <li><strong>账本 + 压测双校验</strong>：公式算上限，压测找拐点；生产并发设在拐点前并留 20% 余量，长请求隔离。</li>
+  <li><strong>选型看场景</strong>：通用兼容与生态选 vLLM，共享长前缀/多轮分支多的场景评估 SGLang；云 API 与自建按「数据合规、单价、峰值弹性」算账，不迷信自建更便宜。</li>
+  <li><strong>可观测是前提</strong>：KV 使用率、排队长度、抢占次数、TTFT/TPOT P95、错误率必须进监控；没有指标就无法扩容与定位。</li>
+  <li><strong>反模式</strong>：参数照抄博客拉满；只压单请求；忽略长 prompt 尾延迟；不做前缀稳定化；把推理服务裸奔暴露公网。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜估算最大并发</strong><p>8B BF16 模型，单卡 80GB，<code>gpu_memory_utilization=0.9</code>，<code>max_model_len=8192</code>，每 token 每序列 KV 128 KiB，权重 14.9 GiB，激活与框架留 2 GiB。理论上最多同时容纳多少条满上下文请求？生产怎么设？</p></div>
+<div class="answer"><strong>参考答案：</strong>可用显存 ≈ 80 GB × 0.9 ≈ 72 GB ≈ 67 GiB；扣权重 14.9 GiB 与 2 GiB 余量，KV 池约 50 GiB；单序列满 8K 上下文 KV = 128 KiB × 8192 = 1 GiB，理论上限约 50 路。生产应设 <code>max_num_seqs</code> 在 48 左右（留碎片与波动余量），并结合压测拐点与 SLA 调整；若平均上下文只有 2K，可适当提高并发上限，但仍需监控长请求占比与抢占。</div>
+<div class="exercise"><strong>题 2｜设计压测方案</strong><p>领导要求「上线前给出这台机器能扛多少并发」。请给出压测方案要点，说明如何确定并发上限与副本数。</p></div>
+<div class="answer"><strong>参考答案：</strong>① 按线上真实流量采样 prompt 与输出长度分布（包含长尾）；② 并发梯度 1、8、32、64、128 逐档压测，每档记录吞吐、TTFT p50/p95、TPOT、错误率、显存与 KV 使用率；③ 找吞吐拐点，以及 TTFT/TPOT P95 满足 SLA 的最大并发，两者取小再乘 0.7~0.8 作为生产上限；④ 用总峰值 QPS ÷ 单副本安全并发得到副本数，并做故障演练（单副本挂掉后剩余能否承接）；⑤ 对长 prompt 与短 prompt 分池或排队策略做验证，记录压测报告与参数版本。</div>
+<div class="exercise"><strong>题 3｜Prefix Caching 为什么对 Agent 有效，何时失效</strong><p>解释 Prefix Caching 的原理，说明它对多轮 Agent 的收益来源，以及三类可能失效的场景。</p></div>
+<div class="answer"><strong>参考答案：</strong>原理：把相同 token 前缀在各层的 KV 缓存页复用，后续请求命中前缀时跳过对应 Prefill，直接省算力与 TTFT。Agent 每轮通常共享很长的 system prompt、工具定义与历史对话前缀，只有末尾用户输入变化，命中率高、收益大。失效场景：① 前缀不稳定——每次在前面插入时间戳、随机 ID、动态检索结果，导致 token 序列从某位置起全变；② 前缀太短或请求多样性高，收益抵不过缓存管理开销；③ 缓存容量有限被淘汰，或高并发下未命中；④ 多租户共享同一前缀时需评估权限隔离与隐私边界，避免跨租户信息泄露。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>PagedAttention 解决什么问题？它提升的是显存利用率还是计算速度？</li>
+  <li>Continuous Batching 为什么能提高吞吐，却不一定降低单请求延迟？</li>
+  <li>如何用显存账本估算一张卡的最大并发？哪几个参数必须一起设？</li>
+  <li>压测时要看哪些指标？如何确定生产并发与副本数？</li>
+  <li>Prefix Caching 对 Agent 的收益来自哪里？什么情况下会失效？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>推理服务稳了，再看模型本身怎么改：<a href="./13-大模型微调与对齐.html">13 大模型微调与对齐</a> 讲 SFT / LoRA / DPO 的适用边界与成本；<a href="./14-Context-Engineering上下文工程.html">14 Context Engineering 与上下文工程</a> 把上下文当资源管理；<a href="./03-Python与FastAPI生产级服务.html">03 Python 与 FastAPI 生产级服务</a> 做服务化与网关；成本与配额见 <a href="./07-智能体安全审计与成本控制.html">07 智能体安全审计与成本控制</a>。也可回 <a href="./00-智能体架构师技能地图.html">技能地图</a>。</p>
+
+<footer>智能体架构师学习手册 · 12/20 · vLLM 与 SGLang 推理部署</footer>
+</div>
+</body>
+</html>

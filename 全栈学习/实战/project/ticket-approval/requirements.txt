@@ -1,0 +1,7 @@
+# 核心与测试仅依赖 Python 标准库；生产 API 另需：
+fastapi
+uvicorn
+pydantic
+langgraph
+langgraph-checkpoint-postgres
+psycopg[binary]

@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>15 · Harness 工程与 Sandbox 沙箱｜智能体架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">AGENT ARCHITECT · 15</span>
+  <h1>Harness 工程与 Sandbox 沙箱</h1>
+  <p class="lead">模型只会「提议」下一步，真正让智能体可靠干活的，是包在模型外面的那层工程外壳（Harness）：工具执行、循环控制、错误反馈、权限裁决、沙箱隔离、超时取消与人工确认。没有 Harness，模型可以直接执行任意代码、越权访问租户数据、被提示注入牵着走；有了 Harness，模型只握「意图」，权限与执行握在服务端手里。这一章把 Harness Engineering、代码执行沙箱、用户/租户隔离、Agent 权限控制与 Managed Agent 讲成可落地的工程。</p>
+  <div class="pills">
+    <span class="pill pi">前置：07 安全审计与成本 · 08 MCP · 03 FastAPI 服务</span>
+    <span class="pill pg">产出：能设计 Harness 外壳与沙箱 / 租户隔离方案</span>
+    <span class="pill pa">关键词：Harness Engineering · Sandbox · 租户隔离 · 权限裁决 · Managed Agent</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>模型直接调工具，等于把服务器钥匙交给它</h4>
+  <p>Agent 要「跑代码算个数」「查数据库」「发邮件」。团队直接把工具函数接到模型输出上，结果：模型生成一段死循环代码把服务卡死；被注入的文档诱导读取了另一个租户的订单；工具报错把堆栈原样丢给模型，模型反复重试烧钱；一次删除操作没人工确认，数据没了。问题不是模型不聪明，而是缺少把「模型提议」变成「受控执行」的 Harness 与隔离边界——模型只该递出意图，不该握有权限、凭据和执行环境。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>说清 Harness 的组成：循环控制、工具调度、结果裁剪、错误分类、权限裁决、沙箱执行、超时/取消、人工确认、审计。</li>
+  <li>能为代码执行设计沙箱边界（子进程 / 容器 / 微虚拟机 / 托管沙箱）并选择方案。</li>
+  <li>能设计用户与租户隔离：数据隔离、工具权限、凭据隔离、审计与配额。</li>
+  <li>能实现 Agent 权限控制：最小权限、参数校验、审批流、幂等与回滚。</li>
+  <li>理解 Managed Agent 的边界与选型：自己搭 Harness 还是用托管运行时。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：模型是玻璃房里的顾问，Harness 是门外的执行秘书 + 保安 + 记录员</h2>
+<div class="model">
+  <p>把模型想成<strong>坐在玻璃房里的顾问</strong>：它只能递出写好的指令条（工具调用 JSON），看不到数据库密码、文件系统和网络。<strong>Harness</strong> 是玻璃房外的三个人——<strong>执行秘书</strong>把指令条转成受控执行并回传裁剪后的结果，<strong>保安</strong>检查权限、租户与参数、决定是否要审批、把危险操作关进沙箱，<strong>记录员</strong>把每一步写进审计日志。提示词里写「请不要删数据」只是建议；保安的裁决才是控制。</p>
+  <pre>Harness（工程外壳）与隔离边界
+
+          用户请求
+             │
+             ▼
+┌──────────────────────── Harness ────────────────────────────────┐
+│ ① 循环控制：最大步数 / 总超时 / 取消      ② 结果裁剪：只回传必要摘要 │
+│ ③ 权限裁决：工具白名单 / 角色 / 租户 / 参数校验 / 人工审批          │
+│ ④ 工具执行：幂等重试 / 超时 / 熔断 / 降级                          │
+│ ⑤ 沙箱执行：代码与命令在隔离容器或微虚机里跑，限 CPU/内存/网络/文件  │
+│ ⑥ 审计追踪：每步工具、参数摘要、结果、耗时、token 落日志            │
+└───────────────┬──────────────────────────────┬───────────────────┘
+                │ 调用模型（只看到结果摘要）     │ 调用工具 / 沙箱
+                ▼                              ▼
+        LLM（只提议，不握权限）        业务 API / DB / 代码沙箱 / 外部服务
+                ▲
+                └── 输出：{"tool": "...", "args": {...}}
+                    Harness 校验通过才执行；失败回传「受控错误」</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>模型只提议，不握权限</h4><p>工具执行、参数校验、权限裁决都在服务端 Harness；提示词不是安全边界。</p></div>
+  <div class="mini"><h4>沙箱是硬边界</h4><p>代码/命令执行放进独立容器或微虚拟机，限制 CPU、内存、时长、网络、文件系统，用完即毁。</p></div>
+  <div class="mini"><h4>租户隔离三层</h4><p>数据层（行级过滤/强制条件）、执行层（独立沙箱与凭据）、审计层（租户维度日志与配额）。</p></div>
+  <div class="mini"><h4>Managed Agent 是托管 Harness</h4><p>把循环、沙箱、记忆、可观测交给平台，团队专注工具与业务；代价是锁定、成本与数据边界。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.0 从零跑通「最小 Harness：权限裁决 + 超时沙箱 + 错误隔离」（Python 3.10+ 可直接运行）</h3>
+<p>先用标准库写一个最小 Harness：模型「提议」的工具调用先过权限与租户检查，代码执行放进带超时的隔离模式子进程，错误只回传受控摘要、不回传堆栈。它只是演示，生产应换成容器或微虚拟机沙箱。</p>
+<pre><code># harness_min.py —— 直接运行：python3 harness_min.py
+import os, subprocess, sys, tempfile
+
+ALLOWED_TOOLS = {
+    "run_python":    {"roles": {"analyst", "admin"}, "needs_approval": False},
+    "delete_order":  {"roles": {"admin"}, "needs_approval": True},
+}
+
+def check_permission(tool: str, args: dict, user: dict) -> str | None:
+    rule = ALLOWED_TOOLS.get(tool)
+    if not rule:
+        return f"工具 {tool} 不存在或未注册"
+    if user["role"] not in rule["roles"]:
+        return f"角色 {user['role']} 无权调用 {tool}"
+    if tool == "delete_order" and user["tenant"] != args.get("tenant"):
+        return "跨租户操作被拒绝"              # 租户必须来自认证上下文
+    if tool == "run_python" and len(args.get("code", "")) > 2000:
+        return "代码超过长度限制"
+    return None
+
+def run_in_sandbox(code: str, timeout: float = 2.0) -> dict:
+    with tempfile.TemporaryDirectory() as tmp:
+        script = os.path.join(tmp, "main.py")
+        open(script, "w", encoding="utf-8").write(code)
+        try:
+            p = subprocess.run(
+                [sys.executable, "-I", script],   # -I：隔离模式，忽略环境与用户 site
+                cwd=tmp, capture_output=True, text=True, timeout=timeout,
+                env={"PATH": "/usr/bin:/bin", "PYTHONIOENCODING": "utf-8"},
+            )
+            return {"ok": p.returncode == 0, "stdout": p.stdout[:500], "stderr": p.stderr[:500]}
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "error": "执行超时，已终止"}
+
+def execute_tool(tool: str, args: dict, user: dict) -> dict:
+    err = check_permission(tool, args, user)
+    if err:
+        return {"ok": False, "error": err}        # 权限错误不回传堆栈
+    if tool == "run_python":
+        return run_in_sandbox(args["code"])
+    if tool == "delete_order":
+        if not user.get("approved"):
+            return {"ok": False, "need_approval": True}
+        return {"ok": True, "deleted": args["order_id"]}
+    return {"ok": False, "error": "未实现"}
+
+print(execute_tool("run_python", {"code": "print(1 + 1)"},
+                   {"role": "analyst", "tenant": "t1"}))
+print(execute_tool("run_python", {"code": "while True: pass"},
+                   {"role": "analyst", "tenant": "t1"}))
+print(execute_tool("delete_order", {"order_id": "A1", "tenant": "t2"},
+                   {"role": "admin", "tenant": "t1"}))</code></pre>
+<table>
+<tr><th>逐行要点</th><th>为什么 / 怎么验证</th></tr>
+<tr><td><code>check_permission</code> 先于执行</td><td>权限裁决在服务端，不依赖模型自觉；把角色改成 analyst 再调 delete_order 观察被拒</td></tr>
+<tr><td>租户从 <code>user["tenant"]</code> 取</td><td>模型参数里的 tenant 不可信；删掉比较逻辑，跨租户请求就会通过</td></tr>
+<tr><td><code>python -I</code> + 干净 <code>env</code></td><td>隔离模式忽略用户 site 与环境变量，降低被注入依赖与泄密面；注意它<strong>不是</strong>完整沙箱</td></tr>
+<tr><td><code>cwd=tmp</code> + <code>timeout=2.0</code></td><td>限制工作目录与执行时长；把死循环改成 <code>print(1)</code> 验证正常返回</td></tr>
+<tr><td>截断 <code>stdout[:500]</code></td><td>防止巨量输出撑爆上下文与内存</td></tr>
+<tr><td><code>need_approval</code></td><td>高风险操作进入人工确认流（见 02 章 interrupt），不能由模型自己拍板</td></tr>
+</table>
+<h4>深入一步：子进程不是沙箱，隔离级别怎么选</h4>
+<table>
+<tr><th>方案</th><th>隔离强度</th><th>启动 / 运维成本</th><th>适用场景</th></tr>
+<tr><td>子进程 + 超时 + <code>-I</code></td><td>弱：同用户权限，可读文件系统与网络</td><td>最低</td><td>本地演示、可信代码、受控内网工具</td></tr>
+<tr><td>容器（Docker 等）</td><td>中：命名空间 + cgroup 限制</td><td>中，需镜像与运行时</td><td>生产代码执行、数据分析、CI 任务</td></tr>
+<tr><td>gVisor / Firecracker 微虚拟机</td><td>强：内核级隔离</td><td>较高，冷启动与资源开销</td><td>多租户不可信代码、公开产品</td></tr>
+<tr><td>托管沙箱（如 E2B 类服务）</td><td>由平台保证，需评估合规</td><td>按量付费、省运维</td><td>快速上线、团队无基础设施人力</td></tr>
+</table>
+<pre><code># 生产级容器沙箱的最小安全参数（示例，按环境调整）
+docker run --rm --network none --read-only \
+  --tmpfs /tmp:rw,size=32m \
+  --memory 256m --cpus 0.5 --pids-limit 64 \
+  --cap-drop ALL --security-opt no-new-privileges \
+  -v "$PWD/code:/work:ro" -w /work python:3.12-slim \
+  python -I main.py
+
+# 要点：无网络（或域名白名单）、只读文件系统、非 root、丢弃能力、
+# 限内存/CPU/进程数/时长、输出大小上限、执行完即销毁、不挂宿主机敏感目录</code></pre>
+
+<h3>3.1 用户与租户隔离：租户 ID 绝不交给模型生成</h3>
+<pre><code># 错误做法：工具参数由模型生成 tenant_id，被注入后可能填别人的租户
+#   query_orders({"tenant_id": "t2", "order_id": "A1"})
+
+# 正确做法：租户来自认证上下文（服务端解析 JWT/session），模型参数里没有 tenant
+def query_orders(args: dict, ctx: dict) -> list[dict]:
+    return db.query(
+        "SELECT id, status FROM orders WHERE tenant_id = ? AND id = ?",
+        (ctx["tenant_id"], args["order_id"]),
+    )
+
+# 检索同样强制租户过滤（见 05），不把隔离交给模型或提示词
+def search_kb(query: str, ctx: dict, k: int = 4):
+    return vector_store.search(query, k=k, filter={"tenant_id": ctx["tenant_id"]})</code></pre>
+<table>
+<tr><th>隔离层</th><th>做法</th><th>不做会怎样</th></tr>
+<tr><td>认证上下文</td><td>服务端从 token/session 解析 user 与 tenant，忽略请求体里的租户字段</td><td>模型或攻击者改参数就跨租户</td></tr>
+<tr><td>数据层</td><td>每张表带 <code>tenant_id</code>，查询强制条件或数据库 RLS；检索带元数据过滤</td><td>一条 SQL 漏过滤即数据泄露</td></tr>
+<tr><td>凭据层</td><td>按租户/按工具发放最小作用域凭据，密钥不进模型上下文与日志</td><td>一处泄露影响所有租户</td></tr>
+<tr><td>执行层</td><td>沙箱实例不跨租户复用文件、缓存与工作目录；用完销毁</td><td>残留文件或缓存被下一个租户读到</td></tr>
+<tr><td>审计与配额</td><td>日志、成本、限流按租户维度统计与告警</td><td>出事无法定位、被单租户拖垮全局</td></tr>
+</table>
+
+<h3>3.2 Harness 循环与错误分类：别让模型对着不可重试的错误狂试</h3>
+<pre><code>def classify_error(err: str) -> str:
+    if err.startswith("角色") or "跨租户" in err or "不存在或未注册" in err:
+        return "permission"        # 不可重试：换方案或告知用户
+    if "超时" in err:
+        return "timeout"           # 不可原样重试：缩小任务或终止
+    if "参数" in err or "校验" in err:
+        return "invalid_args"      # 可让模型修正有限次
+    return "transient"             # 限流/网络：有限重试 + 退避
+
+def agent_step(decision: dict, user: dict, ctx: dict, budget: dict) -> dict:
+    if decision["type"] == "final":
+        return decision
+    result = execute_tool(decision["tool"], decision["args"], {**user, **ctx})
+    if not result["ok"]:
+        kind = classify_error(result.get("error", ""))
+        budget["retry"] += 1
+        if kind == "permission":
+            return {"ok": False, "stop": True, "message": "操作被权限策略拒绝，已终止"}
+        if kind == "timeout" and budget["retry"] >= 2:
+            return {"ok": False, "stop": True, "message": "沙箱超时，已终止"}
+        if budget["retry"] > budget["max_retry"]:
+            return {"ok": False, "stop": True, "message": "重试次数超限"}
+    return result</code></pre>
+<table>
+<tr><th>错误类型</th><th>例子</th><th>处理策略</th></tr>
+<tr><td>权限 / 租户错误</td><td>角色无权、跨租户、工具未注册</td><td>不重试；终止或让模型换合规方案；审计告警</td></tr>
+<tr><td>参数错误</td><td>缺必填字段、枚举不合法</td><td>把校验信息摘要回传，允许模型修正 1~2 次</td></tr>
+<tr><td>暂时性错误</td><td>下游 503、限流、网络抖动</td><td>指数退避 + 抖动，有限重试；工具需幂等（见 04、07）</td></tr>
+<tr><td>沙箱超时 / 崩溃</td><td>死循环、内存超限</td><td>终止不原样重跑；限制步数、时长、输出大小</td></tr>
+<tr><td>业务错误</td><td>订单不存在、余额不足</td><td>作为正常结果回传模型按业务话术处理</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：Agent 生成的代码把 CPU 打满，服务被拖垮</h4>
+  <p><span class="stage">现象</span>用户让 Agent「算个东西」，模型生成死循环代码，业务进程卡死或内存被打爆，整个服务不可用。</p>
+  <p><span class="stage">原因</span>直接在业务进程里 <code>exec</code> 模型代码，没有超时、资源限制与隔离。</p>
+  <p><span class="stage">修复</span>代码执行一律进独立沙箱：容器/微虚拟机 + 超时 + CPU/内存/进程数限制 + 无网络或白名单 + 只读文件系统 + 输出大小上限 + 用完销毁；绝不在业务进程内 exec 模型输出；沙箱失败回传受控错误摘要。</p>
+</div>
+<div class="debug">
+  <h4>现场二：被文档注入诱导，跨租户查到别人的订单</h4>
+  <p><span class="stage">现象</span>攻击者在上传文档里埋入指令，Agent 读取后调用查询工具，返回了另一个租户的数据。</p>
+  <p><span class="stage">原因</span>租户 ID 由模型作为工具参数传入；工具账号拥有全库权限；权限只写在提示词里。</p>
+  <p><span class="stage">修复</span>租户从认证上下文注入，工具参数不含 tenant；数据库强制行级过滤/RLS，检索强制元数据过滤；按租户发最小权限凭据；高危操作人工审批；审计按租户告警；把注入样本加入回归评测（见 07、10）。</p>
+</div>
+<div class="debug">
+  <h4>现场三：工具报错后模型疯狂重试，十分钟烧掉一天预算</h4>
+  <p><span class="stage">现象</span>下游接口 403 或参数错误，模型拿堆栈反复重试，循环几十步，token 账单飙升。</p>
+  <p><span class="stage">原因</span>错误堆栈原样回传、无重试上限、不可重试错误也重试、没有步数与预算熔断。</p>
+  <p><span class="stage">修复</span>错误分类：权限/跨租户/未注册直接终止，参数错误有限修正，暂时性错误退避有限重试，沙箱超时不原样重跑；最大步数 + 总超时 + token 预算三重熔断；只回传受控错误摘要；重试日志进审计与监控。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">Harness Engineering</span></td><td>模型直接连工具，权限与稳定性失控</td><td>所有生产级 Agent</td><td>以为就是「多写点提示词」</td></tr>
+<tr><td><span class="term">Sandbox 沙箱</span></td><td>模型代码拖垮服务、逃逸访问宿主机</td><td>执行模型生成代码/命令</td><td>以为子进程 + 超时就是安全沙箱</td></tr>
+<tr><td><span class="term">租户隔离</span></td><td>跨租户数据泄露</td><td>多租户 SaaS、企业多组织</td><td>以为模型参数里传 tenant 就安全</td></tr>
+<tr><td><span class="term">最小权限</span></td><td>一个工具被攻破影响全部数据</td><td>工具账号、凭据、沙箱权限</td><td>给工具一个管理员账号图省事</td></tr>
+<tr><td><span class="term">人工审批 HITL</span></td><td>删除、退款、外发等不可逆操作无人把关</td><td>高风险或不可逆动作</td><td>让模型自己判断要不要审批</td></tr>
+<tr><td><span class="term">幂等</span></td><td>重试导致重复扣款、重复发单</td><td>所有可能重试的写操作</td><td>以为超时后重试一定安全</td></tr>
+<tr><td><span class="term">错误分类</span></td><td>对不可重试错误反复重试烧钱</td><td>工具调用与重试策略</td><td>所有错误一视同仁地重试</td></tr>
+<tr><td><span class="term">Managed Agent</span></td><td>重复造运行时，运维成本高</td><td>想快速上线、团队缺基础设施</td><td>以为托管就不用管权限与合规</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：把模型输出当不可信输入，把执行权握在服务端</h2>
+<ul>
+  <li><strong>模型输出 = 不可信输入</strong>：所有工具调用都要过服务端校验；提示词不是安全边界，确定性代码才是。</li>
+  <li><strong>纵深防御</strong>：认证上下文 → 权限裁决 → 参数校验 → 沙箱隔离 → 审计告警，任一层失效还有下一层。</li>
+  <li><strong>隔离按威胁模型选</strong>：可信内部工具可用容器；多租户不可信代码用微虚拟机或托管沙箱；成本与启动开销要算进 SLA。</li>
+  <li><strong>凭据不进模型</strong>：密钥、数据库连接、租户标识都在服务端注入；日志脱敏，不记录敏感原文。</li>
+  <li><strong>反模式</strong>：业务进程 exec 模型代码；tenant 由模型参数传入；工具用管理员账号；把堆栈丢给模型；无步数/预算熔断。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜设计代码沙箱</strong><p>用户上传 Excel，让 Agent 用 Python 分析并生成图表。请给出沙箱隔离方案与安全参数。</p></div>
+<div class="answer"><strong>参考答案：</strong>使用容器或微虚拟机沙箱：无网络（或仅允许包源白名单）；只读挂载上传文件与代码，输出目录用受限 tmpfs 或独立卷并限制大小；非 root、丢弃全部 capability、禁止提权；限制 CPU、内存、进程数与执行时长；只允许白名单库，执行完销毁实例；返回文件做类型与大小校验；失败只回传受控错误摘要；对每个租户/会话使用独立沙箱，不跨租户复用工作目录。</div>
+<div class="exercise"><strong>题 2｜多租户隔离清单</strong><p>多租户 SaaS 的 Agent 需要查询订单与知识库，请列出至少 5 层隔离措施。</p></div>
+<div class="answer"><strong>参考答案：</strong>① 认证层：服务端从 token 解析 tenant_id，忽略请求体或模型参数里的租户字段；② 数据层：订单表带 tenant_id，查询强制条件或数据库 RLS；③ 检索层：向量/关键词检索强制 <code>filter={"tenant_id": ...}</code>，索引按租户分区；④ 凭据层：工具按租户/按工具发最小权限凭据，密钥不进模型；⑤ 执行层：沙箱与缓存按租户隔离、不跨租户复用；⑥ 审计与配额：日志、成本、限流按租户统计，跨租户访问告警。</div>
+<div class="exercise"><strong>题 3｜错误分类与重试策略</strong><p>请为以下错误给出处理策略：角色无权调用工具、参数缺失、下游 503、沙箱超时、订单不存在。</p></div>
+<div class="answer"><strong>参考答案：</strong>角色无权：不可重试，立即终止或让模型换合规方案并审计告警；参数缺失：把校验信息摘要回传，允许模型修正 1~2 次；下游 503：指数退避 + 抖动有限重试，写操作需幂等键防重复；沙箱超时：终止，不原样重跑相同代码，可让模型缩小任务或提示用户；订单不存在：作为正常业务结果回传，模型按话术回复，不重试。所有路径受最大步数、总超时与 token 预算熔断约束。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>Harness 包含哪些组成部分？为什么说「模型只提议，不握权限」？</li>
+  <li>子进程 + 超时为什么不算安全沙箱？容器沙箱至少要做哪些限制？</li>
+  <li>租户隔离要覆盖哪几层？为什么 tenant 不能由模型作为参数生成？</li>
+  <li>五类工具错误分别怎么处理？哪些错误绝不能重试？</li>
+  <li>什么时候选托管沙箱或 Managed Agent？要评估哪些代价？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>Harness 之外，还要扛住并发与长会话：<a href="./16-Agent并发调度与记忆断层.html">16 Agent 高并发、记忆断层与评估闭环</a>；安全与审计细节回看 <a href="./07-智能体安全审计与成本控制.html">07 智能体安全审计与成本控制</a>；工具协议与集成回看 <a href="./08-MCP与工具服务集成.html">08 MCP 与工具服务集成</a>；人工确认流回看 <a href="./02-LangGraph持久化恢复与人工确认.html">02 LangGraph 持久化恢复与人工确认</a>。也可回 <a href="./00-智能体架构师技能地图.html">技能地图</a>。</p>
+
+<footer>智能体架构师学习手册 · 15/20 · Harness 工程与 Sandbox 沙箱</footer>
+</div>
+</body>
+</html>

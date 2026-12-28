@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>20 · AI 项目治理与交付验收｜智能体架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">AGENT ARCHITECT · 20</span>
+  <h1>AI 项目治理与交付验收</h1>
+  <p class="lead">模型选对了、Agent 跑通了，项目仍然可能失败：需求没有验收标准、改动没有评审与回滚、成本没人对账、合规与数据授权缺位、上线后没人对效果负责。<strong>项目治理</strong>是把「技术能力」变成「可交付成果」的那层工程管理：需求与变更、评审与门禁、风险登记、成本与合规、上线验收与运营复盘。这一章同时给出企业级 LLM 项目的验收清单与「2 个 Agent + 1 个 RAG + 微调对齐」的组合交付方法，让项目经历既做得出来，也经得起追问。</p>
+  <div class="pills">
+    <span class="pill pi">前置：09 平台架构 · 18 SDD · 07 安全与成本 · 16 评估闭环</span>
+    <span class="pill pg">产出：能主持 AI 项目的治理、验收与交付</span>
+    <span class="pill pa">关键词：项目治理 · DoD · ADR · 风险登记 · 成本归因 · 交付验收</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>演示很顺，评审一问就哑火</h4>
+  <p>一个 AI 项目上线评审：演示很顺，但问到「准确率多少、失败怎么回滚、花了多少钱、数据授权了吗、出了问题谁负责」时没人答得上来。项目文档只有一页 PPT 和一份代码；上线后没人持续看效果，两个月后成本翻倍、用户流失，复盘时说不清是模型、提示词还是需求变了。问题不是技术不行，而是缺少<strong>项目治理与验收机制</strong>——技术能力没有变成可交付、可验证、可运营的成果。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>定义 AI 项目的治理框架：角色职责、需求与变更、评审门禁、风险登记、成本合规、上线验收与复盘。</li>
+  <li>写出可验收的需求与 DoD，把质量、延迟、成本、安全变成可量化指标。</li>
+  <li>用 ADR（架构决策记录）记录关键取舍：自建 vs API、模型选型、RAG vs 微调、框架选择。</li>
+  <li>建立变更管理：版本绑定、灰度、回滚、评审记录。</li>
+  <li>规划并交付「2 Agent + 1 RAG + 微调对齐」项目组合，能讲清问题、方案、取舍、证据与复盘。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：AI 项目治理像「造桥 + 通车验收」</h2>
+<div class="model">
+  <p>把 AI 项目想成造一座桥：<strong>设计阶段</strong>定标准（需求、验收指标、架构决策 ADR），<strong>施工阶段</strong>有评审与门禁（SDD、测试、安全），<strong>通车前</strong>做荷载测试（评测、压测、安全演练、成本核算），<strong>通车后</strong>持续巡检（线上监控、复盘、迭代）。没有验收标准的 AI 项目，就像没做过荷载测试的桥——演示时能过，真上车就塌。治理不是多写文档，而是让每个关键决策都有依据、每个风险都有负责人、每个上线都有证据与退路。</p>
+  <pre>AI 项目治理闭环
+
+需求与目标 ──▶ 验收指标（质量 / 成本 / 延迟 / 安全）──▶ 方案与 ADR（选型 / 取舍 / 风险）
+     │                          │                                │
+     ▼                          ▼                                ▼
+  变更管理 ──▶ 开发门禁（SDD / 测试 / 评审 / 安全扫描）──▶ 上线评审（清单 / 演练 / 回滚）
+                                                                │
+                                                                ▼
+            持续运营 ◀── 成本与合规对账 ◀── 线上监控与采样评估 ◀── 灰度发布
+                │
+                └──▶ 复盘与迭代 ──▶ 更新需求 / 评测集 / 风险登记 / ADR</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>验收指标先行</h4><p>上线前写清质量（准确率/忠实度/拒答）、延迟（P95）、成本（每请求/每租户）、安全（越权/注入拦截）四类指标与阈值。</p></div>
+  <div class="mini"><h4>决策留痕 ADR</h4><p>为什么选这个模型/框架、自建还是 API，写成一页决策记录，含备选、理由、代价与复审条件。</p></div>
+  <div class="mini"><h4>变更可回滚</h4><p>prompt/模型/工具/配置版本绑定，灰度与一键回滚，每次变更都有评审与记录。</p></div>
+  <div class="mini"><h4>风险登记与合规</h4><p>数据授权、隐私脱敏、供应商锁定、成本失控、模型退化，逐项有负责人、缓解措施与触发信号。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.0 从零跑通「上线验收门禁 + 单请求/月度成本对账」（纯 Python 可运行）</h3>
+<p>先不搭平台，用一个脚本把验收最核心的两件事做成硬门禁：四类 SLO 是否达标、单请求与月度成本是否在预算内。评审时运行它，把输出贴进验收报告。</p>
+<pre><code># release_gate.py —— 直接运行：python3 release_gate.py
+PRICE = {"input_per_1k": 0.002, "output_per_1k": 0.006}   # 示例单价，按供应商替换
+SLOS = {"p95_ms": 3000, "accuracy": 0.85, "refusal_ok": 0.95, "cost_per_req": 0.05}
+
+def cost_per_request(in_tok: int, out_tok: int) -> float:
+    return (in_tok / 1000 * PRICE["input_per_1k"]
+            + out_tok / 1000 * PRICE["output_per_1k"])
+
+def evaluate_release(metrics: dict) -> list[str]:
+    fails = []
+    if metrics["p95_ms"] > SLOS["p95_ms"]:
+        fails.append("P95 延迟超标")
+    if metrics["accuracy"] &lt; SLOS["accuracy"]:
+        fails.append("准确率低于阈值")
+    if metrics["refusal_ok"] &lt; SLOS["refusal_ok"]:
+        fails.append("拒答/安全指标不达标")
+    if metrics["cost_per_req"] > SLOS["cost_per_req"]:
+        fails.append("单请求成本超标")
+    return fails
+
+metrics = {"p95_ms": 2400, "accuracy": 0.88, "refusal_ok": 0.97,
+           "cost_per_req": cost_per_request(1800, 300)}
+fails = evaluate_release(metrics)
+print("单请求成本:", round(metrics["cost_per_req"], 4), "元")
+print("验收结论:", "通过" if not fails else "不通过: " + "; ".join(fails))
+print("月成本(10万/日):", round(100000 * 30 * metrics["cost_per_req"], 2), "元")</code></pre>
+<p>运行结果：单请求成本约 <strong>0.0054 元</strong>（输入 1.8K × 0.002/1K + 输出 0.3K × 0.006/1K），验收通过；按 10 万请求/日、30 天算，月成本约 <strong>16,200 元</strong>。把准确率改成 0.80 或把 P95 改成 3500，再跑一次观察门禁拦截。</p>
+<table>
+<tr><th>逐行要点</th><th>为什么 / 怎么验证</th></tr>
+<tr><td>单价按千 token 计</td><td>与供应商计费口径一致；自建推理则换成「GPU 小时成本 ÷ 实测吞吐」</td></tr>
+<tr><td>四类 SLO 阈值</td><td>质量、延迟、安全、成本缺一不可；阈值来自业务与历史基线，不是拍脑袋</td></tr>
+<tr><td><code>cost_per_request</code></td><td>输入与输出分开计费；把输入改成 800 tokens 看成本降到约 0.0034 元</td></tr>
+<tr><td><code>evaluate_release</code></td><td>硬门禁：任一不达标就不通过；评审报告贴出脚本输出作为证据</td></tr>
+<tr><td>月成本 = 日请求量 × 30 × 单请求成本</td><td>把日请求量乘 10 倍，看是否触及预算上限并触发告警与优化</td></tr>
+</table>
+<h4>深入一步：省 300 tokens 值多少钱，怎么向老板解释</h4>
+<p>10 万请求/日，若把 system 与工具定义精简掉 300 输入 tokens：每天省 10 万 × 300 = 3000 万输入 tokens，按 0.002 元/1K 计约 <strong>60 元/日</strong>，月省约 <strong>1,800 元</strong>；若同时把输出从 300 压到 200 tokens，再省 10 万 × 100 / 1000 × 0.006 = 60 元/日，月再省 1,800 元。这就是为什么 12、14 章强调上下文预算与前缀缓存——<strong>成本不是财务月底才看的事，而是每个架构决策的即时结果</strong>。同样地，把自建 GPU 方案与 API 方案按「月度请求量 × 单请求成本 + 人力运维」放在一张表里对比，决策才有依据。</p>
+
+<h3>3.1 从零跑通「成本归因：按功能 / 租户拆账 + 预算告警」（纯 Python 可运行）</h3>
+<p>只看月度总账单无法定位问题。每次请求落一条记录（功能、租户、输入/输出 token），按维度聚合就能回答「钱花在哪个功能、哪个租户、是不是长上下文导致的」，并在超预算前告警。</p>
+<pre><code># cost_attribution.py —— 直接运行：python3 cost_attribution.py
+from collections import defaultdict
+
+PRICE = {"input_per_1k": 0.002, "output_per_1k": 0.006}
+BUDGET = {"monthly_total": 20000, "alert_ratio": 0.8}
+records = [  # 生产从网关/调用日志采样落库
+    {"feature": "客服问答", "tenant": "t1", "in": 1800, "out": 300},
+    {"feature": "客服问答", "tenant": "t2", "in": 2200, "out": 350},
+    {"feature": "工单审批", "tenant": "t1", "in": 900, "out": 150},
+    {"feature": "研究助手", "tenant": "t3", "in": 6000, "out": 800},
+]
+
+def cost(r: dict) -> float:
+    return (r["in"] / 1000 * PRICE["input_per_1k"]
+            + r["out"] / 1000 * PRICE["output_per_1k"])
+
+by_feature, by_tenant = defaultdict(float), defaultdict(float)
+for r in records:
+    by_feature[r["feature"]] += cost(r)
+    by_tenant[r["tenant"]] += cost(r)
+
+avg = sum(cost(r) for r in records) / len(records)
+monthly = avg * 100000 * 30          # 10 万请求/日 × 30 天
+print("按功能:", {k: round(v, 4) for k, v in by_feature.items()})
+print("按租户:", {k: round(v, 4) for k, v in by_tenant.items()})
+print(f"单请求均价 {avg:.4f} 元；月成本估算 {monthly:.0f} 元")
+if monthly > BUDGET["monthly_total"] * BUDGET["alert_ratio"]:
+    print("告警：月成本超过预算 80%，检查长上下文/工具调用/高消耗租户")</code></pre>
+<table>
+<tr><th>观察点</th><th>说明</th><th>行动</th></tr>
+<tr><td>按功能拆账</td><td>「研究助手」单请求约 0.0168 元，是客服问答的 3 倍多</td><td>对该功能单独设预算与上下文上限（见 14）</td></tr>
+<tr><td>按租户拆账</td><td>识别高消耗租户，避免被单租户拖垮全局</td><td>按租户配额与限流；账单可对账（见 16）</td></tr>
+<tr><td>月成本估算</td><td>均价 0.00785 元 × 300 万请求 ≈ 23,550 元，超过 2 万预算的 80% 告警线</td><td>压缩上下文、前缀缓存、简单请求路由小模型</td></tr>
+<tr><td>记录版本字段</td><td>生产记录还应带 prompt/模型版本，便于归因到某次发布</td><td>与 ADR、变更记录关联</td></tr>
+</table>
+
+<h3>3.2 需求验收与 DoD（Definition of Done）模板</h3>
+<pre><code>## 功能验收（DoD）示例：客服 RAG 问答
+- 质量：评测集准确率 ≥ 0.85；忠实度 ≥ 0.90；拒答正确率 ≥ 0.95
+- 延迟：P95 ≤ 3s；TTFT P95 ≤ 1.5s
+- 成本：单请求 ≤ 0.05 元；月度预算 2 万元，80% 触发告警
+- 安全：越权/注入用例 100% 拦截；日志脱敏；租户隔离验收通过
+- 运维：监控指标齐全、告警可用、回滚演练通过、有 runbook 与值班人
+- 文档：ADR、接口契约、评测报告、压测报告、变更记录齐全
+- 证据：以上每项附链接或脚本输出，评审时逐条核对</code></pre>
+<table>
+<tr><th>验收维度</th><th>示例指标</th><th>证据</th><th>不通过怎么办</th></tr>
+<tr><td>质量</td><td>准确率、忠实度、拒答率、格式合法率</td><td>固定评测集报告（见 06）</td><td>不发布；补数据/改策略后回归</td></tr>
+<tr><td>延迟与容量</td><td>P95、TTFT、吞吐、错误率</td><td>压测报告与拐点分析（见 12、16）</td><td>限流/扩副本/优化上下文</td></tr>
+<tr><td>成本</td><td>单请求成本、月度预算、按租户归因</td><td>成本对账脚本与账单</td><td>预算超限熔断；优化 token</td></tr>
+<tr><td>安全与合规</td><td>越权/注入拦截率、脱敏、数据授权</td><td>安全测试报告、合规清单</td><td>阻断上线；修复后复测</td></tr>
+<tr><td>运维</td><td>监控告警、回滚演练、runbook</td><td>演练记录、看板链接</td><td>补齐后再评审</td></tr>
+</table>
+
+<h3>3.3 企业级项目组合：2 Agent + 1 RAG + 微调对齐，各自交付什么</h3>
+<table>
+<tr><th>项目</th><th>覆盖能力（对应手册）</th><th>可验证交付物</th><th>面试可追问点</th></tr>
+<tr><td>RAG 知识库问答</td><td>切分、混合检索、问题改写、多路召回、重排、引用、权限过滤（05、19、14）</td><td>可运行服务 + 评测集与报告 + 架构图 + 检索分阶段指标</td><td>为什么用混合检索？召回与重排怎么分工？如何防跨租户？</td></tr>
+<tr><td>Agent 一：流程审批 / 工单</td><td>LangGraph 状态图、Checkpointer、interrupt 人工确认、工具权限与沙箱（01、02、15）</td><td>可恢复的图 + 人工审批流 + 权限裁决与审计日志 + 失败演练</td><td>断点怎么恢复？高风险操作怎么把关？错误怎么分类重试？</td></tr>
+<tr><td>Agent 二：多轮客服 / 研究助手</td><td>记忆分层、并发调度、MCP 工具、Skills、评估闭环（16、08、17、06）</td><td>三层记忆实现 + 并发压测 + 线上采样回流 + 评测门禁</td><td>记忆断层怎么修？峰值怎么算副本？失败样本怎么回流？</td></tr>
+<tr><td>微调对齐项目</td><td>SFT / LoRA / DPO、数据质检、基座对比评测（13）</td><td>数据规范与质检报告 + 训练配置 + 基座对比评测 + 上线回滚</td><td>为什么微调而不是 RAG？灾难性遗忘怎么发现？显存怎么算？</td></tr>
+<tr><td>平台与治理加分项</td><td>安全审计与成本、平台化、SDD 与 CI 门禁、治理验收（07、09、18、20）</td><td>成本归因看板 + 安全测试报告 + CI 门禁 + ADR 与 runbook</td><td>成本怎么归因？上线门禁怎么设？风险怎么登记？</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：上线评审演示很顺，一问指标/回滚/成本/合规全答不上</h4>
+  <p><span class="stage">现象</span>评审会变成看 Demo，上线后问题频发；出事故时没人知道怎么回滚，也没人说得清谁负责。</p>
+  <p><span class="stage">原因</span>没有验收标准与治理机制，只做功能演示；决策没有记录，风险没有登记。</p>
+  <p><span class="stage">修复</span>需求阶段就写四类验收指标与 DoD；评审看证据（评测报告、压测报告、成本模型、安全清单、回滚演练）不看 PPT；关键决策写 ADR；风险登记有负责人与缓解措施；不达标不上线。</p>
+</div>
+<div class="debug">
+  <h4>现场二：上线两个月成本翻倍，查不出钱花在哪</h4>
+  <p><span class="stage">现象</span>账单从 1.6 万涨到 3 万多，团队互相猜：是用户涨了、上下文变长了，还是工具调用多了？</p>
+  <p><span class="stage">原因</span>没有按功能/租户/模型的成本归因与预算告警；上下文膨胀、工具全量加载、重复检索无人发现。</p>
+  <p><span class="stage">修复</span>每次请求记录输入/输出 token 与模型，按功能、租户、版本归因；设月度预算与熔断；优化上下文预算、Prefix Caching、工具按需加载与结果缓存；每月成本对账并复盘异常增长。</p>
+</div>
+<div class="debug">
+  <h4>现场三：简历写「做过大模型项目」，面试一问细节就露馅</h4>
+  <p><span class="stage">现象</span>面试官问「效果怎么衡量」「为什么这么选」「出过什么问题」，候选人只能背概念，说不出数字与取舍。</p>
+  <p><span class="stage">原因</span>只有 Demo 没有评测、没有取舍记录、没有故障复盘；不是自己做的或讲不清设计理由。</p>
+  <p><span class="stage">修复</span>按项目组合补齐真实交付物：架构图、ADR、评测数据、失败案例与修复、压测与成本数字；用「问题 → 方案 → 取舍 → 证据 → 复盘」结构表达；诚实说明个人贡献与边界，能回答「如果流量翻十倍先崩在哪」。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">项目治理</span></td><td>技术能力无法变成可交付成果</td><td>所有正式 AI 项目</td><td>以为治理就是多写文档、拖慢进度</td></tr>
+<tr><td><span class="term">DoD 完成定义</span></td><td>「做完了」靠感觉，验收扯皮</td><td>需求与验收阶段</td><td>只写功能完成，不写质量/成本/安全/运维</td></tr>
+<tr><td><span class="term">ADR 架构决策记录</span></td><td>决策无依据，人员变动后无法追溯</td><td>选型、自建 vs API、框架选择</td><td>只写结论不写备选、代价与复审条件</td></tr>
+<tr><td><span class="term">风险登记</span></td><td>风险爆发时无人负责、无预案</td><td>项目启动与每次评审</td><td>登记完不跟踪、不设触发信号</td></tr>
+<tr><td><span class="term">变更管理</span></td><td>改动无记录、无法回滚</td><td>所有 prompt/模型/工具/配置变更</td><td>把提示词改动当文案随手改</td></tr>
+<tr><td><span class="term">成本归因</span></td><td>账单失控，不知道钱花在哪</td><td>多租户/多功能/多模型服务</td><td>只看总额，不按请求与版本打点</td></tr>
+<tr><td><span class="term">灰度与回滚</span></td><td>坏改动一次影响全部用户</td><td>每次发布</td><td>没有回滚演练，以为有开关就安全</td></tr>
+<tr><td><span class="term">数据合规</span></td><td>数据授权不清、隐私泄露、无法交付</td><td>数据采集、微调、日志与托管选型</td><td>上线后才补授权与脱敏</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：治理是风险控制，不是流程负担</h2>
+<ul>
+  <li><strong>指标先行、证据说话</strong>：质量、延迟、成本、安全四类指标与 DoD 在需求阶段确定；评审逐条核对证据。</li>
+  <li><strong>决策留痕</strong>：关键取舍写 ADR（背景、备选、决策、代价、复审条件）；人员变动后仍可追溯。</li>
+  <li><strong>成本是产品指标</strong>：单请求成本、月度预算、按租户/功能归因；超限告警与熔断；优化上下文与缓存。</li>
+  <li><strong>合规与数据授权前置</strong>：数据来源、脱敏、保留期限、供应商数据边界在立项时确认，不等上线后补。</li>
+  <li><strong>反模式</strong>：用 PPT 验收；没有回滚演练；成本只看月底账单；风险登记只填表不跟踪；项目经历只写技术名词不写取舍与证据。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜写 DoD</strong><p>为「客服 RAG 问答」写一份包含质量、延迟、成本、安全、运维、文档六类的 DoD。</p></div>
+<div class="answer"><strong>参考答案：</strong>质量：评测集准确率 ≥ 0.85、忠实度 ≥ 0.90、拒答正确率 ≥ 0.95；延迟：P95 ≤ 3s、TTFT P95 ≤ 1.5s；成本：单请求 ≤ 0.05 元、月度预算 2 万元并在 80% 告警；安全：越权与注入用例 100% 拦截、日志脱敏、租户隔离验收通过；运维：监控指标与告警可用、回滚演练通过、有 runbook 与值班人；文档：ADR、接口契约、评测报告、压测报告、变更记录齐全。每条附可核对证据。</div>
+<div class="exercise"><strong>题 2｜写 ADR</strong><p>为「政策问答为什么选 RAG 而不是微调」写一页 ADR 的要点。</p></div>
+<div class="answer"><strong>参考答案：</strong>背景：政策每周更新，客服需要准确答案与可溯源引用。备选：① 微调注入知识；② RAG 检索 + 引用；③ 两者组合。决策：知识查询用 RAG，微调不用于知识注入；若后续需要固定话术风格再叠加 LoRA SFT。理由：RAG 知识更新无需重训、可引用溯源、可做租户权限过滤；微调擅长行为与格式而非可靠记忆事实。代价：需要检索工程、问题改写与重排，增加延迟与运维复杂度。复审条件：若检索质量长期不达标或需要强风格一致性，再评估组合方案并做评测对比。</div>
+<div class="exercise"><strong>题 3｜项目组合设计</strong><p>用「2 个 Agent + 1 个 RAG + 微调对齐」设计一个能写进简历的项目组合，说明每个项目覆盖哪些能力和交付物。</p></div>
+<div class="answer"><strong>参考答案：</strong>RAG 项目覆盖切分、混合检索、问题改写、多路召回、重排、引用与权限过滤，交付可运行服务、评测集与分阶段指标；Agent 一覆盖 LangGraph 图编排、Checkpointer 断点恢复、interrupt 人工确认、工具权限与沙箱，交付可恢复流程与审计日志；Agent 二覆盖记忆分层、并发调度、MCP 工具与评估闭环，交付压测报告与线上采样回流；微调对齐项目覆盖 LoRA SFT、DPO 偏好对齐、数据质检与基座对比评测，交付训练配置、评测报告与回滚方案；再加成本归因、安全测试、CI 门禁与 ADR 作为治理加分项。每个项目都能回答「问题—方案—取舍—证据—复盘」。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>AI 项目治理包含哪些环节？为什么说「没有验收标准的 AI 项目像没做过荷载测试的桥」？</li>
+  <li>DoD 应覆盖哪几类指标？每类指标需要什么证据？</li>
+  <li>ADR 应写清哪些内容？为什么只写结论不够？</li>
+  <li>成本归因怎么做？如何向老板解释上下文优化的收益？</li>
+  <li>企业级项目组合中，每个项目应该交付什么、面试会被追问什么？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>到这里，智能体架构师的 20 本专项已经形成完整闭环。回到 <a href="./00-智能体架构师技能地图.html">技能地图</a> 按推荐顺序复盘；用 <a href="./09-智能体平台架构与质量保障.html">09 智能体平台架构与质量保障</a> 做平台化落地；用 <a href="./18-SDD规范驱动编程与AI编码工具.html">18 SDD 规范驱动编程与 AI 编码工具</a> 驱动开发；安全与成本回看 <a href="./07-智能体安全审计与成本控制.html">07 智能体安全审计与成本控制</a>；微调回看 <a href="./13-大模型微调与对齐.html">13 大模型微调与对齐</a>。也可回 <a href="../00-全栈学习总导航.html">全栈学习总导航</a>。</p>
+
+<footer>智能体架构师学习手册 · 20/20 · AI 项目治理与交付验收</footer>
+</div>
+</body>
+</html>

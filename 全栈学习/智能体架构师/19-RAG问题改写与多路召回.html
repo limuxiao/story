@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>19 · RAG 问题改写与多路召回｜智能体架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">AGENT ARCHITECT · 19</span>
+  <h1>RAG 问题改写与多路召回</h1>
+  <p class="lead">用户问「那个多久能退」，向量检索召回一堆无关段落；文档写「找回密码」，用户说「重置登录」，关键词匹配不到；只靠单一向量召回，错误码、型号、法条编号这类精确词又经常漏。问题往往不在向量库，而在<strong>查询理解</strong>与<strong>召回通路</strong>太单一。这一章把问题改写、多路召回、RRF 融合、重排与分阶段检索评估讲成可算账的工程，并给出一个可直接运行的最小实现。</p>
+  <div class="pills">
+    <span class="pill pi">前置：05 RAG 知识库工程 · W5 向量库与 RAG · 06 效果评测</span>
+    <span class="pill pg">产出：能实现查询改写 + 多路召回 + 融合重排并做分阶段评估</span>
+    <span class="pill pa">关键词：问题改写 · 多查询 · HyDE · 多路召回 · RRF · 重排 · Recall@k</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>文档没问题，检索却总差一口气，还说不清差在哪</h4>
+  <p>RAG 上线后知识库文档质量不错，但用户提问口语化、带代词、有时需要多跳：第一版只做「向量 top-5」，精确错误码查不到、口语提问召回差、多子问题只答一半；后来加了关键词检索，却只是把两路结果简单拼在一起，重复多、排序乱。团队不知道问题出在改写、召回还是重排，没有分阶段评估指标，只能盲调 top-k，越调越乱。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>说清查询理解与改写的几种方式：同义/口语映射、指代消解、多查询扩展、问题分解、HyDE。</li>
+  <li>理解多路召回：向量语义、关键词 BM25、元数据过滤、结构化/图查询，各自擅长什么。</li>
+  <li>实现 RRF 融合与重排，避免简单拼接导致的重复与排序混乱。</li>
+  <li>建立分阶段评估：改写保真率、Recall@k、MRR/nDCG、重排命中率、答案忠实度。</li>
+  <li>控制改写与重排带来的额外延迟与 token 成本。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：RAG 检索像在图书馆找资料，要多问几个管理员</h2>
+<div class="model">
+  <p>把检索想成去图书馆找资料：<strong>问题改写</strong>是把读者的口语转成馆内检索词（同义词、消解代词、拆子问题）；<strong>多路召回</strong>是同时问三类管理员——「语义管理员」（向量）懂意思相近，「关键词索引员」（BM25）擅长精确词与编号，「分类目录员」（元数据/结构化查询）负责租户、产品、时间与订单状态；<strong>融合</strong>是把几路结果合并去重，<strong>重排</strong>是请专家按「是否真的回答这个问题」重新排序。任何一路都有盲区，多路互补比把单路参数调到极致更有效。</p>
+  <pre>RAG 检索链路（问题改写 + 多路召回 + 融合 + 重排）
+
+用户问题
+  │
+  ▼
+[查询理解] 指代消解 / 同义映射 / 多查询扩展 / 子问题分解 / HyDE(可选)
+  │
+  ├──────────────┬───────────────┬───────────────┬──────────────┐
+  ▼              ▼               ▼               ▼              ▼
+向量召回       关键词 BM25      元数据过滤       结构化查询       (可选)图查询
+语义相近       精确词/错误码     租户/产品/时间    订单/库存状态    多跳实体关系
+  │              │               │               │              │
+  └──────────────┴───────┬───────┴───────────────┴──────────────┘
+                         ▼
+                  RRF 融合去重（按排名合并，不直接比原始分数）
+                         ▼
+                  重排 Rerank（cross-encoder / LLM 精排）
+                         ▼
+                  top-k 证据 → 生成 + 引用（见 05）
+
+评估要分阶段：
+  改写是否保真？ → 召回是否命中？ → 融合排序是否靠前？ → 重排是否提纯？ → 生成是否忠实？</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>改写不是「换个说法」</h4><p>必须保真、可回溯：把口语映射到文档术语、消解指代、拆子问题；改写结果要记录、可评估、可回退。</p></div>
+  <div class="mini"><h4>多路互补</h4><p>向量擅长语义，BM25 擅长精确词（错误码、型号、编号），元数据过滤管权限与时效，结构化查询管订单状态。</p></div>
+  <div class="mini"><h4>RRF 融合</h4><p>按各路排名取 <code>1/(k+rank)</code> 相加融合，无需分数归一化；比把各路分数直接加权相加更稳。</p></div>
+  <div class="mini"><h4>重排提纯</h4><p>多路粗召回 20~50 条，重排模型精选 top-3~5 给生成，兼顾召回率与上下文预算（见 14）。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.0 从零跑通「问题改写 + 双路召回 + RRF 融合」（纯标准库可直接运行）</h3>
+<p>用一个 5 条文档的迷你语料，把「改写 → 向量语义路（用概念表模拟 embedding）→ 关键词路 → RRF 融合」完整跑通。生产环境把 <code>semantic_like</code> 换成真实向量检索、<code>bm25_like</code> 换成 BM25 即可。</p>
+<pre><code># rag_multirecall.py —— 直接运行：python3 rag_multirecall.py
+import math, re
+from collections import Counter
+
+DOCS = [
+    {"id": "d1", "product": "商城", "text": "退款政策：签收后 7 天内可申请退款，审核通过后 3 个工作日到账。"},
+    {"id": "d2", "product": "支付", "text": "错误码 E1042 表示支付超时，请检查银行卡限额或更换支付方式。"},
+    {"id": "d3", "product": "账号", "text": "找回密码：在登录页点击忘记密码，通过短信验证码重置登录凭证。"},
+    {"id": "d4", "product": "订单", "text": "订单 SO-20261228-001 当前状态为退款审核中。"},
+    {"id": "d5", "product": "商城", "text": "发票开具规则：订单完成后 30 天内可申请电子发票。"},
+]
+SYNONYMS = {"退钱": "退款", "多久能退": "退款 到账 时间",
+            "重置登录": "找回密码 重置 登录凭证"}
+CONCEPTS = {  # 迷你「语义概念」：生产用 embedding 模型替代
+    "退款": ["退款", "退钱", "到账"], "密码": ["密码", "凭证", "重置"],
+    "支付": ["支付", "银行卡", "限额"], "发票": ["发票", "开具"],
+}
+
+def tokens(text):
+    return re.findall(r"[A-Za-z0-9-]+|[\u4e00-\u9fff]", text.lower())
+
+def rewrite(query, history=None):
+    q = query
+    for k, v in SYNONYMS.items():
+        if k in q:
+            q = q.replace(k, v)
+    if history and any(w in q for w in ("那个", "它", "这个")):
+        q = f"{history.get('order_id', '')} {q}".strip()
+    return q
+
+def bm25_like(query, doc):
+    q, d = Counter(tokens(query)), Counter(tokens(doc["text"]))
+    overlap = sum(min(c, d[t]) for t, c in q.items())
+    return overlap / (1 + math.log(1 + sum(d.values())))
+
+def semantic_like(query, doc):
+    score = 0
+    for terms in CONCEPTS.values():
+        if any(t in query for t in terms) and any(t in doc["text"] for t in terms):
+            score += 1
+    return score
+
+def recall(query, product=None, k=3):
+    pool = [d for d in DOCS if not product or d["product"] == product]
+    vec = sorted(pool, key=lambda d: semantic_like(query, d), reverse=True)[:k]
+    kw = sorted(pool, key=lambda d: bm25_like(query, d), reverse=True)[:k]
+    return {"vector": [d["id"] for d in vec if semantic_like(query, d) > 0],
+            "keyword": [d["id"] for d in kw if bm25_like(query, d) > 0]}
+
+def rrf(results: dict, k: int = 60):
+    score = Counter()
+    for ids in results.values():
+        for rank, doc_id in enumerate(ids, start=1):
+            score[doc_id] += 1 / (k + rank)
+    return score.most_common()
+
+q = rewrite("退钱多久能退")
+print("改写后:", q)
+res = recall(q, product="商城")
+print("各路召回:", res)
+print("RRF 融合:", rrf(res))</code></pre>
+<p>运行后可见：改写把口语「退钱多久能退」变成含「退款 到账 时间」的检索词；限定 <code>product=商城</code> 后向量路命中 d1，关键词路也命中 d1，RRF 融合把 d1 排在第一位。去掉改写或去掉 <code>product</code> 过滤再跑，观察召回结果的变化。</p>
+<table>
+<tr><th>逐行要点</th><th>为什么 / 怎么验证</th></tr>
+<tr><td><code>SYNONYMS</code> 口语映射</td><td>把用户词映射到文档术语；删掉它再看关键词路，<code>退钱</code> 匹配不到 <code>退款</code> 文档</td></tr>
+<tr><td>指代消解补 <code>order_id</code></td><td>「那个多久能退」靠上文订单号补全；传入 <code>history={"order_id": "SO-20261228-001"}</code> 验证</td></tr>
+<tr><td><code>CONCEPTS</code> 模拟语义</td><td>演示「语义相近」；生产替换为 embedding 模型 + 向量库，概念表只是可解释的玩具版</td></tr>
+<tr><td><code>product</code> 过滤</td><td>元数据过滤等价于权限/产品隔离；生产必须带 <code>tenant_id</code> 过滤（见 15）</td></tr>
+<tr><td><code>rrf</code> 的 <code>1/(k+rank)</code></td><td>只用排名不用原始分数，避免向量相似度与 BM25 分数不可比；<code>k=60</code> 是常用平滑值</td></tr>
+</table>
+<h4>深入一步：分阶段评估，别把问题都怪到向量库</h4>
+<p>假设固定评测集有 100 个问题，逐阶段记录指标：① 向量单路 Recall@5 = 0.62；② 加 BM25 多路 + RRF 后 Recall@5 = 0.78；③ 加问题改写后 Recall@5 = 0.86；④ 加重排取 top-3 后命中率 = 0.89，端到端答案正确率 0.81。若某次改动后 Recall@5 仍有 0.86 但答案正确率掉到 0.6，问题就不在召回，而在重排、上下文裁剪或生成忠实度——按 14 章的预算表与引用校验排查。没有分阶段指标时，团队容易在向量模型上反复换版本，却始终修不好真正的一环。</p>
+
+<h3>3.1 问题改写的五种方式与触发条件</h3>
+<pre><code>def needs_rewrite(query: str) -> bool:
+    return (len(query) &lt; 12
+            or any(w in query for w in ("那个", "它", "这个", "多久", "怎么弄"))
+            or "?" in query or "？" in query)
+
+def multi_query(q: str) -> list[str]:
+    # 生产用 LLM 生成 3 个不同角度查询，并要求保真、去重；这里演示规则版
+    return list(dict.fromkeys([q, f"{q} 政策", f"{q} 流程"]))
+
+# 生产版改写提示词要点：
+# 1) 只做同义/术语映射、指代消解、子问题拆分；不改变用户意图
+# 2) 输出 JSON：{"rewritten": str, "sub_queries": [str], "entities": [str]}
+# 3) 记录改写前后对照，纳入评测；保真率下降就回退或改规则</code></pre>
+<table>
+<tr><th>改写方式</th><th>解决什么</th><th>风险</th><th>什么时候用</th></tr>
+<tr><td>同义 / 术语映射</td><td>用户口语与文档术语不一致</td><td>映射错词把检索带偏</td><td>有领域词典/同义词表，成本低</td></tr>
+<tr><td>指代消解</td><td>「那个」「它」缺少主语</td><td>指代错对象</td><td>多轮对话、有会话状态</td></tr>
+<tr><td>多查询扩展</td><td>单一表述召回不全</td><td>查询数 × 检索成本与延迟</td><td>召回率低且查询短/模糊</td></tr>
+<tr><td>子问题分解</td><td>一句话问多个问题，只答一半</td><td>拆分错误或遗漏</td><td>复合问题、多跳问答</td></tr>
+<tr><td>HyDE（假设答案）</td><td>问题与文档表述差异大</td><td>假设答案含幻觉，把检索带偏</td><td>语义模糊的短查询；需评测验证</td></tr>
+</table>
+
+<h3>3.2 多路召回、融合与重排的取舍</h3>
+<table>
+<tr><th>召回通路</th><th>擅长</th><th>盲区</th><th>常见实现</th></tr>
+<tr><td>向量语义召回</td><td>语义相近、口语表达</td><td>精确错误码、数字、罕见专名</td><td>Embedding + 向量库（见 W5、05）</td></tr>
+<tr><td>关键词 BM25</td><td>精确词、编号、错误码</td><td>同义词与改写</td><td>Elasticsearch / BM25 索引（见后端 22）</td></tr>
+<tr><td>元数据过滤</td><td>租户、产品、时间、权限</td><td>语义相关性本身</td><td>检索时带 filter，先过滤再召回</td></tr>
+<tr><td>结构化查询</td><td>订单状态、库存、余额</td><td>开放式问答</td><td>SQL / 业务 API（见 08）</td></tr>
+<tr><td>图 / 关系查询</td><td>多跳实体关系</td><td>构建与维护成本高</td><td>知识图谱，按需引入</td></tr>
+</table>
+<table>
+<tr><th>环节</th><th>推荐做法</th><th>成本 / 延迟</th><th>降级方案</th></tr>
+<tr><td>融合</td><td>RRF 按排名融合，去重后取前 20~50 条</td><td>几乎零成本</td><td>任一路失败则用剩余路融合</td></tr>
+<tr><td>重排</td><td>cross-encoder 对 query-doc 对打分，取 top-3~5</td><td>延迟增加约几十到上百毫秒；条数越多越慢</td><td>重排服务不可用时退回 RRF 前 k</td></tr>
+<tr><td>改写</td><td>按 <code>needs_rewrite</code> 触发，缓存改写结果</td><td>一次 LLM 调用约几百 token；多查询使检索次数翻倍</td><td>改写失败或超时直接用原问题</td></tr>
+<tr><td>上下文</td><td>top-k 证据编号 + 引用；控制总 token</td><td>见 14 章预算表</td><td>超预算时先降 k 再摘要</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：口语提问召回差，精确错误码又搜不到</h4>
+  <p><span class="stage">现象</span>用户问「那个多久能退」召回无关段落；用户贴错误码 E1042 却搜不到对应文档。</p>
+  <p><span class="stage">原因</span>只有向量单路召回且没有查询改写；向量擅长语义但对精确编号不敏感，口语又缺少文档术语。</p>
+  <p><span class="stage">修复</span>加查询理解（同义映射、指代消解、多查询）与向量 + BM25 多路召回，RRF 融合；对精确编号走关键词路优先；固定评测集验证 Recall@k 是否提升。</p>
+</div>
+<div class="debug">
+  <h4>现场二：多路结果简单拼接，重复多、排序乱</h4>
+  <p><span class="stage">现象</span>向量 top-5 和关键词 top-5 直接拼成 10 条，同一文档出现两次，排序与问题无关，top-k 塞满噪声。</p>
+  <p><span class="stage">原因</span>没有融合去重与重排；向量相似度与 BM25 分数不可比，直接加权相加会被某一高分路支配。</p>
+  <p><span class="stage">修复</span>用 RRF 按排名融合并去重，粗召回 20~50 条后交重排模型精排取 top-3~5；监控各路命中与融合后排序质量；不要凭感觉调分数权重。</p>
+</div>
+<div class="debug">
+  <h4>现场三：改了改写提示词「感觉变好」，越调越乱</h4>
+  <p><span class="stage">现象</span>有人说改写后回答更好，有人说更差；团队在向量模型、top-k、提示词之间来回改，问题依旧。</p>
+  <p><span class="stage">原因</span>没有分阶段指标与固定评测集，无法判断是改写、召回、重排还是生成环节的问题。</p>
+  <p><span class="stage">修复</span>建分阶段评估：改写保真率、Recall@k、MRR/nDCG、重排命中率、答案忠实度与端到端正确率；每次只改一环并对比基线；线上采样失败样本回流评测集（见 16）。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">问题改写 Query Rewriting</span></td><td>口语、指代、术语差异导致召回差</td><td>多轮、口语化、领域术语多</td><td>以为改写只是「换个说法」，不校验保真</td></tr>
+<tr><td><span class="term">多查询扩展</span></td><td>单一表述召回不全</td><td>短查询、召回率低</td><td>查询越多越好；忽略成本与延迟</td></tr>
+<tr><td><span class="term">HyDE</span></td><td>问题与文档表述差异大时检索不到</td><td>语义模糊的短查询</td><td>假设答案可能幻觉，不评估就用</td></tr>
+<tr><td><span class="term">多路召回</span></td><td>单路盲区导致漏召回</td><td>同时有语义与精确词需求</td><td>多路结果直接拼接不去重</td></tr>
+<tr><td><span class="term">BM25</span></td><td>错误码、编号、专名搜不到</td><td>关键词精确匹配</td><td>以为有了向量就不需要关键词检索</td></tr>
+<tr><td><span class="term">RRF</span></td><td>不同路分数不可比，融合排序乱</td><td>多路排名融合</td><td>用原始分数直接加权求和</td></tr>
+<tr><td><span class="term">重排 Rerank</span></td><td>粗召回噪声大，top-k 不相关</td><td>召回后、生成前</td><td>重排条数越多越好；延迟会线性涨</td></tr>
+<tr><td><span class="term">Recall@k / MRR</span></td><td>无法定位召回环节是否变好</td><td>检索评估与回归</td><td>只看端到端答案，分不清是哪一环</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：先分阶段定位，再决定改哪一环</h2>
+<ul>
+  <li><strong>先建指标再调参</strong>：改写保真、召回命中、排序质量、生成忠实度分开看；每次只改一环并对比基线。</li>
+  <li><strong>改写要保真可回溯</strong>：记录改写前后，按触发条件执行，缓存结果；改写把意思带偏比不改更糟。</li>
+  <li><strong>多路互补，融合看排名</strong>：向量 + BM25 + 元数据过滤是常见基本盘；RRF 融合避免分数不可比问题。</li>
+  <li><strong>重排是成本与质量的平衡</strong>：粗召回多、精排少；延迟与费用进 SLA，重排不可用要能降级。</li>
+  <li><strong>反模式</strong>：只调 top-k；多路结果直接拼；所有查询都做多查询扩展；没有评测就换 embedding 模型。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜设计改写策略</strong><p>多轮对话中用户问「它什么时候到账？」，上文是订单 SO-20261228-001 的退款咨询。请给出改写步骤与输出。</p></div>
+<div class="answer"><strong>参考答案：</strong>① 指代消解：结合上文把「它」还原为「退款」，并带上订单号实体；② 术语映射：把「什么时候到账」映射到「到账 时间」；③ 改写结果可为「订单 SO-20261228-001 退款 到账 时间」，同时保留原问题；④ 元数据过滤按当前租户/产品；⑤ 可选多查询扩展「退款到账时效 政策」；⑥ 记录改写前后用于保真评测，若下游召回未提升则回退为原问题 + 指代消解版本。</div>
+<div class="exercise"><strong>题 2｜计算 RRF</strong><p>两路召回结果：向量路 <code>[d1, d2, d3]</code>，关键词路 <code>[d3, d1, d4]</code>，取 <code>k=60</code>。计算各文档 RRF 分数并排序。</p></div>
+<div class="answer"><strong>参考答案：</strong>d1：向量第 1 名 1/61 + 关键词第 2 名 1/62 ≈ 0.01639 + 0.01613 = 0.03252；d3：向量第 3 名 1/63 + 关键词第 1 名 1/61 ≈ 0.01587 + 0.01639 = 0.03226；d2：1/62 ≈ 0.01613；d4：1/64 ≈ 0.01563。排序为 <code>d1 &gt; d3 &gt; d2 &gt; d4</code>。可以看到两路都出现的文档排在前面，且不需要对两路原始分数做归一化。</div>
+<div class="exercise"><strong>题 3｜分阶段定位</strong><p>评测显示 Recall@5 = 0.90，但端到端答案正确率只有 0.55。问题最可能出在哪？给出排查顺序。</p></div>
+<div class="answer"><strong>参考答案：</strong>召回不是主要瓶颈。按链路往后查：① 重排与 top-k 选择——是否把正确证据挤出最终 top-3~5，或混入大量噪声；② 上下文裁剪——预算是否截断了关键段落（见 14）；③ 生成忠实度——是否严格依据证据、是否要求引用、是否出现幻觉；④ 引用校验——答案引用是否对应真实证据；⑤ 问题改写保真——改写是否改变原意。对每一环设指标与失败样本分析，逐项修复并回归。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>问题改写有哪些方式？各自的风险是什么？如何保证改写保真？</li>
+  <li>向量、BM25、元数据过滤、结构化查询各擅长什么？为什么需要多路？</li>
+  <li>RRF 为什么比直接加权融合更稳？<code>k</code> 的作用是什么？</li>
+  <li>重排放在链路哪一步？条数、延迟与降级怎么取舍？</li>
+  <li>如何用分阶段指标判断问题出在改写、召回、重排还是生成？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>检索深化后，把工程交付与治理闭环补上：<a href="./20-AI项目治理与交付验收.html">20 AI 项目治理与交付验收</a>；RAG 主干回看 <a href="./05-RAG知识库与检索工程.html">05 RAG 知识库与检索工程</a>；上下文预算回看 <a href="./14-Context-Engineering上下文工程.html">14 Context Engineering 与上下文工程</a>；评测回看 <a href="./06-智能体效果评测与回归.html">06 智能体效果评测与回归</a>。也可回 <a href="./00-智能体架构师技能地图.html">技能地图</a>。</p>
+
+<footer>智能体架构师学习手册 · 19/20 · RAG 问题改写与多路召回</footer>
+</div>
+</body>
+</html>

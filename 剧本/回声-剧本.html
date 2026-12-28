@@ -1,0 +1,1404 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>《回声》· 全剧文学剧本</title>
+<style>
+:root{
+  --bg:#f7f5f0; --paper:#fffdf9; --ink:#2b2824; --muted:#6f6a62;
+  --accent:#8c3b2b; --accent-soft:#f1e6e0; --line:#e4dfd6; --scene:#f3efe8;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font-family:"Songti SC","STSong","Source Han Serif SC","Noto Serif CJK SC",Georgia,serif;
+  font-size:17px;line-height:1.95;-webkit-font-smoothing:antialiased}
+.layout{display:flex;max-width:1320px;margin:0 auto;gap:0}
+/* 目录 */
+.toc{position:sticky;top:0;height:100vh;overflow-y:auto;width:250px;flex:none;
+  padding:26px 16px 40px;border-right:1px solid var(--line);background:#f2efe8;font-size:13px;line-height:1.6}
+.toc-head{font-family:"PingFang SC","Microsoft YaHei",sans-serif;font-weight:700;
+  letter-spacing:.2em;color:var(--accent);margin-bottom:18px;font-size:14px}
+.toc-act{font-family:"PingFang SC","Microsoft YaHei",sans-serif;font-weight:600;
+  color:var(--ink);margin:18px 0 6px;padding-bottom:4px;border-bottom:1px solid var(--line);font-size:12.5px}
+.toc ul{list-style:none;margin:0;padding:0}
+.toc li a{display:block;padding:3px 8px;color:var(--muted);text-decoration:none;border-radius:4px}
+.toc li a:hover{background:var(--accent-soft);color:var(--accent)}
+/* 正文 */
+main{flex:1;min-width:0;background:var(--paper);padding:56px 68px 100px;
+  box-shadow:0 0 40px rgba(0,0,0,.03)}
+.work-title{font-size:38px;letter-spacing:.12em;text-align:center;margin:0 0 28px;
+  color:var(--ink);font-weight:600}
+.meta{margin:2px 0;font-size:14.5px;color:var(--muted);text-align:center;line-height:1.8}
+.meta-k{color:var(--accent);font-weight:600;margin-right:.4em}
+.meta:first-of-type{margin-top:0}
+blockquote{margin:26px 0;padding:16px 22px;border-left:3px solid var(--accent);
+  background:#faf6f1;color:#514c45;font-size:14.5px;line-height:1.85}
+blockquote p{margin:0 0 8px} blockquote p:last-child{margin:0}
+.section{font-family:"PingFang SC","Microsoft YaHei",sans-serif;font-size:20px;
+  margin:48px 0 18px;padding-bottom:8px;border-bottom:2px solid var(--line);color:var(--ink)}
+.notes{margin:0 0 20px;padding-left:22px;font-size:15px;color:#4c4740}
+.notes li{margin:5px 0}
+.notes strong{color:var(--accent)}
+.act{font-family:"PingFang SC","Microsoft YaHei",sans-serif;text-align:center;
+  font-size:24px;letter-spacing:.1em;margin:76px 0 36px;padding:18px 0;
+  border-top:2px solid var(--accent);border-bottom:1px solid var(--line);color:var(--accent)}
+.act-num{display:inline-block;font-size:11px;letter-spacing:.2em;border:1px solid var(--accent);
+  padding:1px 7px;margin-right:12px;vertical-align:middle;border-radius:3px}
+.episode{font-family:"PingFang SC","Microsoft YaHei",sans-serif;display:flex;align-items:baseline;
+  gap:14px;font-size:22px;margin:54px 0 22px;padding:0 0 10px;
+  border-bottom:1px solid var(--line);scroll-margin-top:24px}
+.ep-num{color:var(--accent);font-size:14px;font-weight:700;white-space:nowrap;
+  background:var(--accent-soft);padding:2px 9px;border-radius:3px}
+.ep-title{font-weight:600;letter-spacing:.05em}
+.scene{font-family:"PingFang SC","Microsoft YaHei",sans-serif;font-size:14px;font-weight:600;
+  color:#5a554d;margin:24px 0 10px;padding:6px 12px;background:var(--scene);
+  border-radius:4px;letter-spacing:.02em}
+.scene-no{font-variant-numeric:tabular-nums;color:var(--accent);margin-right:10px;font-weight:700}
+.action{margin:0 0 9px;color:#433f39}
+hr{border:0;border-top:1px solid var(--line);margin:40px 0}
+.line{margin:0 0 6px;padding-left:1.2em;text-indent:-1.2em}
+.speaker{font-family:"PingFang SC","Microsoft YaHei",sans-serif;font-weight:600;color:var(--accent)}
+.sp-tag{font-size:13px;color:var(--muted);font-family:"PingFang SC","Microsoft YaHei",sans-serif}
+.colon{color:var(--accent)}
+.stage{margin:8px 0 10px;font-size:14.5px;color:var(--muted);font-style:italic}
+.subtitle{margin:14px 0;font-weight:600;color:var(--accent);letter-spacing:.04em;text-align:center}
+.cut{text-align:center;color:#b4ada2;font-size:12px;letter-spacing:.4em;
+  margin:30px 0 6px;font-family:"PingFang SC","Microsoft YaHei",sans-serif}
+.cut::before,.cut::after{content:"—";margin:0 12px;color:var(--line)}
+.fin{text-align:center;font-size:18px;letter-spacing:.4em;color:var(--accent);margin:40px 0 20px;font-weight:600}
+table{border-collapse:collapse;width:100%;margin:20px 0;font-size:14px;line-height:1.7}
+th,td{border:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top}
+th{background:var(--accent-soft);color:var(--accent);font-family:"PingFang SC","Microsoft YaHei",sans-serif}
+a{color:var(--accent)}
+@media (max-width:900px){
+  .toc{display:none} main{padding:32px 22px 70px} .work-title{font-size:30px}
+  .episode{font-size:19px;flex-wrap:wrap}
+}
+@media print{
+  .toc{display:none} body{background:#fff;font-size:11pt} main{box-shadow:none;padding:0}
+  .episode,.act{break-after:avoid} .scene{break-after:avoid}
+}
+</style>
+</head>
+<body>
+<div class="layout">
+<nav class="toc"><div class="toc-head">目录</div>
+<div class="toc-act">第一幕　清源初现（第01—08集）</div><ul>
+<li><a href="#ep-01">第01集　名单</a></li>
+<li><a href="#ep-02">第02集　第二个人</a></li>
+<li><a href="#ep-03">第03集　旧识</a></li>
+<li><a href="#ep-04">第04集　车夫</a></li>
+<li><a href="#ep-05">第05集　三个座位</a></li>
+<li><a href="#ep-06">第06集　异乡故人</a></li>
+<li><a href="#ep-07">第07集　雨燕的路</a></li>
+<li><a href="#ep-08">第08集　看不见的条款</a></li>
+</ul>
+<div class="toc-act">第二幕　暗流交汇（第09—16集）</div><ul>
+<li><a href="#ep-09">第09集　一成</a></li>
+<li><a href="#ep-10">第10集　听得懂的人</a></li>
+<li><a href="#ep-11">第11集　空白的三年</a></li>
+<li><a href="#ep-12">第12集　第一批货</a></li>
+<li><a href="#ep-13">第13集　河狸</a></li>
+<li><a href="#ep-14">第14集　矿下的人</a></li>
+<li><a href="#ep-15">第15集　另一份协议</a></li>
+<li><a href="#ep-16">第16集　失踪的货单</a></li>
+</ul>
+<div class="toc-act">第三幕　身份危机（第17—24集）</div><ul>
+<li><a href="#ep-17">第17集　两张申请表</a></li>
+<li><a href="#ep-18">第18集　日本字</a></li>
+<li><a href="#ep-19">第19集　留置</a></li>
+<li><a href="#ep-20">第20集　雨燕</a></li>
+<li><a href="#ep-21">第21集　老狗</a></li>
+<li><a href="#ep-22">第22集　同乡</a></li>
+<li><a href="#ep-23">第23集　小川的证词</a></li>
+<li><a href="#ep-24">第24集　不肯签字的人</a></li>
+</ul>
+<div class="toc-act">第四幕　四方博弈（第25—32集）</div><ul>
+<li><a href="#ep-25">第25集　家里的眼睛</a></li>
+<li><a href="#ep-26">第26集　涂鸦</a></li>
+<li><a href="#ep-27">第27集　没有送出的信</a></li>
+<li><a href="#ep-28">第28集　矿权之外</a></li>
+<li><a href="#ep-29">第29集　叛变者</a></li>
+<li><a href="#ep-30">第30集　如果早一点</a></li>
+<li><a href="#ep-31">第31集　三方摊牌</a></li>
+<li><a href="#ep-32">第32集　白狐的选择</a></li>
+</ul>
+<div class="toc-act">第五幕　最后的回声（第33—40集）</div><ul>
+<li><a href="#ep-33">第33集　最后一个名字</a></li>
+<li><a href="#ep-34">第34集　被调换的答复</a></li>
+<li><a href="#ep-35">第35集　谁的命令</a></li>
+<li><a href="#ep-36">第36集　她的决定</a></li>
+<li><a href="#ep-37">第37集　没有清白的胜者</a></li>
+<li><a href="#ep-38">第38集　空下来的房间</a></li>
+<li><a href="#ep-39">第39集　临海的冬天</a></li>
+<li><a href="#ep-40">第40集　回声</a></li>
+</ul>
+</nav>
+<main>
+<h1 class="work-title">《回声》</h1>
+<p class="meta"><span class="meta-k">类型：</span>民国谍战／悬疑／剧情</p>
+<p class="meta"><span class="meta-k">规格：</span>40集 × 约5分钟，共约200分钟</p>
+<p class="meta"><span class="meta-k">时代：</span>1936年秋冬，虚构的沿海城市临海</p>
+<p class="meta"><span class="meta-k">版本：</span>全剧文学剧本·第一稿</p>
+<blockquote><p>本稿依据《回声-剧情创作设计.md》创作。原文件所确认的人物身份、关系、名单设定与既定结局予以保留；未定事项采用本稿的创作暂定方案。原设定文档不作修改。每集为完整的场景行动与对白稿，时长为计划值，尚需围读、分镜及实拍节奏校准。</p><p>历史处理：林深1932年的训练经历暂改为南京特训班（避免初设中1932年青浦特训班的年代冲突）；宋兰与高明远为黄埔武汉分校同期。临海及其地方机构、港口条款、人物、文件均属虚构，国民政府情报系统以上级特务处为背景，不提前使用1938年后正式的军统局称谓。</p></blockquote>
+<h2 class="section">创作基准（不入戏）</h2>
+<ul class="notes">
+<li><strong>故事一句话：</strong> 一份只记代号的叛徒名单，使潜伏于临海情报站的林深被迫在自保与拯救同志之间作出选择；一场争夺港口与铜矿的交易，则让他逐渐看清比名单更危险的阴谋。</li>
+<li><strong>清源名单：</strong> 白狐、雨燕、老狗。高明远曾是区域情报事务联络员，见过仅含代号的协调摘要及其涉及的临海任务范围，无真人资料。供词确认前两个是站内人员，第三个属临海区域。国民政府将这些代号编为「清源」。高明远以特派员身份参与核查，来历对临海站保密。</li>
+<li><strong>林深的任务：</strong> 获取日本在临海的战略物资布局及相关协定，争取合法救济物资的通行权，保护地下组织。</li>
+<li><strong>苏晴的任务：</strong> 查明站内日方交易与情报外泄情况，保护抗日救济人员。其独立上线方敏（公开身份为女子学校教师），不归沈硕直接领导。</li>
+<li><strong>新增人物：</strong> 何绍棠，临海铜矿矿主；何岚，其女儿，参与矿工救济；方敏，苏晴上线；杜小川，小杜弟弟，铜矿工人；佐藤健一，日本商会顾问、灰隼首脑（代号灰隼）。</li>
+<li><strong>港口线：</strong> 日本商会实际控制码头，英方要求公平贸易，国民政府欲重获管理名义。公开协议使三方共同验货，管理方取得10%费用；隐蔽附约则试图以港口治安和债务担保为名取得铜矿及优先运输权。顾长风将此视为保住临海控制权的机会，高明远欲借危机证明自身价值，灰隼则意图掌握战略资源。</li>
+<li><strong>主题意象：</strong> 海面回声、鸣笛、打字机、印刷机。一句未能当面说出口的话，可能被另一人接过，成为继续前行的力量。</li>
+<li><strong>叙事说明：</strong> 观众从开场知道林深、苏晴的真实代号；两人不知道彼此身份。高明远叛变的真相在第13集向观众揭示，第29集由林深确认。苏晴被确认身份后幸存；宋兰、吴妈的既定牺牲保留。</li>
+</ul>
+<hr>
+<h2 class="act" id="act-1"><span class="act-num">幕</span>第一幕　清源初现（第01—08集）</h2>
+<h3 class="episode" id="ep-01"><span class="ep-num">第01集</span><span class="ep-title">名单</span></h3>
+<h4 class="scene"><span class="scene-no">1-1</span>外景／临海码头／清晨</h4>
+<p class="action">浓雾。货轮长鸣一声，远处仓库迟了一拍才传来另一声回响。码头工人卸下装药品的木箱，日本商会职员指着货单，命人把箱子搬回堆场。</p>
+<p class="action">林深穿过码头，捡起一张被踩脏的儿童药品清单，递给等在一旁的何岚。</p>
+<p class="line"><span class="speaker">何岚</span><span class="colon">：</span>第三天了。医院说再等两天，药就不必送了。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>货物还在，至少还有得谈。</p>
+<p class="line"><span class="speaker">何岚</span><span class="colon">：</span>你们情报站查得清码头上谁是共产党，查不清谁把药扣下了？</p>
+<p class="action">林深无言，望向海关大楼上飘动的旗帜。</p>
+<h4 class="scene"><span class="scene-no">1-2</span>内景／临海情报站会议室／上午</h4>
+<p class="action">五组负责人陆续入座。宋兰把一份译电稿递给顾长风；程敬之瞥见被封存的名单，问是不是南京又要派人来查账。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>查的不是账。是人。</p>
+<p class="line"><span class="speaker">他将文件放在桌中央。封皮上两个字</span><span class="colon">：</span>清源。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>上峰确认，在这间屋子里，有敌人的耳目。两个代号，白狐、雨燕。</p>
+<p class="action">静寂。林深装作整理钢笔。苏晴低头，笔尖在记录纸上停了一瞬。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>不用看你旁边的人。或许该先想想自己做过什么。</p>
+<p class="action">门开。高明远带着几名随员走入。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>鄙人高明远，奉命成立督察组。诸位照常工作，日常一切事宜不必因我改变。</p>
+<p class="line"><span class="speaker">程敬之</span><span class="colon">：</span>倒说得客气。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>当然。越是照常，越看得出谁不寻常。</p>
+<h4 class="scene"><span class="scene-no">1-3</span>内景／顾长风办公室／稍后</h4>
+<p class="action">众人散去。顾长风将一张未公开的名单翻过来。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>还有一个。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>那个人不在这里。先别让他知道我们知道。</p>
+<p class="action">顾长风把名单锁进抽屉，目光落在走廊上经过的林深。</p>
+<h4 class="scene"><span class="scene-no">1-4</span>交叉剪辑／林深住处、苏晴住处／夜</h4>
+<p class="action">林深取下墙上的旧船舶图，里面夹着母亲的信。他的手指微微发紧。</p>
+<p class="action">苏晴脱下站里的制服，打开一本旧日文诗集，又听见楼下有人上楼，立刻把书合上。</p>
+<p class="action">两人各自望向同一座钟楼。远处船鸣。</p>
+<p class="subtitle">字幕：白狐——林深。雨燕——苏晴。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-02"><span class="ep-num">第02集</span><span class="ep-title">第二个人</span></h3>
+<h4 class="scene"><span class="scene-no">2-1</span>内景／后勤组／上午</h4>
+<p class="action">老唐搬来档案箱，老齐端着饭盆唠叨顾站长近日清瘦。督察组的人进门，要求核对车辆、人员、材料领用记录。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>都在老唐那里。缺哪一页，记下来，我补。</p>
+<p class="line"><span class="speaker">老齐</span><span class="colon">：</span>林组长，车也要查？我送饭算不算出外勤？</p>
+<p class="action">高明远站在门口，笑笑。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>送饭也是公事。放心，只查记录，不查你的手艺。</p>
+<p class="action">他随手拿起林深的履历。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>日本留过学？</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>学船，不学人。没毕业。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>为什么回来？</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>东北出事了。再替日本造船，我回不了家。</p>
+<p class="action">高明远合上履历，若有所思。</p>
+<h4 class="scene"><span class="scene-no">2-2</span>内景／报馆编辑室／夜</h4>
+<p class="action">沈硕值夜，正在校对社论。林深来问一则码头公告，二人待排字工离开后才低声交谈。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>白狐已经上了名单，还有一个雨燕。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>雨燕确实是自己人，别的线。我只听过这个代号，不知道是谁。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>两个代号出现在同一张纸上，不可能是巧合。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>有人被抓了，或者有人开口了。你先把自己当成一个有工作的人，而不是一个找同志的人。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>那雨燕呢？</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>你找他，敌人也找他。别让他为了和你相认而暴露。</p>
+<p class="action">林深低头，发现校样上有一个被红笔圈住的错字：回。</p>
+<h4 class="scene"><span class="scene-no">2-3</span>内景／情报组／次日上午</h4>
+<p class="action">欧阳欣拿着顾长风的签件，与宋兰在归档问题上起争执。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>电文由我们登记，站长办公室只收发件。你替站长做事，也得有规矩。</p>
+<p class="line"><span class="speaker">欧阳欣</span><span class="colon">：</span>那请宋组长自己去同站长讲。</p>
+<p class="action">苏晴把要签的两份清单分开。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>各留一份，谁也不耽误。大小姐们，午饭还吃不吃了？</p>
+<p class="action">宋兰忍俊不禁。欧阳欣也笑起来。苏晴转身时，看见高明远从玻璃隔断另一侧注视她的手。</p>
+<h4 class="scene"><span class="scene-no">2-4</span>内景／督察组／夜</h4>
+<p class="action">高明远把站内人员履历排在桌面。林深的日本留学一栏被圈起，苏晴的名字旁只有一个问号。</p>
+<p class="action">他抽出苏晴的会议记录。所有人的笔迹流畅，唯独“白狐、雨燕”几个字中间有一点墨迹。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>雨燕，原来你也怕。</p>
+<p class="action">他将两张履历并排放好。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-03"><span class="ep-num">第03集</span><span class="ep-title">旧识</span></h3>
+<h4 class="scene"><span class="scene-no">3-1</span>内景／情报站走廊／上午</h4>
+<p class="action">宋兰追上高明远。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>你当年可不爱查别人的私事。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>人会变。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>黄埔那时，你说这一辈子最怕别人看不起你。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>所以我现在很少给别人这个机会。</p>
+<p class="action">宋兰把话题转开，问他在南京做什么。高明远只说奉命办事。她没有追问，却不再与他并肩走。</p>
+<h4 class="scene"><span class="scene-no">3-2</span>内景／顾长风办公室／白日</h4>
+<p class="action">顾长风与程敬之为港口争执。日本商会扣下英国货物，英方连续抗议，上峰令临海方面协调。</p>
+<p class="line"><span class="speaker">程敬之</span><span class="colon">：</span>码头上几次动手，站里的人还得替他们收场。你要我给他们赔礼？</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>再闹下去，南京问的是我。何况临海还得吃饭。</p>
+<p class="action">顾长风召见林深。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>你说日本话，懂货轮，三方谈判你去代表我们。督察归督察，不能把临海的日子停了。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>凭情报站接这个差事，名分够吗？</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>上面给了临时授权。你把条款带回来，主意我拿。</p>
+<p class="line"><span class="speaker">程敬之</span><span class="colon">：</span>这种买卖，后勤组倒成了外交部。</p>
+<p class="action">顾长风不接他的讥讽。</p>
+<h4 class="scene"><span class="scene-no">3-3</span>外景／街边面摊／黄昏</h4>
+<p class="action">林深吃面，宋兰坐到对面。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>你那张小桌子倒再也不用腾给我写作业了。</p>
+<p class="line"><span class="speaker">林深笑道</span><span class="colon">：</span>我记得你当年写的是训斥我的检讨。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>小时候是你替我挨训，如今倒什么都不肯说。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>工作上的事，公事公办。别因为老交情碍你的前程。</p>
+<p class="action">宋兰的笑淡了。她起身，说给他留了一份日本商会的背景资料。</p>
+<h4 class="scene"><span class="scene-no">3-4</span>内景／督察组／夜</h4>
+<p class="action">高明远从港口资料里翻出日本商会名册，发现林深留学时的学校与小林正雄履历有交集。</p>
+<p class="line"><span class="speaker">随员</span><span class="colon">：</span>要不要暂缓林组长的差事？</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>一个怀疑对象自己走到别人面前，总好过我们替他找人。</p>
+<p class="action">他将纸压在清源名单下。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-04"><span class="ep-num">第04集</span><span class="ep-title">车夫</span></h3>
+<h4 class="scene"><span class="scene-no">4-1</span>外景／顾宅门前／清晨</h4>
+<p class="action">小杜扶顾长风上车，吴妈从门内递出饭盒。小杜接电话后失神，险些碰倒门柱边的花盆。</p>
+<p class="line"><span class="speaker">吴妈</span><span class="colon">：</span>怎么了？</p>
+<p class="line"><span class="speaker">小杜</span><span class="colon">：</span>没事。</p>
+<p class="line"><span class="speaker">顾长风从车里道</span><span class="colon">：</span>路上再说。误了时辰，谁都没好处。</p>
+<h4 class="scene"><span class="scene-no">4-2</span>内景／后勤组／日</h4>
+<p class="action">林深正在核对公车修理费，小杜来借钱。他弟弟杜小川在矿上受伤，医馆要求先缴押金。</p>
+<p class="line"><span class="speaker">小杜</span><span class="colon">：</span>站长的车我不敢耽误，也不能拿车换钱。林组长，您记我账上。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>钱可以借。矿上怎么伤的？</p>
+<p class="line"><span class="speaker">小杜</span><span class="colon">：</span>机器坏了，还让人下去。何家的大小姐送去一袋粮，可那老板不许她赔医药钱。</p>
+<p class="action">林深给他一笔垫款，要求他自己签借据。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>你签的是自己的名，不是欠我的人情。别忘了你弟弟也有名字。</p>
+<p class="action">小杜郑重签字。</p>
+<h4 class="scene"><span class="scene-no">4-3</span>内景／顾宅客厅／夜</h4>
+<p class="action">孙夫人读顾鹏飞寄来的信，说儿子调动迟迟未定。老齐来送菜，说程副站长近来总往城防处跑。</p>
+<p class="line"><span class="speaker">孙夫人</span><span class="colon">：</span>他去哪里关你什么事？</p>
+<p class="line"><span class="speaker">老齐</span><span class="colon">：</span>顾先生待我像兄长，总得有人给他提个醒。</p>
+<p class="action">吴妈在旁收拾杯盏。顾长风接到电话，说日本商会催他作答，神色阴沉。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>让他们等。人不能既要我保治安，又不给我说话的权。</p>
+<p class="action">吴妈端走凉茶，看了顾一眼。</p>
+<h4 class="scene"><span class="scene-no">4-4</span>内景／报馆／夜</h4>
+<p class="action">沈硕收到关于矿工事故的采访稿。林深来取报，看着“港口争议”标题。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>把物资真真切切运进去，比一百句振奋人心的话有用。港口的事你尽可以谈，但也要问清，谁能决定什么货能走。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>铜矿是不是他们真正想要的？</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>还没有证据。不要先替事实下结论。</p>
+<p class="action">远处印刷机响起。林深将事故稿记在心里。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-05"><span class="ep-num">第05集</span><span class="ep-title">三个座位</span></h3>
+<h4 class="scene"><span class="scene-no">5-1</span>内景／英国商会临海分会／上午</h4>
+<p class="action">哈洛检查被扣货单，对林深说他的商人已经损失不少。</p>
+<p class="action">哈洛（英语，由苏晴以公事身份译成中文）：我们不是来缴保护费的。日本商会既裁判又收钱，谁能保证公平？</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>药能不能先放？</p>
+<p class="line"><span class="speaker">哈洛</span><span class="colon">：</span>药也是货。若答应公平查验，我们当然欢迎。</p>
+<p class="line"><span class="speaker">苏晴补上一句</span><span class="colon">：</span>他希望将此写入正式记录。</p>
+<p class="action">哈洛观察苏晴的神色，笑着把文件推向林深。</p>
+<h4 class="scene"><span class="scene-no">5-2</span>内景／日本商会／下午</h4>
+<p class="action">日方商会顾问佐藤健一接见林深。站里的日文交涉由林深负责，苏晴负责中文纪要。</p>
+<p class="line"><span class="speaker">佐藤</span><span class="sp-tag">（日语）</span><span class="colon">：</span>英方的药品、棉被流到什么地方，你们比我们清楚。</p>
+<p class="line"><span class="speaker">林深</span><span class="sp-tag">（日语）</span><span class="colon">：</span>以猜测扣货，商人不会相信你。临海不会因为一个箱子就安稳。</p>
+<p class="action">佐藤不回答，宣布本次正式谈判由贸易协调室室长小林正雄出席。</p>
+<p class="action">苏晴照常记录林深复述的中文，神情平静。</p>
+<h4 class="scene"><span class="scene-no">5-3</span>外景／日本商会门外／傍晚</h4>
+<p class="action">林深从名片上看见“小林正雄”。他站住。苏晴问是否相识。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>同学。五年没见了。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>五年，足够让一个人变很多。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>也可能只让人更清楚自己没变。</p>
+<p class="action">两人并肩走过街市。一面旧招牌被风吹得吱响。</p>
+<h4 class="scene"><span class="scene-no">5-4</span>内景／日本商会办公室／夜</h4>
+<p class="action">佐藤拆开一张矿区图，小林进门。</p>
+<p class="line"><span class="speaker">佐藤</span><span class="sp-tag">（日语）</span><span class="colon">：</span>你那位同学有船舶专业。说服他，临海的港口不只是商贸。</p>
+<p class="line"><span class="speaker">小林</span><span class="colon">：</span>公开条件谈起来不难。矿区不是这次谈判的议题。</p>
+<p class="line"><span class="speaker">佐藤</span><span class="colon">：</span>现在还不是。</p>
+<p class="action">佐藤盖上图纸，将一份计划文件放入公文夹。夹角印着灰色飞鸟标记。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-06"><span class="ep-num">第06集</span><span class="ep-title">异乡故人</span></h3>
+<h4 class="scene"><span class="scene-no">6-1</span>内景／茶楼包间／日</h4>
+<p class="action">小林正雄等候林深。桌上两杯茶，其中一杯没有放糖。</p>
+<p class="line"><span class="speaker">小林</span><span class="sp-tag">（日语）</span><span class="colon">：</span>你还是不喜欢甜茶？</p>
+<p class="line"><span class="speaker">林深</span><span class="sp-tag">（日语）</span><span class="colon">：</span>船厂食堂那杯甜得发苦的茶，我倒一直记得。</p>
+<p class="action">小林笑起来。他提及日本学校的先生仍会念起林深画的图纸。林深望着他的商会徽章。</p>
+<p class="line"><span class="speaker">小林</span><span class="colon">：</span>我不是来打仗的。林君，我们不必成敌人。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>九一八以后，你我能不能做朋友，已经不由你我两个人决定。</p>
+<p class="action">小林低下头。</p>
+<h4 class="scene"><span class="scene-no">6-2</span>内景／情报站／下午</h4>
+<p class="action">林深向顾长风报告商会信号。高明远旁听。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>有这个旧交情，事情反而好办。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>他只是谈判代表，不是能替日本军方作主的人。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>林组长挺了解他。除了他，还认识多少日方人员？</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>您若查我学校的花名册，或许比我记得全。</p>
+<p class="action">高明远微笑。顾长风敲桌，结束盘问。</p>
+<h4 class="scene"><span class="scene-no">6-3</span>内景／情报组／黄昏</h4>
+<p class="action">宋兰将一份录入完毕的资料交予苏晴。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>林深问过你会不会日语吗？</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>没有。我们站不是有现成的译员？</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>他只认公事。可我认识他的时候，有人打碎窗户，他会先去认错。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>也许他觉得长大了，替谁认错都没那么容易。</p>
+<p class="action">宋兰看向她，像第一次发现苏晴比自己更理解那句话。</p>
+<h4 class="scene"><span class="scene-no">6-4</span>内景／日本商会档案室／夜</h4>
+<p class="action">小林交来公开协商清单。佐藤在另一份保密附约上圈出“货物优先权”和“矿业担保”。</p>
+<p class="line"><span class="speaker">小林</span><span class="colon">：</span>这不是商会能够签的文件。</p>
+<p class="line"><span class="speaker">佐藤</span><span class="sp-tag">（日语）</span><span class="colon">：</span>顾站长会签。一个失去港口的官，比一个失去矿山的商人更怕失去权力。</p>
+<p class="action">小林怔住。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-07"><span class="ep-num">第07集</span><span class="ep-title">雨燕的路</span></h3>
+<h4 class="scene"><span class="scene-no">7-1</span>外景／女子学校院落／傍晚</h4>
+<p class="action">放学。苏晴帮教师方敏搬书。方敏的公开身份是一位教国文的老师；她看见苏晴心不在焉。</p>
+<p class="line"><span class="speaker">方敏</span><span class="colon">：</span>车站的时刻表改了？你怎么来晚了。</p>
+<p class="action">等学生走尽，方敏放下书。</p>
+<p class="line"><span class="speaker">方敏</span><span class="colon">：</span>雨燕，清源的消息传来了。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>名单上还有白狐。我每天同一群人说话，有时想，也许我错怪的就是自己人。</p>
+<p class="line"><span class="speaker">方敏</span><span class="colon">：</span>不认识他是为了保护他。你不是一个人在做事，也不必证明那个人是谁。</p>
+<p class="action">苏晴把扣留药品与站长催谈的情况说出。</p>
+<p class="line"><span class="speaker">方敏</span><span class="colon">：</span>比药品更要紧的是，为什么站里替商会谈的条件越来越像军事条件。把真实情况弄明白。</p>
+<h4 class="scene"><span class="scene-no">7-2</span>内景／情报站秘书室／日</h4>
+<p class="action">欧阳欣抱怨上峰来电太多，连顾夫人送来的点心也没空吃。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>我帮你把当天的中文签收簿对一遍，电文你自己办。</p>
+<p class="line"><span class="speaker">欧阳欣</span><span class="colon">：</span>你最好了。</p>
+<p class="action">她拿走一块点心。苏晴看到账簿记录了商会送达的“治安协作函”，但正文不在。</p>
+<p class="line"><span class="speaker">欧阳欣</span><span class="colon">：</span>那件只有站长看过，别问我，我也不想知道。</p>
+<p class="action">苏晴把账簿还给她，不多取一张纸。</p>
+<h4 class="scene"><span class="scene-no">7-3</span>内景／后勤组／夜</h4>
+<p class="action">老唐发现苏晴送来的情报组归档件少了上峰批准页。</p>
+<p class="line"><span class="speaker">老唐</span><span class="colon">：</span>组里的译稿归你管，入站的正式卷宗进我的柜子。差一页，将来就是我的罪责。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>是欧阳秘书还在等签发。我明早送到。</p>
+<p class="action">林深走进来，正好听见他们的话。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>老唐说得对。但没有发下来的文件，总不能叫译员去造。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>谢谢林组长。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>不用谢，算后勤组怕自己的账乱。</p>
+<h4 class="scene"><span class="scene-no">7-4</span>内景／督察组／夜</h4>
+<p class="action">高明远翻看本日文书登记。苏晴和欧阳欣的名字出现在同一页。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>站长办公室谁都想进。她进得倒自然。</p>
+<p class="line"><span class="speaker">随员</span><span class="colon">：</span>她和秘书是朋友。</p>
+<p class="action">高明远将登记簿合上。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>朋友这东西，做错一点事也不好开口问。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-08"><span class="ep-num">第08集</span><span class="ep-title">看不见的条款</span></h3>
+<h4 class="scene"><span class="scene-no">8-1</span>内景／临海矿业公所／上午</h4>
+<p class="action">何绍棠拍着桌子，怒斥代理人。矿区债务到期，日方提出贷款续期，交换长期优先采购。何岚把受伤矿工的医药名单摆到他面前。</p>
+<p class="line"><span class="speaker">何岚</span><span class="colon">：</span>欠债可以慢慢还，人命怎么还？</p>
+<p class="line"><span class="speaker">何绍棠</span><span class="colon">：</span>我若让矿山倒了，他们明天吃什么？你以为我坐在这里不害怕？</p>
+<p class="action">他把日方的草案撕开一角，最终没有签。</p>
+<h4 class="scene"><span class="scene-no">8-2</span>内景／顾长风办公室／午后</h4>
+<p class="action">高明远呈上日方治安协作函。顾长风读到“必要时由地方管理力量保障特定货物”。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>他们买矿是商人的事，怎么要我的人保？</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>他们愿支持我们接管港口，也愿付钱。您可拿这当筹码。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>别拿我当替人看仓库的家丁。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>自然。您不签，我也不会替您签。</p>
+<p class="action">顾长风将函件推到抽屉里，却并未退回。</p>
+<h4 class="scene"><span class="scene-no">8-3</span>内景／报馆／傍晚</h4>
+<p class="action">沈硕跟林深讨论港口草案。林深主张由国民政府行使管理权，三方共同查货，费用仍主要归日方，政府取一成。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>这一成买的是名分。可有人会拿名分换走更多。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>先让船能靠岸。再查他们到底想运什么。</p>
+<p class="action">沈硕将报纸上的矿工事故指给林深。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>记住，你谈的不是三把椅子，是这些人的命。</p>
+<h4 class="scene"><span class="scene-no">8-4</span>内景／会议室／夜</h4>
+<p class="action">顾长风召集林深、宋兰、程敬之、高明远，批准公开港口方案。欧阳欣分发材料。</p>
+<p class="action">众人散去后，林深回头，看见顾长风手边另有一册用灰色绳结封装的文件。</p>
+<p class="action">顾长风注意到他的视线，将它收入柜中。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>林深，你只谈桌上的东西。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>是。</p>
+<p class="action">门合上。顾长风低头打开灰色文件，其首页题为《临海特别工业运输协定（附约草案）》。</p>
+<div class="cut">切黑</div>
+<hr>
+<h2 class="act" id="act-2"><span class="act-num">幕</span>第二幕　暗流交汇（第09—16集）</h2>
+<h3 class="episode" id="ep-09"><span class="ep-num">第09集</span><span class="ep-title">一成</span></h3>
+<h4 class="scene"><span class="scene-no">9-1</span>内景／市政会客厅／上午</h4>
+<p class="action">长桌三方就座。林深代表临海站，哈洛代表英方，小林正雄代表日本商会。苏晴做记录，宋兰监督正式文书。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>临海方面负责港口管理。三方共同查验，任何一方不得自行扣押合格货物。停泊费仍须商定，一成归管理方，九成归日方商会。</p>
+<p class="line"><span class="speaker">哈洛</span><span class="colon">：</span>一成？贵方索价并不高。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>我们要的是在自己港口说话的资格，不是把码头租出去的收益。</p>
+<p class="line"><span class="speaker">小林</span><span class="colon">：</span>若许可的货品中有针对我国的物资呢？</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>许可范围写在明处。药，不因为病人是谁就变成武器。</p>
+<p class="action">小林沉吟，让记录员记下这一句。</p>
+<h4 class="scene"><span class="scene-no">9-2</span>内景／会客厅门外／中午</h4>
+<p class="action">三方暂时休会。哈洛与林深握手，说会向总部申请同意。</p>
+<p class="line"><span class="speaker">哈洛</span><span class="colon">：</span>您希望港口自由，还是希望某些货自由？</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>我希望规则不分人。</p>
+<p class="line"><span class="speaker">哈洛</span><span class="colon">：</span>希望不是契约。商人只信签字。</p>
+<p class="action">他离去。苏晴对林深道。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>他刚才没有答应，却说得好像已经站在我们这边了。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>那把他没答应的话也写下来。</p>
+<h4 class="scene"><span class="scene-no">9-3</span>内景／日本商会／下午</h4>
+<p class="action">小林向佐藤汇报，佐藤出乎意料地同意九成费用方案。</p>
+<p class="line"><span class="speaker">小林</span><span class="colon">：</span>您以前要求完整的控制权。</p>
+<p class="line"><span class="speaker">佐藤</span><span class="sp-tag">（日语）</span><span class="colon">：</span>银行把金库交给别人看守，里面的金子还是自己的。公开协议失去一些门钥匙，没有关系。</p>
+<p class="action">他指向私下附约。</p>
+<p class="line"><span class="speaker">佐藤</span><span class="colon">：</span>这个才是条件。</p>
+<p class="action">小林难以置信地看着“长期优先工业运输”“铜矿贷款抵押”两个条目。</p>
+<h4 class="scene"><span class="scene-no">9-4</span>内景／顾长风办公室／夜</h4>
+<p class="action">林深呈交公开谈判纪要。顾长风罕见地露出笑容。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>做得好，去吃饭吧。</p>
+<p class="action">林深离开。高明远摆上日方另行送来的文件。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>日方同意，条件就是这张纸。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>谁负责谈的？</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>您要林深谈的，他已经谈成了。剩下的，不能让他谈。</p>
+<p class="action">顾长风脸上的笑意消失。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-10"><span class="ep-num">第10集</span><span class="ep-title">听得懂的人</span></h3>
+<h4 class="scene"><span class="scene-no">10-1</span>内景／日本商会小会议室／午后</h4>
+<p class="action">佐藤与林深核对早期货单。顾长风要求苏晴随行做中文要点记录，宋兰则留站处理上峰电报。</p>
+<p class="line"><span class="speaker">佐藤以日语对助手道</span><span class="colon">：</span>矿工那边的争执还没完。告诉何先生，再不给答复，港口的决定就不会等他。</p>
+<p class="action">林深抬眼。</p>
+<p class="line"><span class="speaker">林深</span><span class="sp-tag">（日语）</span><span class="colon">：</span>何先生与这批药有什么关系？</p>
+<p class="line"><span class="speaker">佐藤随即摇头</span><span class="colon">：</span>另一件公司的事。</p>
+<p class="action">苏晴的指尖收紧，继续记录林深转述的无关客套。助手问她是否听懂，苏晴抬起头。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>先生，请等林组长译给我。</p>
+<p class="action">佐藤盯了她一眼，她脸上只有礼貌的困惑。</p>
+<h4 class="scene"><span class="scene-no">10-2</span>外景／雨后街巷／黄昏</h4>
+<p class="action">林深与苏晴归站，中途躲雨。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>你今天记得挺快。我一路讲那么多，怕你来不及。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>你和日方客套的那些词，我可没法记。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>有些词翻过来就不是原来的意思了。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>那就别翻得太好听。</p>
+<p class="action">雨滴砸在沿街檐瓦上。林深第一次认真看她。</p>
+<h4 class="scene"><span class="scene-no">10-3</span>内景／女子学校办公室／夜</h4>
+<p class="action">方敏批作文。苏晴告诉她会场上佐藤提及矿主，日方在将两件看似不相干的事绑在一起。</p>
+<p class="line"><span class="speaker">方敏</span><span class="colon">：</span>你留日的资料从入站起就按未公开处理。现在看来，那段经历既能帮你，也能害你。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>我知道。我回国不是为了把学过的东西忘掉。</p>
+<p class="action">方敏放下红笔。</p>
+<p class="line"><span class="speaker">方敏</span><span class="colon">：</span>你十九岁去读书，是为了活得像个人。回来也一样。</p>
+<h4 class="scene"><span class="scene-no">10-4</span>内景／督察组／夜</h4>
+<p class="action">高明远将跟随人员的交涉纪要与译稿核对。</p>
+<p class="line"><span class="speaker">随员</span><span class="colon">：</span>她没记录日本人私下说的话。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>正常，她不懂日语。</p>
+<p class="action">随员领命离去。高明远却将苏晴的履历翻到空白的1928至1931年。</p>
+<p class="line"><span class="speaker">高明远</span><span class="sp-tag">（自语）</span><span class="colon">：</span>正常得连一行都没有。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-11"><span class="ep-num">第11集</span><span class="ep-title">空白的三年</span></h3>
+<h4 class="scene"><span class="scene-no">11-1</span>内景／情报组／日上午</h4>
+<p class="action">高明远以补档为由向宋兰询问苏晴经历。宋兰请苏晴自行回答。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>在外地读书，后来转学。战事一乱，学没读成，学籍也不齐。入站考的是文字和电报基础。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>哪里的学校？</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>履历上写了我能交代清楚的部分。要补材料，我可以递申请。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>她是1934年经文书译电考试录用的。考核档案在这里。特派员若有别的程序，请正式下文。</p>
+<p class="action">高明远接过考试成绩，笑着道谢。</p>
+<h4 class="scene"><span class="scene-no">11-2</span>内景／茶水间／午后</h4>
+<p class="action">宋兰问苏晴是否有难言之处。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>过去有些事情，家里人不愿提。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>不愿提就不提。以后他再越过我问你，先来找我。</p>
+<p class="action">苏晴低头倒茶。她不敢告诉宋兰，这份善意给自己带来了何等沉重的压力。</p>
+<h4 class="scene"><span class="scene-no">11-3</span>内景／后勤组／傍晚</h4>
+<p class="action">林深见老唐正在整理旧档案，得知站内人员档案已被督察组借走。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>有借阅回执吗？</p>
+<p class="line"><span class="speaker">老唐</span><span class="colon">：</span>有。高特派员批的。</p>
+<p class="action">林深拿起回执，发现借阅名单既包含自己的履历，也有苏晴。他将回执放回。</p>
+<p class="line"><span class="speaker">老唐</span><span class="colon">：</span>怕不是又要找内鬼。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>找不找，都别丢了你该有的手续。</p>
+<h4 class="scene"><span class="scene-no">11-4</span>外景／街头／夜</h4>
+<p class="action">林深与苏晴在旧书摊旁不期而遇。一位卖书老人拿出日文书，苏晴装作不认识，林深替她解释封面上的“海”。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>海的另一边，会不会也听见这里的汽笛？</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>声音传不了那么远。但有人总会记得。</p>
+<p class="action">苏晴笑了，买下另一本中文诗集。林深看着她离开，不远处是督察组随员的身影。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-12"><span class="ep-num">第12集</span><span class="ep-title">第一批货</span></h3>
+<h4 class="scene"><span class="scene-no">12-1</span>内景／港口管理处／上午</h4>
+<p class="action">三方签署一个月试行的公开协议。镜头落在林深、哈洛、小林依次签署的会议记录上，随后由顾长风代表受命管理方批准。</p>
+<p class="action">临海管理处张贴临时招聘公告。何岚作为救济会代表申报药品入港，盯着管理处的新印章。</p>
+<p class="line"><span class="speaker">何岚</span><span class="colon">：</span>总算有个地方能讲道理了？</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>先别这么早信印章。货到医院才算。</p>
+<h4 class="scene"><span class="scene-no">12-2</span>外景／医院门口／下午</h4>
+<p class="action">药品抵达。医生打开箱子。小杜扶着弟弟杜小川坐在走廊椅子上。</p>
+<p class="line"><span class="speaker">杜小川</span><span class="colon">：</span>哥，我伤好就回矿上。家里还等钱。</p>
+<p class="line"><span class="speaker">小杜</span><span class="colon">：</span>回去之前问问他们，安全都没了，钱还算什么。</p>
+<p class="action">林深送来管理处的正式放行单。何岚跑出来，在门口向他深深鞠躬。</p>
+<p class="action">林深侧身让开。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>别谢我。那些人把货搬出来才辛苦。</p>
+<p class="action">苏晴站在街对面目睹这一幕，没有上前。</p>
+<h4 class="scene"><span class="scene-no">12-3</span>内景／报馆／夜</h4>
+<p class="action">沈硕看着到码头受聘的普通工友名单。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>以后要想办法让这条路不只通到临海医院，也能支援前线救济。人进了管理处，也不是去当什么大人物。把本来该做的工作做好。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>日方好像对公开协议不太在意。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>他越不在意，你越得问为什么。</p>
+<p class="action">报馆里，沈硕提笔拟了一篇报道，题目为《港口今日复开》。林深在报样上看见自己的名字被省略。</p>
+<h4 class="scene"><span class="scene-no">12-4</span>内景／日本商会／夜</h4>
+<p class="action">佐藤听取首批货品正常放行的报告，竟然颇为满意。</p>
+<p class="line"><span class="speaker">佐藤</span><span class="sp-tag">（日语）</span><span class="colon">：</span>让中国人相信新港口好用。等附约通过，他们不会再愿意失去这个港口。</p>
+<p class="action">他将矿主送来的拒绝签约信投入火盆，只有何绍棠最后一行字尚能辨清：“请勿以码头作为债务条件。”</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-13"><span class="ep-num">第13集</span><span class="ep-title">河狸</span></h3>
+<h4 class="scene"><span class="scene-no">13-1</span>内景／督察组／深夜</h4>
+<p class="action">高明远等待上级密电。夜间来电没有署名，只显示奉令核查的案号。随员离开后，他拆阅一页旧卷回函。</p>
+<p class="action">闪回，昏暗审讯室。脸上带伤的高明远坐在桌前。一名看不见脸的审讯官把已经掌握的区域情报摘要放在桌上。</p>
+<p class="line"><span class="speaker">审讯官</span><span class="sp-tag">（画外）</span><span class="colon">：</span>河狸。你知道的只要说出来，我们就能让你的另一条命继续。</p>
+<p class="action">高明远沉默良久。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>白狐。雨燕。这两个，在临海站。老狗，负责临海方面的事务。我没见过他们，只有摘要上那几个代号。</p>
+<p class="line"><span class="speaker">审讯官</span><span class="colon">：</span>你愿不愿意替我们找到人？</p>
+<p class="action">高明远抬头，没有回答。</p>
+<p class="action">闪回结束。</p>
+<h4 class="scene"><span class="scene-no">13-2</span>内景／督察组／连续</h4>
+<p class="line"><span class="speaker">旧卷回函写着</span><span class="colon">：</span>河狸核查人员切勿对临海站公开原案来历，捕获人员后另行呈报。</p>
+<p class="action">高明远收起纸。他在镜子里整一整领口，曾经受伤的地方被衬衣遮住。</p>
+<p class="action">他对镜子道。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>不是所有人都有资格选第二次。</p>
+<h4 class="scene"><span class="scene-no">13-3</span>内景／情报组／白日</h4>
+<p class="action">宋兰看见他脸色不好，递给他茶。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>你在南京，这几年是不是吃了不少苦？</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>倒也没有比别人多。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>以前你不是这样说话的。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>你以前也不是总替林深说话。</p>
+<p class="action">宋兰放下茶杯。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>公私我分得清。</p>
+<p class="action">高明远垂眼，看着她手边林深填的补给单，不再作声。</p>
+<h4 class="scene"><span class="scene-no">13-4</span>内景／顾长风办公室／夜</h4>
+<p class="action">高明远要求扩大排查权限。顾长风问进展。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>我需要守住第三个人。只要站里的人还以为名单只有两个，我们就还有机会。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>查可以，别把人都逼得不能做事。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>一个人到了不得不开口的时候，才知道自己最在意什么。</p>
+<p class="action">观众终于看清高明远手里的旧案卷封面：河狸。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-14"><span class="ep-num">第14集</span><span class="ep-title">矿下的人</span></h3>
+<h4 class="scene"><span class="scene-no">14-1</span>外景／临海铜矿区／早晨</h4>
+<p class="action">矿口围着工人家属。一场塌方虽已救出受困者，矿工仍要求矿主解释安全隐患。杜小川拄着拐杖，劝同伴先送伤员。</p>
+<p class="action">何岚读矿业公所的拒付通知，气得发抖。</p>
+<p class="line"><span class="speaker">何岚</span><span class="colon">：</span>我父亲说会商量，下面的人连商量两个字都不敢写！</p>
+<p class="action">日方工程顾问在远处观察。佐藤的汽车停在矿门外。</p>
+<h4 class="scene"><span class="scene-no">14-2</span>内景／何家书房／上午</h4>
+<p class="action">佐藤说贷款、采购和运输可以一起解决，何绍棠只需交出部分经营权。</p>
+<p class="line"><span class="speaker">何绍棠</span><span class="colon">：</span>何家的矿，祖祖辈辈都在这里。</p>
+<p class="line"><span class="speaker">佐藤</span><span class="colon">：</span>祖先没有欠今天的贷款。</p>
+<p class="line"><span class="speaker">何绍棠</span><span class="colon">：</span>如果我不答应？</p>
+<p class="line"><span class="speaker">佐藤</span><span class="colon">：</span>纯属商事纠纷。您的货要不要过港，地方治安会按新的规则办。</p>
+<p class="action">何岚站在廊外，听见父亲长久的沉默。</p>
+<h4 class="scene"><span class="scene-no">14-3</span>内景／情报站行动组／下午</h4>
+<p class="action">程敬之接到矿区“治安协助”要求，命令暂不得偏袒商会。</p>
+<p class="action">顾长风来到组里。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>何家的债务牵扯港口协定，你别让行动组先惹出外交纠纷。</p>
+<p class="line"><span class="speaker">程敬之</span><span class="colon">：</span>人家拿中国的矿抵债，出了事却让我的人挨骂？</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>我在设法不让人家独占临海。你只看见眼前几张纸。</p>
+<p class="line"><span class="speaker">程敬之</span><span class="colon">：</span>我看见的是站长您每次都让我最后一个知道。</p>
+<h4 class="scene"><span class="scene-no">14-4</span>内景／情报组／傍晚</h4>
+<p class="action">苏晴译出地方矿业货运需求摘要，惊觉铜矿运输量远高于国内民用采购常量，但只在记录里注明待核，未自行改稿。</p>
+<p class="action">林深来领车辆申请，扫到摘要。表情有一刻凝重。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>林组长知道这是什么？</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>船一旦排满舱位，总得先问清运给谁。</p>
+<p class="action">苏晴轻轻点头。两人各自在心里决定继续追查。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-15"><span class="ep-num">第15集</span><span class="ep-title">另一份协议</span></h3>
+<h4 class="scene"><span class="scene-no">15-1</span>内景／顾宅宴客厅／夜</h4>
+<p class="action">顾长风宴请佐藤、小林与何绍棠。林深奉命负责日语译介，宋兰、苏晴负责纪要。晚宴结束前，佐藤请顾长风私谈。</p>
+<p class="action">林深正欲随行，顾抬手。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>公事已经完了。你送几位客人。</p>
+<p class="line"><span class="speaker">佐藤</span><span class="sp-tag">（日语，对小林）</span><span class="colon">：</span>明日把特别运输附约再呈一份。</p>
+<p class="action">苏晴听清“附约”二字，维持笑容。林深听见，却被顾长风支去照应何绍棠。</p>
+<h4 class="scene"><span class="scene-no">15-2</span>外景／顾宅门前／稍后</h4>
+<p class="action">林深送小林上车。小林欲言又止。</p>
+<p class="line"><span class="speaker">小林</span><span class="colon">：</span>林君，有些协议，我不愿意翻译给旧友听。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>我更不愿意到以后，连问你协议内容的机会也没有。</p>
+<p class="action">小林没有回答。</p>
+<h4 class="scene"><span class="scene-no">15-3</span>内景／顾宅厨房／夜</h4>
+<p class="action">吴妈收了客厅的碗盏。老齐兴奋地说日本人终于肯与顾站长低头谈了。</p>
+<p class="line"><span class="speaker">吴妈</span><span class="colon">：</span>你怎么知道低头的不是咱们？</p>
+<p class="line"><span class="speaker">老齐不悦</span><span class="colon">：</span>站长再难，也不会害自己人。</p>
+<p class="action">吴妈搓着手上的旧水渍，没继续争执。孙夫人让她别再劳累，她却望向楼上亮着的窗。</p>
+<h4 class="scene"><span class="scene-no">15-4</span>内景／临海情报站秘书室／次日</h4>
+<p class="action">欧阳欣登记灰色封装的文件，苏晴来核对宴会纪要。她看到登记页上的题目和两件附件，却没有机会看到正文。</p>
+<p class="line"><span class="speaker">欧阳欣</span><span class="colon">：</span>这件事站长交代我亲自保管，你可别逼我帮你问。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>我只想知道昨天的中文纪要缺的是什么。</p>
+<p class="line"><span class="speaker">欧阳欣</span><span class="colon">：</span>那个不算纪要里的事。</p>
+<p class="action">苏晴拿起自己的记录纸，转身见宋兰在外等她。</p>
+<h4 class="scene"><span class="scene-no">15-5</span>内景／顾长风办公室／连续</h4>
+<p class="line"><span class="speaker">顾长风阅读附约</span><span class="colon">：</span>日方将取得铜矿债务担保及港口优先舱位；若矿区抗议引发所谓安全问题，临海站将配合维护运输。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>这若传出去，南京未必原谅我。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>先签附约，港口到手。事成之后，您自然能证明自己的价值。</p>
+<p class="action">顾长风把钢笔放在纸边，许久没有落下。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-16"><span class="ep-num">第16集</span><span class="ep-title">失踪的货单</span></h3>
+<h4 class="scene"><span class="scene-no">16-1</span>内景／港口查验处／上午</h4>
+<p class="action">几箱救济药品被临时留置。管理处称接到站里通知，疑有伪造的收货安排。何岚焦急赶来。</p>
+<p class="line"><span class="speaker">何岚</span><span class="colon">：</span>上次同一批货都过了，今天又是什么规矩？</p>
+<p class="action">林深查看正式留置单，发现命令来自督察组核查，不属于三方常规流程。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>公开协议还在试行，谁签的留置单，谁负责任。</p>
+<h4 class="scene"><span class="scene-no">16-2</span>内景／督察组／日</h4>
+<p class="action">高明远向顾长风解释，此次核查将观察在站内谁对救济货物异常关心。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>你别把买卖都扣成政治案。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>只是一日留置。涉及人员自然会来问。</p>
+<p class="action">顾长风勉强批准，不料林深已带着何岚的医院申诉来门口。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>林组长几次都对这种货很积极。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>人若病死，三方谈协议还有什么意义？</p>
+<p class="action">高明远递回申请，表示移交站长决定。</p>
+<h4 class="scene"><span class="scene-no">16-3</span>内景／情报组／下午</h4>
+<p class="action">苏晴意外见到一份被误置于普通译件中的督察组核验名册，方敏的公开姓名在列。她没有阅览权限，只得把文件交给宋兰。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>这是高明远的附件，不归我们。你看见了什么？</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>上面有几位救济申请人。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>名单不能传出去。</p>
+<p class="action">苏晴接下宋兰交代的归还手续。门口，高明远的随员正等这份文件。</p>
+<h4 class="scene"><span class="scene-no">16-4</span>外景／女子学校／黄昏</h4>
+<p class="action">苏晴下班经过学校，发现大门已经落锁。门卫说方老师出门未归。</p>
+<p class="action">她想问，最终没有问出口。</p>
+<h4 class="scene"><span class="scene-no">16-5</span>内景／督察组／夜</h4>
+<p class="action">高明远展开一份曾标为留置、现已获准释放的货单。他指尖落在救济申请人的名字上。</p>
+<p class="line"><span class="speaker">随员</span><span class="colon">：</span>放行令已经执行。还有几名申请人，陆续来站里问过。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>没人来问的，未必什么也没做。</p>
+<p class="action">他将方敏的名字圈起来，合上册子。</p>
+<div class="cut">切黑</div>
+<hr>
+<h2 class="act" id="act-3"><span class="act-num">幕</span>第三幕　身份危机（第17—24集）</h2>
+<h3 class="episode" id="ep-17"><span class="ep-num">第17集</span><span class="ep-title">两张申请表</span></h3>
+<h4 class="scene"><span class="scene-no">17-1</span>内景／港口管理处／早晨</h4>
+<p class="action">何岚因药品曾被扣留重新提交申请，杜小川拄拐陪她。文员说救济会的原申请联系人是女子学校的方老师，需要本人确认。</p>
+<p class="line"><span class="speaker">何岚</span><span class="colon">：</span>她替穷孩子和工人募捐，按手续签的名字。难道没签名的就安全，签了名的反倒有罪？</p>
+<p class="action">文员为难，要求她去临海站补齐资料。</p>
+<h4 class="scene"><span class="scene-no">17-2</span>内景／情报组／上午</h4>
+<p class="action">何岚来找宋兰。苏晴趁她填写公开申请时得知方敏失踪。</p>
+<p class="line"><span class="speaker">何岚</span><span class="colon">：</span>我昨天去她家，房东说教员被人叫去问话了。学校今天一个字也不敢提。</p>
+<p class="action">苏晴将何岚填写的另一份正常证明递给宋兰。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>医院等药。如果申请主体能够更正，能不能先把人命救下来？</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>我问站长。你只作记录。</p>
+<p class="action">高明远在廊外静静听着。</p>
+<h4 class="scene"><span class="scene-no">17-3</span>内景／后勤组／午后</h4>
+<p class="action">林深获悉学校教员受到传询，分别询问老唐是否有正式登记、程敬之行动组是否接到通知，均未得到确切答案。</p>
+<p class="action">苏晴拿着归档卷进来，将新申请的收文程序交给林深。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>药放了，人没有放。这样的协议真的能做到公平吗？</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>能放一个就先放一个。剩下的事情，不能算完。</p>
+<p class="action">苏晴凝望着他，想问“你是谁”，但最终说的却是：</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>你从前读船舶制造，为什么来做情报？</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>有些船，造出来是渡人的，有些船，造出来是来欺负人的。我那时不知道该造哪一种。</p>
+<h4 class="scene"><span class="scene-no">17-4</span>内景／督察组／夜</h4>
+<p class="action">高明远收到外站回函，方敏曾被他们传询，尚未承认任何政治关系。他让人将苏晴的公开履历与救济会名单并放。</p>
+<p class="line"><span class="speaker">随员</span><span class="colon">：</span>她对申请人关心，与欧阳秘书对她的关心有什么区别？</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>现在区别不大。等到有一天，关心要付代价，再看看。</p>
+<p class="action">高明远在苏晴姓名下画上一条粗线。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-18"><span class="ep-num">第18集</span><span class="ep-title">日本字</span></h3>
+<h4 class="scene"><span class="scene-no">18-1</span>内景／女子学校／上午</h4>
+<p class="action">几个孩子站在没有老师的教室里，何岚送来作业本。苏晴以送救济文件的公事身份前来，看见黑板上方敏留下的“海阔凭鱼跃”。</p>
+<p class="line"><span class="speaker">何岚</span><span class="colon">：</span>你认识方老师？</p>
+<p class="action">苏晴看着孩子们，停顿。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>在救济会见过。</p>
+<p class="line"><span class="speaker">何岚</span><span class="colon">：</span>她教我怎么把字写得规矩。我现在恨不得把那些不讲规矩的人都骂一遍。</p>
+<p class="line"><span class="speaker">苏晴轻声</span><span class="colon">：</span>先别让孩子害怕。</p>
+<h4 class="scene"><span class="scene-no">18-2</span>内景／临海站翻译室／午后</h4>
+<p class="action">林深交还日方函件。苏晴在核对中文译稿时发现，“暂缓装运”误写成了“取消装运”。那关系到医院第二批货。</p>
+<p class="action">她几乎下意识地指出错误，立即止住。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>你在看哪一行？</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>中文上下文好像不一致。请林组长再核对一下？</p>
+<p class="action">林深对照日文，承认确实是初译者的笔误，重新加盖更正。</p>
+<p class="action">高明远全程在旁，记下事情。宋兰事后把苏晴叫到一边。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>你真的不懂日文？</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>我说看的是中文。</p>
+<p class="action">宋兰望她许久，没有继续问。</p>
+<h4 class="scene"><span class="scene-no">18-3</span>内景／督察组／傍晚</h4>
+<p class="line"><span class="speaker">外站人员带来新的核查结果</span><span class="colon">：</span>方敏曾在报到材料中以学校教员身份为苏晴作过入职品行担保。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>她们认识很久。</p>
+<p class="line"><span class="speaker">随员</span><span class="colon">：</span>都说是师生。</p>
+<p class="action">高明远翻出当年报到的学校推荐信。纸张上的旧年号与苏晴履历那几年的空白重合。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>一个人能替另一个人填空白，必有原因。</p>
+<h4 class="scene"><span class="scene-no">18-4</span>内景／苏晴住处／夜</h4>
+<p class="action">苏晴翻开旧日文诗集。一张夹在书里的照片，年轻的她站在异国校园门前。她凝望照片，听到敲门声。</p>
+<p class="action">门外是欧阳欣。</p>
+<p class="line"><span class="speaker">欧阳欣</span><span class="colon">：</span>宋兰让我明早把外站的调函先送站长，听说督察组要查你。你……最近没犯什么事吧？</p>
+<p class="action">苏晴回头看一眼书桌。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>如果有一天他们问起我，你就说不知道。别人不许你知道的事，你千万别替我担。</p>
+<p class="action">欧阳欣脸上的笑消失。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-19"><span class="ep-num">第19集</span><span class="ep-title">留置</span></h3>
+<h4 class="scene"><span class="scene-no">19-1</span>内景／情报组／上午</h4>
+<p class="action">督察组将苏晴正式留置问话，宋兰要求出示批准文件。高明远递给她顾长风签发的临时调查令。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>她在我组里三年，调岗、嘉奖、处分每一项都有记录。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>正是因为一切太好，我们才要请她解释。</p>
+<p class="action">苏晴脱下工作牌交给宋兰。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>组长，昨天的译电已经交档。欧阳那边没有我的东西。</p>
+<p class="action">宋兰接过工作牌，嘴唇微动。</p>
+<h4 class="scene"><span class="scene-no">19-2</span>内景／审讯室／日</h4>
+<p class="action">顾长风听高明远问讯。高出示方敏的介绍材料、日本书中照片及苏晴在救济案中的记录。照片来自依法奉站长批准搜检的随身物品及住处，成为其留日事实的直接证据，无从再否认。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>你去过日本？</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>去过。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>为什么在表里隐瞒？</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>回来以后，家人死散，学校没有给我毕业证明。我不愿再提那几年。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>懂日语却不让站里知道，你究竟想听谁说话？</p>
+<p class="action">苏晴沉默。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>告诉我方敏是什么人，我就不必问你的闺蜜为什么常替你把文件交到手里了。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>你没有证据证明欧阳犯过错。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>那请你给我证据，证明她没有。</p>
+<h4 class="scene"><span class="scene-no">19-3</span>内景／后勤组／傍晚</h4>
+<p class="action">督察组要求老唐将苏晴归档的文件全数封存。林深指着文件移交单说正常业务仍需副本，不然站里电报查不到来处。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>林组长对她真是关照。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>我对账目也这样关照。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>也是。你今日可以走了。</p>
+<p class="action">林深走出门，手心里满是汗。</p>
+<h4 class="scene"><span class="scene-no">19-4</span>内景／审讯室／夜</h4>
+<p class="action">顾长风将一张纸推到苏晴面前，问她是否认识白狐。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>会议上听过。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>雨燕呢？</p>
+<p class="action">苏晴不再回答。</p>
+<p class="action">顾长风望着她。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>你若继续这样，下一个来问话的就是你那位秘书朋友。</p>
+<p class="action">苏晴缓缓抬头。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-20"><span class="ep-num">第20集</span><span class="ep-title">雨燕</span></h3>
+<h4 class="scene"><span class="scene-no">20-1</span>内景／顾长风办公室／清晨</h4>
+<p class="action">欧阳欣正式被叫去询问，慌乱地抱着签收簿。她逐一说明每份文书如何交接。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>你是我的秘书，不是她的秘书。想清楚。</p>
+<p class="line"><span class="speaker">欧阳欣</span><span class="colon">：</span>我只帮她做过归档的事。我从没把站长的密件交给她。</p>
+<p class="action">顾长风让欧阳欣先出去，命高明远继续查证。</p>
+<h4 class="scene"><span class="scene-no">20-2</span>内景／审讯室／日</h4>
+<p class="action">高明远出示方敏此前已被上级识别为涉案人员的回函，但无法证明她与苏晴的政治联络。苏晴看见名单附录上其他几名救济人员的普通姓名，意识到调查正牵连无辜。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>那些人只送过药。欧阳从来不知道任何事。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>什么叫“任何事”？</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>我可以说清我自己的事。先把不相干的人从名单拿掉。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>你没有资格谈条件。</p>
+<p class="action">苏晴直视两人。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>我是雨燕。</p>
+<p class="action">室内安静下来。高明远缓缓坐直。他等了这么久的答案，终于被当面说出来。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>白狐是谁？</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>和你一样。我第一次听说这个代号，是那天会议。</p>
+<h4 class="scene"><span class="scene-no">20-3</span>内景／走廊／午后</h4>
+<p class="action">宋兰从顾长风处得知苏晴的供述，踉跄一步。林深送来公文，见她手里拿着留置通知。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>雨燕，原来是她。</p>
+<p class="action">林深看向紧闭的审讯室门。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>她骗了所有人。骗了我，也骗了你。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>你现在知道的是她的代号，不是她做过的所有事情。</p>
+<p class="action">宋兰第一次如此尖锐。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>你这么了解她？</p>
+<p class="action">林深沉默。他的手在身侧紧握，最终松开。</p>
+<h4 class="scene"><span class="scene-no">20-4</span>内景／留置室／夜</h4>
+<p class="action">苏晴靠着墙，望着窗外一小块夜色。林深经过院子，看到窗上的影子。两人相隔一段走廊，谁也不能出声。</p>
+<p class="action">外面船鸣。苏晴轻轻闭眼。</p>
+<h4 class="scene"><span class="scene-no">20-5</span>内景／顾长风办公室／连续</h4>
+<p class="action">高明远将雨燕划去。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>一个已经承认，还有两个。只抓站里这一个，没有用。</p>
+<p class="action">他从锁柜取出第三个代号的文件。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>站长准备交给谁？</p>
+<p class="action">顾长风望向窗外林深离开的背影。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-21"><span class="ep-num">第21集</span><span class="ep-title">老狗</span></h3>
+<h4 class="scene"><span class="scene-no">21-1</span>内景／顾长风办公室／上午</h4>
+<p class="action">顾长风召见林深。桌上只有一份人员协查令。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>苏晴的事已经坐实。上头的名单不只两个代号。第三个，在站外。</p>
+<p class="action">林深接过纸。上面只写着两个字，老狗。</p>
+<p class="line"><span class="speaker">一瞬闪回</span><span class="colon">：</span>沈硕提醒他别找雨燕。林深将纸平放回桌上，神色如常。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>你负责港口，通过公开事务能接触各行各业。我要你按正常职务查查有哪些人同站内异常往来。先别打草惊蛇。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>督察组为什么不亲自办？</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>他们出门谁都看得见。我也想看看，你能给我一个什么答案。</p>
+<p class="action">两人目光相对。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>明白。</p>
+<h4 class="scene"><span class="scene-no">21-2</span>内景／督察组／午后</h4>
+<p class="action">高明远并不认同顾长风的安排。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>万一林深就是白狐？</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>你的人一出门，谁都知道你在查。林深不一样。他在站里给我办了三年差，港口又谈成了。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>您很信他。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>我信的是能让我看清人的办法。</p>
+<p class="action">高明远望着顾长风的眼睛，明白顾并非放弃怀疑林深。</p>
+<h4 class="scene"><span class="scene-no">21-3</span>内景／报馆编辑室／夜</h4>
+<p class="action">沈硕正在校正印刷稿。林深将第三个代号写在一张送来的协查公文空白副页上，递给沈硕，明确告诉他是名单所载。</p>
+<p class="action">沈硕读完，久久不语。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>老狗。我原以为问的是你和雨燕。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>顾长风让我查你。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>他让你查，你就得把自己放回那张桌子上。你不能因为我在这儿，就丢掉自己三年的工作。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>我来，是想知道你有没有办法离开。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>这里不是我一个人的家。</p>
+<p class="action">林深压低声音。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>还有苏晴。雨燕，已经暴露了。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>她是个好同志。我们要救人，但不能拿另外的人命去填。</p>
+<h4 class="scene"><span class="scene-no">21-4</span>内景／报馆印刷间／连续</h4>
+<p class="action">机器轰鸣。沈硕将纸稿推到印刷工手边，叮嘱一篇新闻不得凭空添加人名。他望向门口林深的背影。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="sp-tag">（低声）</span><span class="colon">：</span>三个人，原来一个都没逃过。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-22"><span class="ep-num">第22集</span><span class="ep-title">同乡</span></h3>
+<h4 class="scene"><span class="scene-no">22-1</span>内景／矿业公所会客厅／日</h4>
+<p class="action">何绍棠请人向顾长风陈情，哈洛也到了。沈硕以报馆编辑身份来听治安争议的公开情况。顾长风一见到他，神色难得一缓。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>沈先生，咱们家乡的米，今年应该收了吧？</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>今年雨多。老屋那条沟，怕还是淤着。</p>
+<p class="action">高明远闻之侧目。林深低头整理会务记录。</p>
+<p class="action">何绍棠笑问两人怎么认识。顾答老同乡，沈硕礼貌附和，没有再说往事。</p>
+<h4 class="scene"><span class="scene-no">22-2</span>内景／矿业公所廊下／稍后</h4>
+<p class="action">高明远询问顾长风与沈硕关系。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>小时候一个镇上读过书。好多年各走各的路。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>既是同乡，怎么没听您提过？</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>你要把临海的每一个同乡都编一份案卷？</p>
+<p class="action">高明远礼貌退下，转身却叫人索取沈硕的公开履历。</p>
+<h4 class="scene"><span class="scene-no">22-3</span>内景／顾宅／黄昏</h4>
+<p class="action">孙夫人听说沈硕回临海，感慨从前塾师家的孩子们如今各处奔忙。吴妈递来茶。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>他读书比我快，做事却总不算账。</p>
+<p class="line"><span class="speaker">孙夫人</span><span class="colon">：</span>你倒算得太多。鹏飞写信说想调回南边，你也不回他，怕他受你的牵连？</p>
+<p class="action">顾长风沉默。吴妈将信放回书桌，听见顾长风道。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>人到了这个年纪，一步错，一家人都得跟着错。</p>
+<h4 class="scene"><span class="scene-no">22-4</span>内景／督察组／夜</h4>
+<p class="action">高明远看着沈硕的报馆采访登记，旧往来中有矿业报道、救济会新闻，而没有明显组织关系。随员报告沈硕今天同顾站长相熟。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>一个跟站长相识的人，最容易没人敢查。</p>
+<p class="action">他把沈硕的照片第一次放在“老狗”二字下，但旁边保留一个问号。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-23"><span class="ep-num">第23集</span><span class="ep-title">小川的证词</span></h3>
+<h4 class="scene"><span class="scene-no">23-1</span>外景／矿区救济处／上午</h4>
+<p class="action">杜小川接受何岚访谈，确认矿场管理层为了赶一批外商订单而忽略了工人反映的次要险情。何岚整理证词，准备交报馆和公所。</p>
+<p class="action">矿方管事赶来要求撤回。杜小川害怕连累哥哥，手里的笔悬着。</p>
+<p class="action">小杜先看向管事，又看向弟弟。</p>
+<p class="line"><span class="speaker">小杜</span><span class="colon">：</span>你写你的。我不能替你说，也不能替你闭嘴。</p>
+<p class="action">杜小川签下姓名。</p>
+<h4 class="scene"><span class="scene-no">23-2</span>内景／情报站车库／日</h4>
+<p class="action">督察组询问小杜为何私下借过林深的钱，以及他是否替林深运过特别货物。</p>
+<p class="line"><span class="speaker">小杜</span><span class="colon">：</span>我开的是顾站长的车。借的钱救我弟。我有他让我亲自签的借据。</p>
+<p class="action">问话结束后，林深走来。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>他们若问实话，你便讲实话。钱不是封你嘴的。</p>
+<p class="line"><span class="speaker">小杜</span><span class="colon">：</span>以前我以为在站里，有人赏口饭吃就算好命。如今我弟是活了，矿上还有多少人呢？</p>
+<p class="action">林深把一张报馆公开募捐的报纸递给他。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>先看看。这座城里的事，不只你的车轮底下那一段路。</p>
+<h4 class="scene"><span class="scene-no">23-3</span>内景／顾长风办公室／夜</h4>
+<p class="action">何岚的事故申诉送到顾长风桌上。日方要求停止刊登影响合同的负面报道。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>事故又不是我挖出来的！</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>报馆若把它同附约联系起来，协定就签不成。您可以要求暂缓刊登。</p>
+<p class="action">顾长风拿起电话，最终下达了暂停矿区争议报道的指示。</p>
+<h4 class="scene"><span class="scene-no">23-4</span>内景／报馆／连续</h4>
+<p class="action">沈硕接到顾长风的口头警告，何岚站在他对面等待刊稿。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>你的文字，不该因为一个电话变成没发生过的事。我们先把事实原件保留好，报道仍要承担应有的责任。</p>
+<p class="line"><span class="speaker">何岚</span><span class="colon">：</span>您是不是也怕？</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>怕。但我更怕孩子长大了，只能从别人嘴里听说自己的父亲怎么死的。</p>
+<p class="action">窗外，小杜将弟弟扶上人力车，看着印刷间的灯。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-24"><span class="ep-num">第24集</span><span class="ep-title">不肯签字的人</span></h3>
+<h4 class="scene"><span class="scene-no">24-1</span>内景／留置室／上午</h4>
+<p class="action">苏晴被催写完整供述。她只确认本人政治身份，拒绝指认其他人员。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>我可以给你一条活路。你说出一个知道的人，我向站长保证不用再查你的朋友。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>你想找的人我不认识。你要我编一个名字？</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>你这么聪明，不该把自己困在这里。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>人若为了出去什么都肯讲，那还有什么值得出去？</p>
+<p class="action">高明远脸色骤变。</p>
+<h4 class="scene"><span class="scene-no">24-2</span>内景／行动组／日</h4>
+<p class="action">程敬之要求将苏晴案件依规定移交，不许督察组长期独占。高明远称上峰授权。顾长风到场。</p>
+<p class="line"><span class="speaker">程敬之</span><span class="colon">：</span>隔离一个译电员，就能让整个临海安定？你把人关到现在，拿到了什么？</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>一名确认身份的潜伏人员。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>她暂留本站，由我负责。附约未定，别让两套命令先把临海弄乱。</p>
+<p class="action">程敬之当着众人摔下交接册。</p>
+<p class="line"><span class="speaker">程敬之</span><span class="colon">：</span>那便请站长亲自签字承担。</p>
+<h4 class="scene"><span class="scene-no">24-3</span>内景／宋兰办公室／傍晚</h4>
+<p class="action">宋兰看着苏晴被收走的工作牌。欧阳欣来求她向站长说情，二人终于停止针锋相对。</p>
+<p class="line"><span class="speaker">欧阳欣</span><span class="colon">：</span>她都已经承认了。到底她想保护谁？</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>你别问了。你问出来，对她也不是好事。</p>
+<p class="line"><span class="speaker">欧阳欣</span><span class="colon">：</span>你恨她吗？</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>我不知道。我恨她骗我，更恨自己相信了那么久，连她为何要骗我也不敢想。</p>
+<h4 class="scene"><span class="scene-no">24-4</span>内景／顾长风办公室／夜</h4>
+<p class="action">林深报告对老狗的初步调查，只说未形成可信指认。顾长风把一份灰色封装的附约草案交给他部分公开运输内容，要求评估船舶和港口承载。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>这不在三方公开条款里。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>你做技术意见，不必议政。</p>
+<p class="action">林深翻到一个附录编号，与苏晴先前归档的文件题名一致。两个案子在此刻连成一线。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>明白。</p>
+<p class="action">走出办公室，他第一次不敢抬头望苏晴所在的窗。</p>
+<div class="cut">切黑</div>
+<hr>
+<h2 class="act" id="act-4"><span class="act-num">幕</span>第四幕　四方博弈（第25—32集）</h2>
+<h3 class="episode" id="ep-25"><span class="ep-num">第25集</span><span class="ep-title">家里的眼睛</span></h3>
+<h4 class="scene"><span class="scene-no">25-1</span>内景／顾宅／清晨</h4>
+<p class="action">孙夫人接到顾鹏飞的来信，心事重重。吴妈端来早饭，说老夫人许多天不曾好好吃一碗粥。</p>
+<p class="line"><span class="speaker">孙夫人</span><span class="colon">：</span>他父亲只讲国家，儿子也只讲前程。这个家，谁都不肯好好说话。</p>
+<p class="line"><span class="speaker">吴妈</span><span class="colon">：</span>总有一家人的饭桌，比外头安生。</p>
+<p class="line"><span class="speaker">孙夫人</span><span class="colon">：</span>你以前家里的人呢？</p>
+<p class="line"><span class="speaker">吴妈</span><span class="colon">：</span>不在了。</p>
+<p class="action">孙夫人轻轻握住她的手，不知道这句话背后的沉重。</p>
+<h4 class="scene"><span class="scene-no">25-2</span>内景／报馆／日</h4>
+<p class="action">高明远以文书查证为由调阅救济会早期志愿者登记。何岚所交的资料中夹有多年前的募捐报道，吴妈曾以本名吴秀珍参加过为流亡工人送衣的活动，领取者中有沈硕编辑过报道的矿工。</p>
+<p class="line"><span class="speaker">随员</span><span class="colon">：</span>只是以前的慈善名单。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>顾家佣人、沈先生、救济会。又是这几个人。</p>
+<p class="action">与此同时，报馆上级联系人传来消息，方敏因拒绝供述已被外站继续羁押。沈硕听完，望着逐渐暗下的天。</p>
+<h4 class="scene"><span class="scene-no">25-3</span>内景／情报站／下午</h4>
+<p class="action">林深提交港口技术评估，明确注明附约中的超额优先运输将压缩普通救济舱位。顾长风皱眉。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>你只说做不做得到。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>做得到，但做到了之后，病人和工人靠什么过日子，也应该写进去。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>你什么时候开始像报馆先生一样说话了？</p>
+<p class="action">林深挺直身子。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>从我亲眼在码头看见被扣下的药开始。</p>
+<p class="action">顾长风沉默片刻，把报告压下。</p>
+<h4 class="scene"><span class="scene-no">25-4</span>内景／顾宅小客厅／夜</h4>
+<p class="action">高明远奉顾长风允许问吴妈募捐往事。老齐听见“沈先生”，不经意说吴妈还常将顾夫人不要的旧报送人。高明远追问，老齐看出不对，话越说越少。</p>
+<p class="action">吴妈回答旧年参加救济是为讨生活，未否认认识报馆编辑。</p>
+<p class="action">高明远让随员出示进一步核查带来的旁证：先前同时涉及救济案的外站档案中，曾有吴秀珍以自己名义代付过一笔抗日遇难者遗属的款项，登记前后身份对应上了。两项资料虽仍不足确认地下关系，高却要求顾长风搜查吴妈个人物品。</p>
+<p class="action">孙夫人猛然站起来。</p>
+<p class="line"><span class="speaker">孙夫人</span><span class="colon">：</span>她在我家这些年，什么时候害了谁？</p>
+<p class="action">顾长风望向吴妈。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>先让她把自己的东西交出来。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-26"><span class="ep-num">第26集</span><span class="ep-title">涂鸦</span></h3>
+<h4 class="scene"><span class="scene-no">26-1</span>内景／顾宅后房／上午</h4>
+<p class="action">搜检人员找出吴妈多年前保存的地下活动纪念物及一封署名涂鸦的旧组织确认函。她本应将这些与旧事割舍，却始终没舍得丢掉。</p>
+<p class="action">高明远把函件交给顾长风。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>清源以外的人也在这里。一个佣人，您信了这么多年。</p>
+<p class="action">吴妈平静地将围裙叠好。</p>
+<p class="line"><span class="speaker">孙夫人</span><span class="colon">：</span>秀珍，你同我说过你什么都不剩了。为什么连我是你家里人也不肯信？</p>
+<p class="line"><span class="speaker">吴妈</span><span class="colon">：</span>夫人待我好，我都记得。我没拿您的好处去做对不起您的事。</p>
+<p class="action">顾长风铁青着脸。</p>
+<h4 class="scene"><span class="scene-no">26-2</span>外景／顾宅后院／日</h4>
+<p class="action">风吹着晾衣绳。吴妈被要求在外院等候押送。孙夫人想留在旁边，顾长风命她回屋。</p>
+<p class="line"><span class="speaker">吴妈</span><span class="colon">：</span>夫人，那件棉衣我做厚了一点，冬天别嫌它土。</p>
+<p class="action">孙夫人摇头，泪落下来。老齐站在墙边，后悔自己说过的话，想靠近，又被人让开。</p>
+<p class="action">吴妈回望熟悉的院墙。她知道再遭审讯可能连累自己的同志，却也清楚自己这一生已经离不开这些选择。</p>
+<p class="action">镜头留在晾衣绳上的灰布。画外一声枪响。</p>
+<p class="stage">（不展示自尽过程及伤情。）</p>
+<h4 class="scene"><span class="scene-no">26-3</span>内景／顾宅客厅／稍后</h4>
+<p class="action">孙夫人的茶杯摔碎。顾长风站了很久，一句话也没说出来。高明远命人封存吴妈的遗物。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>站长，她不是名单上的人。您以为这名单只有三个人？</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>出去！</p>
+<p class="action">高明远躬身告退。老齐蹲下去收杯子，喃喃。</p>
+<p class="line"><span class="speaker">老齐</span><span class="colon">：</span>我没想说她坏话……我怎么就说了……</p>
+<h4 class="scene"><span class="scene-no">26-4</span>内景／报馆／夜</h4>
+<p class="action">沈硕获知吴妈暴露身亡。他取下窗边一盆她曾送来的茶花，动也不动。</p>
+<p class="action">林深从他反应中意识到吴妈的身份。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>她也是我们的人？</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>代号涂鸦。她从前不会写字，学会以后最喜欢在纸边画一朵花。</p>
+<p class="action">沈硕闭眼。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>她走了。不能让她守住的东西跟她一起消失。</p>
+<p class="action">林深低头看着花盆上的一处裂纹。机器依然响着。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-27"><span class="ep-num">第27集</span><span class="ep-title">没有送出的信</span></h3>
+<h4 class="scene"><span class="scene-no">27-1</span>内景／宋兰办公室／日</h4>
+<p class="action">宋兰听说吴妈死讯，在审讯材料上看见苏晴案中“扩大排查”的建议。她问高明远究竟还要查多少人。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>死一个也不够。因为他们背后还有人。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>人死了，还不能证明她做过什么。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>你从前可不会这么怀疑自己的上司。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>我上过军校，不是学着把死人当数字的。</p>
+<p class="action">她将调查意见退还。高明远立在原地，神色冷下来。</p>
+<h4 class="scene"><span class="scene-no">27-2</span>内景／顾宅／午后</h4>
+<p class="action">小杜帮孙夫人收拾吴妈的遗物，发现一件未缝完的孩童棉袄。老齐坐在厨房门口，第一次没有夸奖顾长风。</p>
+<p class="line"><span class="speaker">老齐</span><span class="colon">：</span>她给我儿做过一双鞋。我那时候还跟她说，跟着站长总不会吃亏。</p>
+<p class="line"><span class="speaker">小杜</span><span class="colon">：</span>做鞋的时候，她也不知道以后会这样。</p>
+<p class="action">孙夫人把棉袄递给小杜，说请送去救济会。</p>
+<h4 class="scene"><span class="scene-no">27-3</span>内景／报馆会客室／日</h4>
+<p class="action">小杜送来棉袄，正碰见林深与何岚处理公开救济登记。</p>
+<p class="line"><span class="speaker">小杜</span><span class="colon">：</span>我哥们都说吴妈是坏人。可我只见她给人端过饭，给孩子缝过衣。我不懂，怎么今天一个好人明天就不是了？</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>一张纸不能替你判断一个人的一生。你记得她给过什么，就替她把它延续下去。</p>
+<p class="line"><span class="speaker">小杜</span><span class="colon">：</span>我想替别人做一点事。不是开车等人赏饭。</p>
+<p class="action">林深看着他的眼睛。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>先学会对自己做的事负责。以后有一天，你知道那意味着什么，再来找我。</p>
+<h4 class="scene"><span class="scene-no">27-4</span>内景／留置室／黄昏</h4>
+<p class="action">宋兰送来一封苏晴写给欧阳欣但未准许寄出的私信。她将信摊在桌上。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>你总替别人收尾。你觉得自己就不会出事？</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>我出事了。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>你爱林深吗？</p>
+<p class="action">苏晴看向她，半晌。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>我不知道该不该爱任何人。我如今连一个平静的明天都给不了别人。</p>
+<p class="action">宋兰握住信，眼中第一次不只剩嫉恨。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-28"><span class="ep-num">第28集</span><span class="ep-title">矿权之外</span></h3>
+<h4 class="scene"><span class="scene-no">28-1</span>内景／顾长风办公室／上午</h4>
+<p class="action">佐藤送来最终版附约。高明远逐段说明，顾长风发现新增了“紧急治安情况下暂停普通货物通行”的条目。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>你们答应我的是正常商贸。这个写法，港口到手也只能替他们看门。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>佐藤要求。若不签，您原先取得的临时管理权就可能被撤销。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>我还没签，他一个外国商会凭什么逼我？</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>您已经为这件事承担了太多。退回去，上峰会问吴妈是谁，雨燕是谁，港口为什么又出事。</p>
+<p class="action">顾长风抬头，第一次听出话里有威胁。</p>
+<h4 class="scene"><span class="scene-no">28-2</span>内景／日本商会／午后</h4>
+<p class="action">小林质问佐藤为何临时新增限制。</p>
+<p class="line"><span class="speaker">小林</span><span class="sp-tag">（日语）</span><span class="colon">：</span>这样做，英方也会反对。我们答应他的公开规则还算不算？</p>
+<p class="line"><span class="speaker">佐藤</span><span class="colon">：</span>港口须服务帝国利益，不需要得到每一个商人的理解。</p>
+<p class="line"><span class="speaker">小林</span><span class="colon">：</span>我是贸易协调员，不是军人。</p>
+<p class="line"><span class="speaker">佐藤</span><span class="colon">：</span>在这个时候，区别很小。</p>
+<p class="action">佐藤转身按下铃。小林看见柜内一份印有“灰隼”标记的任命材料，上面写着佐藤负责临海物资及情报事务。</p>
+<h4 class="scene"><span class="scene-no">28-3</span>内景／督察组／夜</h4>
+<p class="action">高明远单独收到上峰来函，要求如实汇报附约内容、切勿越授权行事。高将函件收起，没有交给顾长风。</p>
+<p class="line"><span class="speaker">随员</span><span class="colon">：</span>站长今天问过南京是否批准新条款。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>上峰只要结果。</p>
+<p class="action">随员迟疑。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>你是跟我来临海的，还是跟哪位站长来的？</p>
+<p class="action">随员低头。</p>
+<h4 class="scene"><span class="scene-no">28-4</span>内景／港口仓库办公室／傍晚</h4>
+<p class="action">何绍棠终于向日方表示愿意考虑矿业抵押。何岚发现一份草案，震惊：父亲若签，矿石将优先外运，安全事故索赔甚至可能迁就“运输保障”。</p>
+<p class="line"><span class="speaker">何岚</span><span class="colon">：</span>你可以欠他们钱，难道也要把工人全欠给他们？</p>
+<p class="line"><span class="speaker">何绍棠</span><span class="colon">：</span>我不能让你和他们一起沉下去！</p>
+<p class="line"><span class="speaker">何岚</span><span class="colon">：</span>那就告诉我，港口和矿为什么会写在同一份纸上？</p>
+<p class="action">他没有回答。她夺门而出。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-29"><span class="ep-num">第29集</span><span class="ep-title">叛变者</span></h3>
+<h4 class="scene"><span class="scene-no">29-1</span>内景／报馆／上午</h4>
+<p class="action">沈硕从上级组织取得外站泄密案的概要：一名代号河狸的区域事务联络员叛变，案卷所涉及只含代号的协调摘要正是临海三个代号来源。摘要未列苏晴完整经历，也没有涂鸦。</p>
+<p class="action">沈硕将已可确认的案号告诉林深。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>我们现在知道名单怎么来的。还不知道那个人在哪。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>一个叛徒要是被安排查自己供出来的人，他比任何人都知道先查什么。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>猜测归猜测。不能拿它当证据。</p>
+<h4 class="scene"><span class="scene-no">29-2</span>内景／情报站文书收发室／下午</h4>
+<p class="action">顾长风要求高明远证明新附约确有上峰授权，欧阳欣检索公函登记。她找到一页被错附于督察组普通经费函件的旧案编号回执，注明“原河狸案后续核查，承办高明远；身份保密”。</p>
+<p class="action">欧阳欣本不知其含义，因案号与经费卷不符，把回执呈给顾长风。此时顾在接待日方，老唐先依法登记待呈页；林深正负责核对本月督察车辆经费的案卷归属。他看到回执案号与沈硕所告一致，读到承办人姓名。</p>
+<p class="line"><span class="speaker">特写</span><span class="colon">：</span>高明远。</p>
+<p class="action">林深沉住气，把自己的经费核对事项办完，未将回执据为己有。</p>
+<h4 class="scene"><span class="scene-no">29-3</span>内景／顾长风办公室／连续</h4>
+<p class="action">高明远得知错附回执，先来说明那是上级涉密案号，要求专卷收存。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>河狸是什么？</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>旧案代称。请站长向上峰核实。</p>
+<p class="action">顾长风没有得到确切答案。欧阳欣把回执按程序标注为待核，保留登记。</p>
+<h4 class="scene"><span class="scene-no">29-4</span>内景／后勤组／夜</h4>
+<p class="action">林深返回办公室，双手发颤。他看着墙上的航运图，回忆高明远在会议上说“越是照常，越能看出谁不寻常”，又想起审讯室外苏晴的背影。</p>
+<p class="action">他终于明白，叛徒一直站在调查者的一侧。</p>
+<p class="line"><span class="speaker">林深</span><span class="sp-tag">（低声）</span><span class="colon">：</span>河狸。</p>
+<p class="action">门外传来敲门声。高明远走进来。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>林组长，关于老狗，你准备让我等多久？</p>
+<p class="action">林深将公文递给他。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>您给我的任务，我不会交一份没有根据的答案。</p>
+<p class="action">高明远接过，二人目光相接。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-30"><span class="ep-num">第30集</span><span class="ep-title">如果早一点</span></h3>
+<h4 class="scene"><span class="scene-no">30-1</span>内景／顾长风办公室／上午</h4>
+<p class="action">苏晴已多日未提供新供述，顾长风命其在监督下核验一份与英国商会往来案卷中的旧译电，拟证明附约权限争议及货运资料是否失实。宋兰负责监督，林深负责技术部分。</p>
+<p class="action">高明远反对，顾长风冷冷道。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>她的身份不改变她看得懂文字这件事。你也没给我一份能送交上峰的人证物证。</p>
+<h4 class="scene"><span class="scene-no">30-2</span>内景／译电室／日</h4>
+<p class="action">苏晴第一次回到熟悉的桌子。原来那只杯子已经被收走。宋兰坐在一旁，林深展开航运表。</p>
+<p class="action">苏晴指出译电中日方承诺只负责公开商会货运，后提出的紧急矿运不在该承诺内。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>这部分你以前见过？</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>见过中文字样，也听过别人说那份附约。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>你听懂了？</p>
+<p class="action">苏晴点头。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>在日本读过书。和林组长差不多的年月回国。</p>
+<p class="action">林深怔住。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>你也回得那么早。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>那时总觉得早回来一天，就能多做一天事。</p>
+<h4 class="scene"><span class="scene-no">30-3</span>内景／译电室／稍后</h4>
+<p class="action">宋兰去取主管签批文件，督察组人员留在门外可见处。林深和苏晴继续核对案卷，声音压在寻常谈话里。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>如果早一点认识你……</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>也许你会问我读过哪些书。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>也许我会想，这座城并不是只有我一个人。</p>
+<p class="action">苏晴抬眸，察觉出那句话更深的意思。林深没有继续说自己的代号，也没有让她为此承担新的风险。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>现在知道，也不晚。</p>
+<p class="action">宋兰回来，看到两人眼中未曾遮掩的温柔，沉默地将签批页放下。</p>
+<h4 class="scene"><span class="scene-no">30-4</span>外景／情报站院内／傍晚</h4>
+<p class="action">苏晴被带返回留置室。林深立在院中。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>你从来没有那样看过我。</p>
+<p class="action">林深没有辩解。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>宋兰，你是很好的同事，也是我小时候的朋友。别让谁替你决定剩下的一辈子。</p>
+<p class="action">宋兰红着眼。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>你倒会替别人决定，什么值得，什么不值得。</p>
+<p class="action">她转身离开。林深望着那扇锁住苏晴的门。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-31"><span class="ep-num">第31集</span><span class="ep-title">三方摊牌</span></h3>
+<h4 class="scene"><span class="scene-no">31-1</span>内景／英国商会／上午</h4>
+<p class="action">哈洛收到关于运输优先权的公开争议与草案概要。何岚要求他以英方代表身份提出异议。</p>
+<p class="line"><span class="speaker">哈洛</span><span class="colon">：</span>我的职责是保护商贸，不是干涉矿权。</p>
+<p class="line"><span class="speaker">何岚</span><span class="colon">：</span>可日本人用港口逼我父亲让渡矿权。等矿石装满船，哪还有你的生意？</p>
+<p class="action">哈洛缓缓放下烟。他要求取得完整协定后再正式表态，不肯仅凭口头说法承担责任。</p>
+<h4 class="scene"><span class="scene-no">31-2</span>内景／顾长风办公室／上午</h4>
+<p class="action">程敬之获知附约涉及行动组承担矿运保障，质问从未征求其意见。</p>
+<p class="line"><span class="speaker">程敬之</span><span class="colon">：</span>我可以执行上峰的命令，但不会替私人合同押工人。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>你是想不想领行动组了？</p>
+<p class="line"><span class="speaker">程敬之</span><span class="colon">：</span>我从前想您的位子。今天我得问一句，坐上去是不是就要做这些事？</p>
+<p class="action">顾长风一怔。</p>
+<p class="line"><span class="speaker">程敬之</span><span class="colon">：</span>若上峰批准，我领罚。若没有，请站长别拿临海站当您的私印。</p>
+<h4 class="scene"><span class="scene-no">31-3</span>内景／日本商会／下午</h4>
+<p class="action">佐藤命小林协调次日的附约签署，与何绍棠的矿业协议同时生效。小林站起。</p>
+<p class="line"><span class="speaker">小林</span><span class="sp-tag">（日语）</span><span class="colon">：</span>我拒绝作为这份私约的协商代表。</p>
+<p class="line"><span class="speaker">佐藤</span><span class="colon">：</span>你认为你的国家需要哪一种外交官？</p>
+<p class="line"><span class="speaker">小林</span><span class="colon">：</span>我知道我的国家需要什么。我也知道此事在伤害中国人。</p>
+<p class="action">佐藤收回小林的正式授权。小林离开商会办公室，再无以往的从容。</p>
+<h4 class="scene"><span class="scene-no">31-4</span>外景／码头／傍晚</h4>
+<p class="action">林深见到独自站着的小林。</p>
+<p class="line"><span class="speaker">小林</span><span class="sp-tag">（日语）</span><span class="colon">：</span>这不是我五年前想象的样子。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>你仍可以决定，不替他们把这些东西说成合理。</p>
+<p class="line"><span class="speaker">小林</span><span class="colon">：</span>我不能改变整个日本。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>我也不能。但我不能假装中国的港口与矿产不是中国人的。</p>
+<p class="action">小林告诉他，佐藤确是灰隼负责人，正推动签约，不只是普通商会顾问。</p>
+<p class="action">林深望向驶入港口的一艘空货轮，明白危机已经迫近。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-32"><span class="ep-num">第32集</span><span class="ep-title">白狐的选择</span></h3>
+<h4 class="scene"><span class="scene-no">32-1</span>内景／报馆／上午</h4>
+<p class="action">沈硕接到临海外围组织警报，自己的公开关系已受到调查。林深告知高明远即河狸，结合上级泄露案号、站内回执和小林对灰隼身份的说明，明确事件全貌。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>你找到叛徒，还得让该看见的人信。不是每个人都想承认自己让叛徒进了门。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>附约明天要签。若按那个条款执行，港口就算名义上回来，也再不能做我们想做的事。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>那就要让条款不能躲在密室里。只要是真的，就应敢拿出来见人。</p>
+<h4 class="scene"><span class="scene-no">32-2</span>内景／情报站译电室／日</h4>
+<p class="action">宋兰按请示送交旧约核验页。欧阳欣将正式收发登记和争议摘要呈给顾长风；林深同时提交有签名的航运意见，指出优先货运挤占已准救济舱位。苏晴的译电更正作为卷内证据。</p>
+<p class="action">顾长风第一次看到几份材料摆在一起后的效果。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>你们是串好了来逼我签另一种字？</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>不是。请站长把公开协议和私下附约一并呈核。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>顾站长，这份条款没有能证明扩权的正式批复。</p>
+<p class="action">顾长风望着三人，既愤怒，又恐惧。</p>
+<h4 class="scene"><span class="scene-no">32-3</span>内景／顾宅／黄昏</h4>
+<p class="action">高明远私下找到顾长风，提醒矿业协议将牵连站长政绩与过失。他称老狗的调查已经有非常明确的对象。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>谁？</p>
+<p class="action">高明远将沈硕的履历放在桌上，连同吴妈旧档、救济关联以及报馆与站内人员的交往记录。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>这些材料只有往来，没有供述。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>您等着他自己承认吗？</p>
+<p class="action">顾长风捏紧纸张。孙夫人在隔壁听见沈硕名字，惊愕万分。</p>
+<h4 class="scene"><span class="scene-no">32-4</span>内景／报馆印刷间／夜</h4>
+<p class="action">林深与沈硕告别。印刷机滚动，何岚在校对父亲已对外确认、带签名的矿业最后要约与码头申诉，准备公开事实。</p>
+<p class="action">小杜送来救济款，主动向沈硕和林深表示愿意承担更多工作。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>你知道跟着我们不是保饭碗，而是可能连饭碗也没有了？</p>
+<p class="line"><span class="speaker">小杜</span><span class="colon">：</span>我弟已经能站起来了。我也想站直一次。</p>
+<p class="action">沈硕点头。</p>
+<p class="action">门外响起急促的脚步。程敬之带着行动组到报馆，持顾长风批准的正式传询令。</p>
+<p class="line"><span class="speaker">程敬之</span><span class="colon">：</span>沈先生，跟我们走一趟。</p>
+<p class="action">林深站在人群中，脸色骤变，却没有做任何贸然动作。</p>
+<p class="action">沈硕将手中的校样放下，安静走向门口。</p>
+<div class="cut">切黑</div>
+<hr>
+<h2 class="act" id="act-5"><span class="act-num">幕</span>第五幕　最后的回声（第33—40集）</h2>
+<h3 class="episode" id="ep-33"><span class="ep-num">第33集</span><span class="ep-title">最后一个名字</span></h3>
+<h4 class="scene"><span class="scene-no">33-1</span>内景／审讯室／清晨</h4>
+<p class="action">沈硕坐在桌前，顾长风坐在对面。两张熟悉的脸隔着一盏灯。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>我们小时候一块读书，你说人活一辈子，得懂几个字的意思。现在你告诉我，配合调查是什么意思？</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>我懂。所以我今天坐在这里。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>你认识一个代号老狗的人吗？</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>不认识。</p>
+<p class="action">高明远摆上吴妈、报馆、救济会的关联记录。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>这是报道、捐款和采访。若这些都是罪证，临海一半的人都要坐到这张椅子上。</p>
+<p class="action">顾长风忍住怒火。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>我想听一句实话。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>我也想问你，港口附约，你准备签下什么？</p>
+<p class="action">顾长风猛地合上案卷。</p>
+<h4 class="scene"><span class="scene-no">33-2</span>内景／情报组／日</h4>
+<p class="action">宋兰将林深多次涉及苏案、矿区申诉和沈硕公开往来的记录提交站长。她承认自己无法证明三人之间的真实组织关系，但要求林深与苏晴暂不得共同工作。</p>
+<p class="line"><span class="speaker">欧阳欣焦急道</span><span class="colon">：</span>你一定要做得这么绝吗？</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>我按我的职分写了我看见的事。她的身份已经确认，林深还不肯同她划清界线。难道我要装作没看见？</p>
+<p class="line"><span class="speaker">欧阳欣</span><span class="colon">：</span>你是写公事，还是在写你与他们的私事？</p>
+<p class="action">宋兰愣住，最终仍在记录上签了姓名。</p>
+<h4 class="scene"><span class="scene-no">33-3</span>内景／顾长风办公室／下午</h4>
+<p class="action">林深被暂停港口交涉与后勤审批，顾长风说待核查结束再恢复。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>我明白。站长，附约里真正需要核查的权限也请您一并查清。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>你怎么知道我的人还没核查？</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>因为高明远送上去的，未必是我们看见的同一份纸。</p>
+<p class="action">顾长风目光一变。</p>
+<h4 class="scene"><span class="scene-no">33-4</span>内景／报馆／夜</h4>
+<p class="action">沈硕未归，何岚焦急地看校样。林深来找她，要求报道只使用矿主公开签件、满是签字与章印的港口公开协议及可确认的受影响货运事实，不把未有依据的人名写进去。</p>
+<p class="line"><span class="speaker">何岚</span><span class="colon">：</span>父亲已经说只要报纸敢发，他就不认我。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>你要发的不是为了气他，是为让那些人的话有地方落下。</p>
+<p class="action">何岚将报道标题改为《临海港口为何成为矿业抵押条件？》。印刷工们望向她，等她点头。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-34"><span class="ep-num">第34集</span><span class="ep-title">被调换的答复</span></h3>
+<h4 class="scene"><span class="scene-no">34-1</span>内景／情报站收发室／上午</h4>
+<p class="action">欧阳欣按照顾长风给的收文登记再次检索上级函件。此前高明远收到的限制授权来函未进入站长应阅卷，登记记录和呈报目录却留下了缺页的事实。</p>
+<p class="action">顾长风让高明远当场交出原件。他仍说涉及上峰专项事务。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>你刚来就叫我防自己人。你也算不算我的自己人？</p>
+<p class="action">高明远最终出示限制授权来函，辩称是暂缓流转而非隐藏。</p>
+<p class="action">顾长风目光停在“不准另行承诺矿业担保及越权治安事项”。</p>
+<h4 class="scene"><span class="scene-no">34-2</span>内景／顾长风办公室／连续</h4>
+<p class="action">高明远告退后，顾长风正式将条款、限制函及秘书登记差异拟成急件送请上峰核查，并令秘书同时核实河狸旧案身份。程敬之在场签收行动组暂缓执行附约的命令。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>我可以认失察，不能认无命令乱签。</p>
+<p class="line"><span class="speaker">程敬之</span><span class="colon">：</span>您现在才想到这句话？</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>你要是坐在这张椅子上，不见得比我早一天想到。</p>
+<p class="action">程敬之没有反驳，却把急件呈报手续留档。</p>
+<h4 class="scene"><span class="scene-no">34-3</span>内景／日本商会／午后</h4>
+<p class="action">佐藤得知附约被暂缓，命商会以债务争议冻结何家货物，并施压要求按原计划在港口举行签约。小林来质问。</p>
+<p class="line"><span class="speaker">小林</span><span class="sp-tag">（日语）</span><span class="colon">：</span>您想让一个地方情报站替日本承担后果？</p>
+<p class="line"><span class="speaker">佐藤</span><span class="colon">：</span>临海需要一个能够执行决定的人。</p>
+<p class="line"><span class="speaker">小林</span><span class="colon">：</span>这样做，最终谁也不会相信我们签的字。</p>
+<p class="action">佐藤不再理他。小林走出办公室，将自己的贸易协商授权声明交还商会。</p>
+<h4 class="scene"><span class="scene-no">34-4</span>内景／何家书房／夜</h4>
+<p class="action">报纸已公开上市。何绍棠看见头版质问，气得把报纸摔在桌上。</p>
+<p class="action">何岚立在门边。</p>
+<p class="line"><span class="speaker">何岚</span><span class="colon">：</span>他们已经扣着您的货了。您让一步，他们还是扣。</p>
+<p class="line"><span class="speaker">何绍棠</span><span class="colon">：</span>那你说我怎么办！</p>
+<p class="line"><span class="speaker">何岚</span><span class="colon">：</span>至少别签字说这一切都是自愿的。</p>
+<p class="action">他看着案头尚未签署的矿权最终文本，脸色渐渐灰败。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-35"><span class="ep-num">第35集</span><span class="ep-title">谁的命令</span></h3>
+<h4 class="scene"><span class="scene-no">35-1</span>内景／临海站会议室／上午</h4>
+<p class="action">报纸引发外界抗议，哈洛正式以英方商会名义致函，指出任何未公开的优先运输约定违反试行协议，并表示将向相关机构提交材料。</p>
+<p class="action">顾长风召集众人，宣布暂缓附约，待上级明确复核。高明远当场提出异议。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>您这一缓，三方都知道我们内部不和。那些共产党会从中得利。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>你不要拿共产党替每份烂合同挡枪。</p>
+<p class="action">程敬之要求正式将命令归档。</p>
+<h4 class="scene"><span class="scene-no">35-2</span>内景／顾长风办公室／稍后</h4>
+<p class="action">上级回电到达，要求停止私下附约，并由外地核查人员接管相关案卷、人犯及站务。欧阳欣按照本应执行的收发程序递呈，回函另确认高明远与河狸旧案的关联：高系原被捕联络员，后协助核查，不得擅自利用该任命超越权限。</p>
+<p class="action">顾长风看着那张纸，仿佛终于知道自己为什么始终在替另一个人办事。</p>
+<p class="action">顾长风召来高明远。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>名单是你供出来的。</p>
+<p class="action">高明远不语。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>你把我临海站当你证明自己不是叛徒的地方。你以为所有人都会和你一样？</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>我供出来的东西没有错。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>错的是我让你把所有人的命都拿来证明它。</p>
+<p class="action">高明远起身。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>站长，您以为处置了我，就能不回答附约是谁同意谈的吗？</p>
+<p class="action">顾长风未能作答。</p>
+<h4 class="scene"><span class="scene-no">35-3</span>内景／留置区／下午</h4>
+<p class="action">依照接管命令，沈硕作为尚未形成充分指认的被传询人员，暂不作政治身份结论，须随案接受复核；已确认身份的苏晴单独移交。两人被安排统一等候外地接管。</p>
+<p class="action">宋兰向苏晴转达正式安排。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>我以前想，让你从林深身边走开就好了。后来才发现，没人有资格把别人推去过自己替她定好的日子。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>你不用向我道歉。你的命、你的路都还在。</p>
+<p class="action">宋兰将一杯温水放在她手边。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>你也是。别轻易丢掉。</p>
+<h4 class="scene"><span class="scene-no">35-4</span>外景／港口／黄昏</h4>
+<p class="action">何绍棠来到码头，向小林当面表示拒绝签署矿权最终文本。佐藤的人宣称需执行新的货物禁运要求，矿主的货与救济货都禁止出场，现场紧张。</p>
+<p class="line"><span class="speaker">小林</span><span class="colon">：</span>前一天我还以为可以靠一纸协定阻止你们。</p>
+<p class="line"><span class="speaker">佐藤</span><span class="sp-tag">（冷冷）</span><span class="colon">：</span>你不过是个翻译贸易条款的人。</p>
+<p class="action">随着双方争执，码头管理处发出求援电话。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-36"><span class="ep-num">第36集</span><span class="ep-title">她的决定</span></h3>
+<h4 class="scene"><span class="scene-no">36-1</span>内景／临海情报站／日</h4>
+<p class="action">港口混乱消息传来。顾长风命行动组协同地方人员保护群众、维持撤离秩序，不为任何外商强行执行私约。部分港口暂存的公开协议与货运记录需取回，作为上级复核材料。</p>
+<p class="action">宋兰作为情报组负责人奉命前往确认涉案文件与英方商会的正式意见。林深熟悉文件和运输事务，被临时恢复公事权限，一同随队。程敬之嘱咐他们不要参与矿权冲突，优先保护人员。</p>
+<h4 class="scene"><span class="scene-no">36-2</span>外景／港口管理处／稍后</h4>
+<p class="action">群众从堆场疏散，何岚搀扶受伤工人往安全处离开。哈洛的职员护着签收文件撤入办公楼。小林试图阻止佐藤部下继续纠缠，双方争执，日方人员与行动组发生交火。</p>
+<p class="action">镜头只呈现混乱的人群、倒落的货单、破碎的窗玻璃与众人撤离的结果。</p>
+<p class="action">林深发现一名码头工人倒在通道，和宋兰将其交给同伴。宋兰见有人向林深开火，立即推开他，自己中弹倒下。</p>
+<p class="action">交火声渐远，林深扶住她。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>宋兰！</p>
+<p class="action">宋兰费力睁眼。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>你家那扇窗……是我打碎的。你替我挨过骂。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>别说了。等我们回去，你自己跟我说。</p>
+<p class="line"><span class="speaker">宋兰</span><span class="colon">：</span>我这回没替你……是我自己选的。</p>
+<p class="action">宋兰轻轻抬手，想替他擦掉脸上的灰，手最终落下。林深抱住她，望着散落的旧协议纸。</p>
+<h4 class="scene"><span class="scene-no">36-3</span>外景／码头医务点／傍晚</h4>
+<p class="action">医护人员确认宋兰伤重身亡。何岚坐在台阶边哭泣，小林在远处立了许久。林深把宋兰的工作牌交给行动组同事，手抖得几乎不能握住。</p>
+<p class="action">程敬之赶到，脱帽。</p>
+<p class="line"><span class="speaker">程敬之</span><span class="colon">：</span>情报组组长宋兰，因公殉职。</p>
+<p class="action">林深轻声。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>她最后说，是她自己选的。</p>
+<h4 class="scene"><span class="scene-no">36-4</span>内景／情报站／夜</h4>
+<p class="action">欧阳欣接到宋兰牺牲的消息，怔怔拿着她签过字的文件。苏晴从管理人员口中得知，紧紧攥住那封未曾寄出的信。</p>
+<p class="action">顾长风望向空下来的情报组座位。</p>
+<p class="action">电话响起，外地核查人员将抵临海。</p>
+<p class="action">高明远从阴影里站起来，缓缓退向自己的办公室。他已经无法继续以特派员身份发号施令。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-37"><span class="ep-num">第37集</span><span class="ep-title">没有清白的胜者</span></h3>
+<h4 class="scene"><span class="scene-no">37-1</span>内景／情报站督察组／夜</h4>
+<p class="action">高明远将有关自己和附约的材料召集整理，意图只带有利于自己的材料出站赴上级申辩，却被程敬之当场告知权限已暂停。</p>
+<p class="line"><span class="speaker">程敬之</span><span class="colon">：</span>全部案卷留置待复核。你不能选自己觉得有用的那一页。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>我替你们找到了共产党。</p>
+<p class="line"><span class="speaker">程敬之</span><span class="colon">：</span>你找到的那一个活人还在留置室。你摆在我眼前的这些纸，也会替你说话。</p>
+<p class="action">高明远站住。顾长风走进来，正式命其等候接管。</p>
+<h4 class="scene"><span class="scene-no">37-2</span>内景／顾长风办公室／稍后</h4>
+<p class="action">林深从港口带回公开协议、货物登记及双方已出具的争议意见，向顾长风汇报伤亡与宋兰牺牲。</p>
+<p class="action">顾长风让林深把文件放在桌上。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>我原以为，只要让港口回来，别的都能以后再想。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>您每次都说以后。可别人没有那么多以后。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>你是不是白狐？</p>
+<p class="action">林深久久不答。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>这件事，您应该拿证据问我。就像您应该拿证据问沈先生。</p>
+<p class="action">顾长风仰靠椅背。现在他既不能证明，也没有足够资格继续自作主张调查。</p>
+<h4 class="scene"><span class="scene-no">37-3</span>内景／情报站临时留置区／连续</h4>
+<p class="action">港口冲突外溢，站外出现聚集人群，站内因接管令与旧令交替而一片慌乱。行动组报告留置区必须暂时疏散到统一的安全地点，等待接管人员到场。</p>
+<p class="action">顾长风批准人员优先离开，把沈硕、苏晴纳入正式疏散名单；他清楚放任他们滞留旧楼可能再次酿成人命，但尚未解除案件。</p>
+<p class="action">高明远听见命令，冲向顾长风。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>她是雨燕！沈硕很可能就是老狗！不能让人离开你的控制！</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>我现在没有权继续办这两件案子。跟我说话的不是南京，是你。</p>
+<p class="action">程敬之要求高明远不得阻碍疏散，并安排人员监守全部待移交物证。</p>
+<h4 class="scene"><span class="scene-no">37-4</span>外景／情报站临时疏散处／夜</h4>
+<p class="action">市政救济人员忙着收治港口冲突中的伤者。何岚带人安顿受惊的人群。小杜找到沈硕，见他被一名行动组员陪同而来。上级急电明确要求凡缺乏证据的传询人员不得继续关押。组员检查交接记录，让沈硕等候复核后自行离去。</p>
+<p class="action">另一侧，高明远不顾暂停职权的命令，指着苏晴喝令心腹把她带回站内。苏晴被两套相反指令夹在中间。人群见状惊散，一名受伤工人倒在她身旁。</p>
+<p class="action">苏晴蹲下扶人。高明远心腹一把拉她，何岚拦在前面。</p>
+<p class="line"><span class="speaker">何岚</span><span class="colon">：</span>这里是救伤的地方！</p>
+<p class="action">顾长风和程敬之赶到。林深从人群中走出，要求高明远停止混乱，也替倒地的工人叫来医护人员。</p>
+<p class="line"><span class="speaker">高明远</span><span class="colon">：</span>站长，我命令他们押人，他们却敢放人！</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>你已经没有权命令任何人了。</p>
+<p class="action">程敬之令部下制止高明远的越权行动。混乱终于平息。高明远的几名随员被解除职务，救济人员继续疏散伤患。苏晴被何岚扶着，与伤员一起离开。守卫回头欲追，顾长风看见宋兰那件带血的工作服被医护人员送还。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>先保护这里的人。不要再让人死了。</p>
+<p class="action">苏晴在人群中与林深对视一瞬。他没有呼喊她。随后，她与沈硕各自离开临海站的控制范围。</p>
+<h4 class="scene"><span class="scene-no">37-5</span>内景／情报站／深夜</h4>
+<p class="action">外地核查人员到站，看到空下来的办公区及未完成的交接册。核查员追问苏晴的下落；程敬之如实说明命令冲突、群众疏散及交接未竟的情形，顾长风承认自己承担最高责任。</p>
+<p class="action">顾长风交出站长印章。</p>
+<p class="line"><span class="speaker">核查员</span><span class="colon">：</span>顾长风、程敬之、高明远，均停止自行行使原职权，等候调查。</p>
+<p class="line"><span class="speaker">顾长风望着站楼</span><span class="colon">：</span>“临海情报站”牌子在风里摇晃。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-38"><span class="ep-num">第38集</span><span class="ep-title">空下来的房间</span></h3>
+<h4 class="scene"><span class="scene-no">38-1</span>内景／情报站办公室／晨</h4>
+<p class="action">上级因越权交易、调查程序失当及站务失序宣布撤销临海站原有建制，由外地机构暂管合法事务、重新核查人员与案卷。站楼办公牌被收起。</p>
+<p class="action">高明远被限制离开临海，交由核查机构审查包括叛变后协查行为、隐瞒来函及越权干预交易在内的事项。程敬之也须接受调查。他看着空桌，终于没有了即将升任的得意。</p>
+<p class="line"><span class="speaker">程敬之</span><span class="colon">：</span>我以为那张椅子空下来，轮到我就会好了。</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>现在空了。</p>
+<p class="action">两人无言。</p>
+<h4 class="scene"><span class="scene-no">38-2</span>内景／顾宅／日</h4>
+<p class="action">孙夫人收起顾鹏飞的信，她把吴妈缝好的半件衣物装进包里。顾长风回到家，站在无人为他斟茶的桌旁。</p>
+<p class="line"><span class="speaker">孙夫人</span><span class="colon">：</span>你回来是不是又要走？</p>
+<p class="line"><span class="speaker">顾长风</span><span class="colon">：</span>以后有些事情，得我自己交代。</p>
+<p class="line"><span class="speaker">孙夫人</span><span class="colon">：</span>吴妈的事，也有人交代吗？</p>
+<p class="action">顾长风不肯抬头。</p>
+<p class="line"><span class="speaker">孙夫人</span><span class="colon">：</span>她没有害我。你最好记住。</p>
+<h4 class="scene"><span class="scene-no">38-3</span>外景／报馆后院／傍晚</h4>
+<p class="action">沈硕已平安见到林深，组织另线传来方敏仍被羁押的消息。苏晴转至其他地方获得临时安置。沈硕让林深先休息，却见林深将宋兰生前留给他的旧资料袋放在桌上。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>站没了，她也不在了。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>我们做的事，不是为了让所有人都站到我们这一边。她最后做了什么，你比谁都清楚。</p>
+<p class="action">林深将资料袋合好。</p>
+<h4 class="scene"><span class="scene-no">38-4</span>内景／报馆值班室／夜</h4>
+<p class="action">小杜主动承认此前因为恐惧失业，曾帮老齐劝杜小川别公开事故，之后又在受到督察组询问时险些把旁人牵扯进去。</p>
+<p class="line"><span class="speaker">小杜</span><span class="colon">：</span>我不想把自己说成什么好人。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>你若想投奔我们，就没有再拿害怕当借口的余地。你做错的，要自己承担；我们也不欠你一个安稳日子。</p>
+<p class="line"><span class="speaker">小杜</span><span class="colon">：</span>我知道。我弟的医药借据在这里。往后这钱我会还。</p>
+<p class="action">沈硕与林深相视一眼。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>组织会有考察，也会有自己的规矩。愿意从头学起，就留下。</p>
+<p class="action">小杜认真点头。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-39"><span class="ep-num">第39集</span><span class="ep-title">临海的冬天</span></h3>
+<h4 class="scene"><span class="scene-no">39-1</span>外景／临海码头／寒晨</h4>
+<p class="action">三方公开的临时管理协议在重新核验后仍被执行，未签附约被废止。药品、棉被获准按公开通行规定装卸。救济人员与港口工人参加装运，合影中没有林深。</p>
+<p class="action">何绍棠放弃由日方独占矿业经营权的方案，债务仍在，未来艰困。他在何岚的坚持下同意先提交工人事故赔偿方案。</p>
+<p class="line"><span class="speaker">何岚</span><span class="colon">：</span>这回我可认识您的字。您得真的签。</p>
+<p class="action">何绍棠握着笔，在赔偿承诺上落名。</p>
+<h4 class="scene"><span class="scene-no">39-2</span>内景／英国商会办公室／日</h4>
+<p class="action">哈洛向总部汇报英方商业争议处理结果，未把自己写成救人英雄。镜头掠过他桌上的报道剪页。</p>
+<p class="line"><span class="speaker">他对助手说</span><span class="colon">：</span>人的损失不能用我们的停泊费计算。记下来，谈下一轮条件时别再忘了。</p>
+<h4 class="scene"><span class="scene-no">39-3</span>外景／临海海边／下午</h4>
+<p class="action">小林将离开临海，站在码头边。</p>
+<p class="line"><span class="speaker">小林</span><span class="sp-tag">（日语）</span><span class="colon">：</span>林君，也许以后见面，我们还是站在不同的地方。</p>
+<p class="line"><span class="speaker">林深</span><span class="sp-tag">（日语）</span><span class="colon">：</span>那就不要忘了今天，你亲眼看见的事情。</p>
+<p class="line"><span class="speaker">小林</span><span class="colon">：</span>我不会把它说成没发生过。</p>
+<p class="action">两人没有握手。小林脱帽，林深点头，转身离去。</p>
+<h4 class="scene"><span class="scene-no">39-4</span>内景／苏晴临时住所／夜</h4>
+<p class="action">苏晴收到组织的转移安排，将赴安全地区接受新的工作指派，并继续查找方敏的下落。</p>
+<p class="action">林深在沈硕允准的临时会面地点来看她。两人相坐，终于能不必提起情报站。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>我到现在还不知道，你的日文写得怎么样。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>船的图纸比信写得好。后来有个人告诉我，信也不能等有空再写。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>谁？</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>我小时候的朋友。</p>
+<p class="action">苏晴明白是宋兰。两人不约而同沉默。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>我叫白狐。你一直想知道那个人是谁，对不对？</p>
+<p class="action">苏晴看着他，眼眶红了。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>是你啊。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>是我。</p>
+<p class="action">她轻轻握住他的手。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>我后来有时候猜到，可不敢希望是真的。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>以后我们都别在老地方等了。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="colon">：</span>会有别的地方。</p>
+<p class="action">远处汽笛长响，夜色掩去了两人的泪。</p>
+<div class="cut">切黑</div>
+<h3 class="episode" id="ep-40"><span class="ep-num">第40集</span><span class="ep-title">回声</span></h3>
+<h4 class="scene"><span class="scene-no">40-1</span>外景／城郊墓园／清晨</h4>
+<p class="action">欧阳欣来到宋兰墓前，将两朵白花放下。老齐和孙夫人也给吴妈留了花与那件未完成的棉衣。不同的墓碑前，几个人各自沉默。</p>
+<p class="line"><span class="speaker">欧阳欣轻声</span><span class="colon">：</span>宋兰，苏晴活着。我也没有再同谁吵过那份文书。</p>
+<p class="action">她笑了一下，又流下眼泪。</p>
+<h4 class="scene"><span class="scene-no">40-2</span>内景／临海报馆／晨</h4>
+<p class="line"><span class="speaker">沈硕校对一则小小的消息</span><span class="colon">：</span>临海站原建制撤销，相关人员接受核查，私下矿运附约未获批准。文章不透露地下人员身份。</p>
+<p class="action">他从柜子里取出吴妈留下的茶花盆，交给何岚，让她种到救济所院子里。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>冬天花不开，也不要扔。到了春天，说不准。</p>
+<p class="action">印刷工启动机器。多年以后也许无人知道这些人曾是谁，但有些事实已印在纸上。</p>
+<h4 class="scene"><span class="scene-no">40-3</span>外景／临海车站／上午</h4>
+<p class="action">林深与小杜即将离开临海，奔赴下一处隐秘战场。</p>
+<p class="action">小杜脱下从前的司机制服，换了普通衣服。杜小川带着何岚送来的小包，来送哥哥。</p>
+<p class="line"><span class="speaker">杜小川</span><span class="colon">：</span>你到底去哪儿？</p>
+<p class="line"><span class="speaker">小杜</span><span class="colon">：</span>找个地方干活。你在这里把腿养好，别让人随便说你签过字的东西不算。</p>
+<p class="action">弟弟点头。</p>
+<p class="action">沈硕送两人至月台。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>这次走，前面的日子未必比临海好过。</p>
+<p class="line"><span class="speaker">林深</span><span class="colon">：</span>至少知道自己为什么走。</p>
+<p class="action">沈硕将一张报纸折好交给他。</p>
+<p class="line"><span class="speaker">沈硕</span><span class="colon">：</span>走吧。记得把能做的事做完。</p>
+<h4 class="scene"><span class="scene-no">40-4</span>外景／另一处车站／同日</h4>
+<p class="action">苏晴独自登上另一辆驶向不同方向的列车。她打开自己的中文诗集，取出一张林深写给她的便笺。</p>
+<p class="line"><span class="speaker">便笺只有一句</span><span class="colon">：</span></p>
+<p class="action">“海的声音传不了那么远，可我们总会听见回声。”</p>
+<p class="action">苏晴将便笺收好，抬头看见窗外一群孩子在月台上奔跑。她微微一笑。</p>
+<h4 class="scene"><span class="scene-no">40-5</span>交叉剪辑／铁路、海港、报馆／日</h4>
+<p class="action">林深在另一列车的窗边，看见临海钟楼在远处逐渐缩小。小杜望着窗外，第一次不是握着别人交给他的方向盘，而是作为一个自己选择去处的人离开。</p>
+<p class="action">沈硕在印刷机前翻过新的一页。港口上，药品、棉被进入货场，何岚与杜小川帮忙登记。</p>
+<p class="action">顾宅的空茶杯、宋兰留下的工作牌、吴妈的茶花、苏晴合起的诗集依次闪过。</p>
+<p class="action">画外，货轮鸣笛。群山与海面，传回迟来的回响。</p>
+<p class="action">林深望着远方。</p>
+<p class="line"><span class="speaker">林深</span><span class="sp-tag">（画外）</span><span class="colon">：</span>有人没有见到天亮，却把我们送到了这里。</p>
+<p class="line"><span class="speaker">苏晴</span><span class="sp-tag">（画外）</span><span class="colon">：</span>那么，我们替他们继续走。</p>
+<p class="action">列车驶向远处，晨光从云层间落下。</p>
+<p class="subtitle">字幕：1936年，临海。故事结束，远方的道路仍在继续。</p>
+<div class="fin">全剧终</div>
+<hr>
+<h2 class="section">第一稿收束检查与后续修订说明（不入戏）</h2>
+<table>
+<tr><th>设定／伏笔</th><th>埋设</th><th>收束</th></tr>
+<tr><td>高明远只知代号、不知身份</td><td>01—03</td><td>13揭示观众，29林深确认，35顾确认</td></tr>
+<tr><td>老狗为林深上线，第三代号未公开</td><td>01、02</td><td>21林深接令并告知沈硕，32—38沈硕危机与脱险</td></tr>
+<tr><td>苏晴留日背景不公开、假装不懂日文</td><td>05、10、11</td><td>18—20怀疑与直接证据递进，30林深得知</td></tr>
+<tr><td>苏晴与林深不互知身份</td><td>01—02</td><td>20林深知道雨燕；39苏晴得到白狐亲口确认</td></tr>
+<tr><td>港口三方协商与救济物资</td><td>05—12</td><td>31—39公开条款与秘密附约对峙、货运恢复</td></tr>
+<tr><td>铜矿争夺及灰隼负责人</td><td>04、06、08</td><td>28—35身份确认、矿权签约失败</td></tr>
+<tr><td>吴妈涂鸦、老齐的忠诚</td><td>04、15、22</td><td>25—27暴露、牺牲与家中人物反思</td></tr>
+<tr><td>宋兰的职业能力、妒意及选择</td><td>03、11、20、27、30、33</td><td>36为林深牺牲</td></tr>
+<tr><td>高明远与程敬之的权力冲突</td><td>03、13、24</td><td>35—38权限终止，原站建制撤销</td></tr>
+<tr><td>小杜的成长与投靠</td><td>04、12、23、27、32</td><td>38接受组织考察，40与林深赴下一战场</td></tr>
+<tr><td>片名回声、船鸣</td><td>01、11</td><td>39—40</td></tr>
+</table>
+<p class="action"><strong>本稿新增且待确认的主要创作决定</strong></p>
+<p class="action">1. 苏晴的上线命名方敏，方敏在本剧终点仍在被羁押，作为后续故事接口；苏晴本人存活，在结局与林深互认身份后接受分别安排。</p>
+<p class="action">2. 沈硕的公开身份暂定报馆编辑；其被传询后脱险并留在临海负责工作。</p>
+<p class="action">3. 高明远旧案的身份材料经收发登记与上级复核确认，而非靠一人猜测；高明远结局为等待进一步审查，未擅自判定法律处分。</p>
+<p class="action">4. 临海铜矿矿主为何绍棠，其女何岚承担矿工救济与推动公开事实的剧情；小杜弟弟杜小川承担普通人利益冲突。</p>
+<p class="action">5. 灰隼负责人为佐藤健一；哈洛即英方港口协商代表；小林正雄选择拒绝参与秘密附约，但不改变其国籍立场。</p>
+<p class="action">6. 顾长风、程敬之接受上级核查；原临海情报站撤销，秘密附约未获批准，公开港口管理规则继续执行。</p>
+<p class="action">7. 第37集以高明远越权、交接冲突与顾长风最后一次选择构成苏晴脱离拘押的转折；沈硕因传询证据不足获释。后续制作时仍需核实相关历史时期的行政与司法程序。</p>
+<p class="action">8. 单集计划5分钟，现为场景对白文学稿；拍摄前需逐集围读，增减动作、对白与静默时长，核实年代背景及服化道细节。</p>
+<p class="action"><strong>历史背景参考（非虚构情节来源）</strong></p>
+<ul class="notes">
+<li>中国第二历史档案馆：民国时期中央国家机构介绍，<a href="https://www.shac.net.cn/mgdacs/mgsqjgsz/201505/t20150512_2902.html" target="_blank" rel="noopener">https://www.shac.net.cn/mgdacs/mgsqjgsz/201505/t20150512_2902.html</a></li>
+<li>红岩革命历史博物馆：戴笠与军统（1932年特警训练班相关），<a href="https://www.hongyanmuseum.cn/web/article/1435981980884213760/web/content_1435981980884213760.html" target="_blank" rel="noopener">https://www.hongyanmuseum.cn/web/article/1435981980884213760/web/content_1435981980884213760.html</a></li>
+<li>黄埔军校同学会：黄埔女兵（1927年武汉分校），<a href="https://www.huangpu.org.cn/hpjx/201605/t20160504_11450220.html" target="_blank" rel="noopener">https://www.huangpu.org.cn/hpjx/201605/t20160504_11450220.html</a></li>
+</ul>
+</main>
+</div>
+</body>
+</html>

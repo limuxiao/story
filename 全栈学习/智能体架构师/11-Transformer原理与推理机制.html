@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>11 · Transformer 原理与推理机制｜智能体架构师学习手册</title>
+<link rel="stylesheet" href="./manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">AGENT ARCHITECT · 11</span>
+  <h1>Transformer 原理与推理机制</h1>
+  <p class="lead">为什么模型能「续写」？为什么上下文从 4K 涨到 32K，首 token 变慢、账单翻倍？为什么 70B 模型一张卡装不下？答案都在 Attention、KV Cache 与显存账本里。这一章不要求你手推反向传播，但要能算清一次推理的显存、首 token 延迟与每 token 延迟，知道瓶颈是算力还是带宽——这是下一章 vLLM / SGLang 推理优化的前提。</p>
+  <div class="pills">
+    <span class="pill pi">前置：000 零基础入门 · W1 大模型 API</span>
+    <span class="pill pg">产出：能解释推理链路并完成显存 / 延迟估算</span>
+    <span class="pill pa">关键词：Self-Attention · KV Cache · Prefill/Decode · RoPE · 显存测算</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这一章解决什么问题</h2>
+<div class="scene">
+  <h4>只会调 API，说不清钱和延迟花在哪</h4>
+  <p>评审会上有人问：「为什么把上下文从 8K 提到 128K，单请求延迟和费用涨了十几倍？」「为什么加了一张 GPU，单条生成也没快多少？」「为什么 70B 模型一张 80G 卡放不下？」只会调 API 的工程师答不上来。更实际的是：准备用 vLLM 做私有化部署，却不知道 PagedAttention 在优化什么、显存该按什么公式留余量、并发数怎么定，一压测就 OOM 或延迟失控。根因不是不会用框架，而是没有建立「推理到底在算什么、占多少显存」的底层心智模型。</p>
+</div>
+<div class="card"><h4>学完这一章，你能做到什么</h4><ul>
+  <li>说清 token → Embedding → N 层 Transformer Block → logits → 采样的完整推理链路。</li>
+  <li>解释 Self-Attention 的 Q/K/V、缩放、因果掩码、多头与位置编码（含 RoPE 直觉）。</li>
+  <li>区分 Prefill 与 Decode，理解 KV Cache 为什么既省计算又吃显存。</li>
+  <li>用公式估算权重显存、KV Cache 显存、TTFT/TPOT，判断瓶颈在算力、带宽还是显存。</li>
+  <li>理解 GQA/MQA、量化、长上下文各自的取舍，为推理引擎优化打底。</li>
+</ul></div>
+
+<h2 id="model">二、心智模型：Transformer 是「边读边记笔记、再逐字续写」的预测机器</h2>
+<div class="model">
+  <p>把一次大模型推理想成<strong>两段式工作</strong>：Prefill 像把整道题一口气读完，边读边把每个 token 的 Key/Value 记进笔记本（KV Cache）；Decode 像合上题目、看着笔记一个字一个字写答案，每写一个字都要翻一遍笔记和整本权重。读题阶段是并行矩阵乘，吃<strong>算力</strong>；写字阶段每步只算一个 token，却要把全部权重和笔记读一遍，吃<strong>显存带宽</strong>。</p>
+  <pre>一次自回归推理的完整链路
+
+输入文本 "今天天气"
+   │  Tokenizer 切分
+   ▼
+[token ids] → Embedding 查表 (+ 位置信息)
+   │
+   ▼  N 层 Transformer Block（每层重复）
+   ├─ Self-Attention：每个 token 用 Q 与历史 token 的 K 算相关性，
+   │                  softmax 归一后加权聚合 V
+   ├─ 残差 + LayerNorm
+   ├─ FFN（MLP）：逐 token 非线性变换
+   └─ 残差 + LayerNorm
+   │
+   ▼
+LM Head → 词表维度 logits → softmax / 采样 → 下一个 token
+   │
+   └── 新 token 拼回输入，循环直到 EOS 或 max_tokens
+
+推理两阶段：
+  Prefill：整段 prompt 并行算完，缓存每层 K/V → 产出首 token（决定 TTFT）
+  Decode ：每步只输入 1 个新 token，读历史 KV Cache，只算新 token 的 Q
+           → 每 token 间隔（决定 TPOT / 吞吐）</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>Attention 是带权重的检索</h4><p>每个 token 用 Query 和所有历史 token 的 Key 算相似度，softmax 后对 Value 加权求和；多头从不同子空间看关系。</p></div>
+  <div class="mini"><h4>因果掩码：不能偷看未来</h4><p>生成时第 t 个 token 只能看到 0..t 的位置，训练与推理保持一致，否则模型会「看答案答题」。</p></div>
+  <div class="mini"><h4>KV Cache 省计算、吃显存</h4><p>历史 token 的 K/V 在 Decode 阶段不变，缓存后每步只算新 token；显存随「层数 × 上下文 × 并发」线性增长。</p></div>
+  <div class="mini"><h4>Prefill 吃算力，Decode 吃带宽</h4><p>Decode 每步只算 1 个 token，却要读全部权重与 KV，batch 小时 GPU 算力大量闲置，加卡不如加 batch 或减字节。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通</h2>
+<h3>3.0 从零跑通「一次推理的显存账本」（纯 Python，不需要 GPU）</h3>
+<p>先不碰任何框架，用一个 30 行的脚本把「权重占多少、KV Cache 占多少、长上下文贵在哪」算出来。以 Llama-3-8B 量级的参数为例（32 层、隐藏维度 4096、32 个注意力头、8 个 KV 头、头维度 128）。</p>
+<pre><code># 保存为 vram_budget.py，直接运行：python3 vram_budget.py
+LAYERS, HIDDEN, HEADS, KV_HEADS, HEAD_DIM = 32, 4096, 32, 8, 128
+PARAMS_B = 8.0            # 参数量（十亿）
+DTYPE_BYTES = 2           # BF16 = 2 字节；INT8 = 1；INT4 = 0.5
+
+def weight_gb(params_b, bytes_per=DTYPE_BYTES):
+    return params_b * 1e9 * bytes_per / 1024**3
+
+def kv_cache_gb(seq_len, batch, layers=LAYERS, kv_heads=KV_HEADS,
+                head_dim=HEAD_DIM, bytes_per=DTYPE_BYTES):
+    # 每层每个 token 要存 K 和 V 两份
+    per_token = 2 * layers * kv_heads * head_dim * bytes_per
+    return per_token * seq_len * batch / 1024**3
+
+print(f"权重(BF16)               : {weight_gb(PARAMS_B):.1f} GiB")
+for seq in (4096, 32768, 131072):
+    print(f"KV Cache seq={seq:6d} batch=1 : {kv_cache_gb(seq, 1):6.2f} GiB")
+print(f"KV Cache seq=8192 batch=32 : {kv_cache_gb(8192, 32):6.1f} GiB")
+print(f"单 token KV 字节数        : {2 * LAYERS * KV_HEADS * HEAD_DIM * DTYPE_BYTES // 1024} KiB")</code></pre>
+<p>运行后会看到：权重约 <strong>14.9 GiB</strong>；单序列 KV Cache 在 4K 上下文是 <strong>0.5 GiB</strong>、32K 是 <strong>4.0 GiB</strong>、128K 是 <strong>16.0 GiB</strong>；8K 上下文并发 32 路要 <strong>32.0 GiB</strong>；每个 token 每序列的 KV 是 <strong>128 KiB</strong>。</p>
+<table>
+<tr><th>逐行要点</th><th>为什么 / 怎么验证</th></tr>
+<tr><td><code>weight_gb</code>：参数量 × 字节数</td><td>BF16 每个参数 2 字节；改成 <code>DTYPE_BYTES=1</code> 权重直接减半，这就是 INT8 量化省显存的来源</td></tr>
+<tr><td><code>2 * layers * kv_heads * head_dim</code></td><td>K 和 V 各一份、每层都要存；把 <code>kv_heads</code> 从 8 改成 32（普通 MHA），KV 立刻 ×4</td></tr>
+<tr><td><code>seq_len * batch</code></td><td>KV 与上下文长度、并发数都成正比；并发 32 是单路的 32 倍</td></tr>
+<tr><td>结果除以 <code>1024**3</code></td><td>换算 GiB 而不是十进制 GB；和显卡标称容量对齐时注意两者差约 7%</td></tr>
+<tr><td>128K 时 KV 比权重还大</td><td>单请求 128K 的 KV 就有 16 GiB；「长上下文贵」不是错觉，是显存与 O(T²) 注意力的双重代价</td></tr>
+</table>
+<h4>深入一步：总账怎么算，瓶颈怎么判断</h4>
+<p>显存总账 ≈ <strong>权重 + KV Cache × 并发 × 上下文 + 激活与临时缓冲 + 框架开销</strong>（工程上框架与碎片常再留 1~2 GiB）。例如 8B BF16 权重 14.9 GiB，加 32K × 4 并发的 KV 16 GiB，合计已超 30 GiB，24 GiB 消费卡装不下，80 GiB 卡能跑但并发和上下文必须设上限。延迟上：Decode 每步要读的字节数约等于权重字节加 KV 字节，<strong>理论步时下限 ≈ 字节数 / 显存带宽</strong>；14.9 GiB ÷ 2 TB/s ≈ 7.5 ms/token（单请求约 130 tok/s 的理论上限），实际还有 KV 读取与 kernel 开销，常见 30~60 ms/token。所以「单条生成慢」多半不是算力不够，而是带宽受限、batch 太小。</p>
+
+<h3>3.1 用 NumPy 手写一次 Self-Attention（含因果掩码）</h3>
+<pre><code>import numpy as np
+np.random.seed(0)
+
+def softmax(x):
+    x = x - x.max(axis=-1, keepdims=True)   # 减最大值防 exp 溢出
+    e = np.exp(x)
+    return e / e.sum(axis=-1, keepdims=True)
+
+T, D = 4, 8                                # 4 个 token，隐藏维度 8
+X = np.random.randn(T, D)                  # 已加位置编码的输入
+Wq, Wk, Wv = (np.random.randn(D, D) * 0.3 for _ in range(3))
+Q, K, V = X @ Wq, X @ Wk, X @ Wv           # 投影出 Query / Key / Value
+scores = Q @ K.T / np.sqrt(D)              # 缩放点积，防止维度大时 softmax 饱和
+mask = np.triu(np.full((T, T), -1e9), k=1) # 因果掩码：未来位置置为极小值
+W = softmax(scores + mask)                 # 每行和为 1 的注意力权重
+out = W @ V                                # 按权重聚合 Value
+print("注意力权重：")
+print(np.round(W, 2))
+print("每行和：", np.round(W.sum(axis=1), 3))
+print("输出形状：", out.shape)</code></pre>
+<table>
+<tr><th>代码行</th><th>作用</th><th>改一下验证</th></tr>
+<tr><td><code>Q, K, V = X @ Wq ...</code></td><td>同一个输入映射到查询、键、值三种角色</td><td>把 <code>Wk</code> 换成单位矩阵，观察权重不再随内容变化</td></tr>
+<tr><td><code>/ np.sqrt(D)</code></td><td>维度越大点积方差越大，缩放避免 softmax 过于尖锐</td><td>去掉缩放并把 <code>D</code> 调大，权重接近 one-hot</td></tr>
+<tr><td><code>np.triu(..., k=1)</code></td><td>右上角（未来 token）不可见</td><td>去掉 mask，第 0 个 token 的权重会分给后文，等于偷看答案</td></tr>
+<tr><td><code>softmax</code> 行归一</td><td>权重非负且每行和为 1</td><td>看「每行和」是否全为 1</td></tr>
+<tr><td><code>out = W @ V</code></td><td>输出是历史 Value 的加权混合，形状与输入一致</td><td>把 <code>T</code> 改成 8，输出仍是 <code>(8, 8)</code>；注意力矩阵是 <code>(8, 8)</code>，即 <code>O(T²)</code></td></tr>
+</table>
+
+<h3>3.2 位置编码与多头：没有它们，Attention 只是「词袋」</h3>
+<pre><code>import numpy as np
+
+def sinusoidal(T, D):
+    pos = np.arange(T)[:, None]                 # 位置 0..T-1
+    i = np.arange(D)[None, :]                   # 维度 0..D-1
+    angle = pos / np.power(10000, (2 * (i // 2)) / D)
+    return np.where(i % 2 == 0, np.sin(angle), np.cos(angle))
+
+print(np.round(sinusoidal(4, 8), 2))
+# 现代大模型多用 RoPE：把位置「旋转」施加在 Q/K 上，天然表达相对位置；
+# 长上下文外推优化（位置插值、NTK 缩放、YaRN）改的就是这一步。</code></pre>
+<table>
+<tr><th>机制</th><th>解决什么</th><th>代价 / 备注</th></tr>
+<tr><td><strong>位置编码 / RoPE</strong></td><td>Attention 对顺序不敏感，加位置后才能区分「猫追狗」和「狗追猫」</td><td>训练长度之外的位置是外推问题；长上下文需要插值/缩放并重新评测</td></tr>
+<tr><td><strong>多头注意力</strong></td><td>把 <code>D</code> 拆成 <code>H</code> 个头各自算，再拼接做输出投影，捕获不同子空间关系</td><td>计算量与单头相近；头数多不必然更好，要看任务与显存</td></tr>
+<tr><td><strong>GQA / MQA</strong></td><td>多个 Q 头共享同一组 K/V 头，直接压缩 KV Cache</td><td>本例 32 个 Q 头、8 个 KV 头，KV 降到 MHA 的 1/4；MQA 降到 1/H，质量可能受损</td></tr>
+<tr><td><strong>FFN + 残差 + LayerNorm</strong></td><td>逐 token 非线性变换、稳定深层训练</td><td>FFN 通常占参数量的约三分之二，也是量化与并行切分的重点</td></tr>
+</table>
+
+<h3>3.3 延迟与吞吐：TTFT、TPOT 各由什么决定</h3>
+<pre><code>估算口径（数量级判断，不是精确 benchmark）：
+
+Prefill 计算量 ≈ 2 × 参数量 × prompt_tokens（FLOPs，矩阵乘主导）
+                + 注意力 O(T² × D) 项，长上下文时不可忽略
+Decode 每步读取字节 ≈ 权重字节 + KV Cache 字节
+Decode 步时下限 ≈ 读取字节 / 显存带宽
+单请求吞吐上限 ≈ 1 / 步时；并发批处理时总吞吐 ≈ batch / 步时
+
+例：8B BF16 权重 14.9 GiB，HBM 带宽约 2 TB/s
+    14.9 GiB / 2 TB/s ≈ 7.5 ms/token → 单请求理论上限约 130 tok/s
+    实测常 30~60 ms/token（KV 读取、kernel 启动、采样等开销）</code></pre>
+<table>
+<tr><th>指标</th><th>含义</th><th>主要影响因素</th></tr>
+<tr><td><strong>TTFT</strong></td><td>首 token 延迟（Time To First Token）</td><td>排队时间 + Prefill；prompt 越长、模型越大、批越满越慢</td></tr>
+<tr><td><strong>TPOT / ITL</strong></td><td>每输出 token 间隔</td><td>权重字节、KV 长度、batch 大小、显存带宽</td></tr>
+<tr><td><strong>吞吐</strong></td><td>每秒总输出 token 数</td><td>batch × 1/TPOT；受显存容量与带宽共同约束</td></tr>
+<tr><td><strong>显存占用</strong></td><td>能否装下、能开多少并发</td><td>权重 + KV × 并发 × 上下文 + 临时缓冲</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：上下文拉到 128K，压测一上并发就 OOM</h4>
+  <p><span class="stage">现象</span>单请求 128K 测试正常，上线后 8 并发就显存溢出或频繁抢占，延迟飙升。</p>
+  <p><span class="stage">原因</span>只按权重算了显存，没把 KV Cache 算进去；KV 随上下文长度与并发线性增长，128K 单序列就要 16 GiB。</p>
+  <p><span class="stage">修复</span>上线前做显存账本：权重 + KV × 并发 × 上下文 + 余量；限制 <code>max_model_len</code> 与最大并发，超长请求走队列或分段摘要；开启 prefix caching 复用公共前缀；用 GQA/量化 KV/更小模型降单 token KV 字节。</p>
+</div>
+<div class="debug">
+  <h4>现场二：模型标称 128K，塞满后反而答错</h4>
+  <p><span class="stage">现象</span>把整本手册塞进 128K 上下文，问中间某页的细节，模型答非所问或编造。</p>
+  <p><span class="stage">原因</span>长上下文存在注意力稀释与「中间遗忘」，关键信息被淹没；超出训练分布的位置还有外推退化。</p>
+  <p><span class="stage">修复</span>把长上下文当稀缺资源：先用检索裁剪到最相关的几段，关键约束前置或结尾复述，超长文档分段摘要再汇总；对长上下文任务建立评测集验证，不凭「支持 128K」的宣传直接上线。</p>
+</div>
+<div class="debug">
+  <h4>现场三：加了 GPU，单条生成速度几乎没变</h4>
+  <p><span class="stage">现象</span>从一张卡加到两张卡，单请求的每 token 延迟只降了一点，吞吐也没翻倍。</p>
+  <p><span class="stage">原因</span>Decode 阶段受显存带宽与单步读权重限制，单请求 batch=1 时算力大量闲置；不做张量并行时多卡根本不参与同一请求，只做数据并行也不会降低单条延迟。</p>
+  <p><span class="stage">修复</span>先分清目标：要吞吐就上 Continuous Batching 提高 batch（见 12 章）；要单条低延迟就做张量并行切分权重与带宽、用量化减少读取字节、用投机解码；同时缩短上下文与输出长度。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">Token / Tokenizer</span></td><td>算不清上下文长度与费用</td><td>所有计费、限长、切分场景</td><td>以为一个汉字等于一个 token；实际中英文比例不同</td></tr>
+<tr><td><span class="term">Self-Attention</span></td><td>说不清模型如何利用上下文</td><td>理解推理、长上下文、注意力优化</td><td>以为注意力权重就是「解释性」</td></tr>
+<tr><td><span class="term">因果掩码</span></td><td>训练时偷看未来，生成时行为不一致</td><td>所有自回归解码器</td><td>以为推理时才需要掩码，训练不需要</td></tr>
+<tr><td><span class="term">位置编码 / RoPE</span></td><td>模型分不清词序，长上下文外推失效</td><td>Transformer 输入层、长上下文改造</td><td>以为支持 128K 就能在 128K 上稳定工作</td></tr>
+<tr><td><span class="term">KV Cache</span></td><td>Decode 每步重算全前缀，慢到不可用；或算漏显存直接 OOM</td><td>所有自回归推理、并发容量规划</td><td>以为只和模型大小有关，忘了它随上下文与并发线性涨</td></tr>
+<tr><td><span class="term">Prefill / Decode</span></td><td>把 TTFT 与 TPOT 混为一谈，优化错方向</td><td>延迟分析、推理引擎选型与调参</td><td>以为两者都受算力限制</td></tr>
+<tr><td><span class="term">GQA / MQA</span></td><td>KV Cache 过大，并发与上下文上不去</td><td>模型选型、自建推理部署</td><td>以为 KV 头越少越好，忽略质量与效果评测</td></tr>
+<tr><td><span class="term">TTFT / TPOT</span></td><td>无法量化用户体验与容量</td><td>SLA 定义、压测与容量规划</td><td>只看平均延迟，不看 P95 与长 prompt 尾延迟</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：把推理当成可计算的资源账</h2>
+<ul>
+  <li><strong>先算显存再选卡选模型</strong>：权重 + KV × 并发 × 上下文 + 余量，不拍脑袋；80G 卡放不下 70B BF16 权重是数学问题，不是调参问题。</li>
+  <li><strong>上下文长度是成本与延迟的乘数</strong>：能 8K 解决就不用 32K；长上下文配合检索裁剪、分段摘要与评测，而不是无脑塞满。</li>
+  <li><strong>Prefill 与 Decode 分开优化</strong>：TTFT 看算力与 prompt 长度，TPOT 看带宽与 batch；吞吐问题靠批处理，单条延迟问题靠并行、量化与投机解码。</li>
+  <li><strong>量化与 GQA 是显存换质量</strong>：先验证效果再上线；KV 量化收益大，但要关注长上下文与精度敏感任务。</li>
+  <li><strong>反模式</strong>：只按权重算显存；把「支持 128K」当「128K 好用」；用加卡解决单请求 Decode 慢；不压测就定并发。</li>
+</ul>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜70B 模型显存估算</strong><p>70B 参数模型用 BF16 部署，权重占多少 GiB？一张 80GB 卡能否装下？实际部署还需要考虑什么？</p></div>
+<div class="answer"><strong>参考答案：</strong>权重 ≈ 70 × 10⁹ × 2 字节 = 140 GB（十进制）≈ 130.4 GiB。单张 80GB 卡（约 74.5 GiB 可用）装不下，至少需要 2 张做张量并行；实际还要留 KV Cache（随并发与上下文增长）、激活与临时缓冲、框架开销，所以通常用 4 张卡或限制并发/上下文，或用 INT8/INT4 量化把权重降到约 65 GiB / 32.5 GiB 后再评估效果。</div>
+<div class="exercise"><strong>题 2｜KV Cache 计算</strong><p>某模型 32 层、8 个 KV 头、头维度 128，BF16 存储。上下文 16384、并发 8 时，KV Cache 共占多少 GiB？若把 KV 量化到 INT8 呢？</p></div>
+<div class="answer"><strong>参考答案：</strong>每 token 每序列 KV = 2（K 与 V）× 32 层 × 8 头 × 128 维 × 2 字节 = 131072 字节 = 128 KiB。16384 token = 2 GiB/序列；并发 8 = 16 GiB。INT8 每元素 1 字节，KV 减半为 8 GiB。若换成 32 个 KV 头的普通 MHA，则再 ×4 = 64 GiB，这就是 GQA 的价值。</div>
+<div class="exercise"><strong>题 3｜为什么加卡不提速</strong><p>同事反馈：单条请求生成很慢，申请把 GPU 从 1 张加到 2 张，结果几乎没变快。请解释原因并给出正确的优化方向。</p></div>
+<div class="answer"><strong>参考答案：</strong>单条请求 Decode 阶段每步只算 1 个 token，是显存带宽受限（要读全部权重与 KV），算力大量闲置；不加张量并行时，第二张卡不会参与同一个请求，数据并行只提高总吞吐，不降低单条延迟。正确方向：① 要降单条延迟——张量并行切分权重与带宽、量化减少读取字节、投机解码、缩短上下文与输出长度；② 要提总吞吐——Continuous Batching 提高 batch、多副本数据并行、前缀缓存复用公共 prompt。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>Prefill 和 Decode 分别受什么限制？为什么说「Decode 吃带宽」？</li>
+  <li>KV Cache 的显存公式是什么？为什么 GQA 能显著降低它？</li>
+  <li>因果掩码和位置编码各自解决什么问题？去掉会怎样？</li>
+  <li>70B BF16 模型为什么一张 80GB 卡装不下？要几张、还要留什么余量？</li>
+  <li>上下文从 8K 到 128K，显存、计算量和延迟分别怎么变？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>搞清推理的账本后，进入工程优化：<a href="./12-vLLM与SGLang推理部署.html">12 vLLM 与 SGLang 推理部署</a> 看 PagedAttention、Continuous Batching 与容量规划；<a href="./13-大模型微调与对齐.html">13 大模型微调与对齐</a> 看什么时候该改模型本身；<a href="./14-Context-Engineering上下文工程.html">14 Context Engineering 与上下文工程</a> 把「上下文也是资源」落到应用层。也可回 <a href="./00-智能体架构师技能地图.html">技能地图</a>。</p>
+
+<footer>智能体架构师学习手册 · 11/20 · Transformer 原理与推理机制</footer>
+</div>
+</body>
+</html>

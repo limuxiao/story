@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>实战项目总览｜大模型架构师主线落地项目</title>
+<link rel="stylesheet" href="../智能体架构师/manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">LLM ARCHITECT · PROJECTS</span>
+  <h1>实战项目总览</h1>
+  <p class="lead">这套手册是大模型架构师的主教程，<strong>4 个实战项目</strong>是把手册落成作品集的载体：企业知识库 RAG 平台、智能体中台管理平台、多 Agent 工单审批平台、私有化推理与微调对齐平台。每个项目都配「项目手册 + 可运行脚手架 + 单元测试」，覆盖图片清单里的 1 个 RAG、2 个 Agent、推理部署与微调对齐，以及平台治理与交付验收。</p>
+  <div class="pills">
+    <span class="pill pi">4 个项目</span>
+    <span class="pill pg">每项：项目手册 + 脚手架 + 单元测试</span>
+    <span class="pill pa">覆盖 20 本智能体 / 大模型专项手册</span>
+    <span class="pill pi">验收导向：可运行 · 可评测 · 可治理</span>
+  </div>
+  <nav>
+    <a href="#relation">项目关系</a>
+    <a href="#projects">四个项目</a>
+    <a href="#order">建议顺序</a>
+    <a href="#base">共享底座</a>
+    <a href="#map">手册对应</a>
+  </nav>
+</header>
+
+<h2 id="relation">一、四个项目怎么拼成一套作品集</h2>
+<div class="scene">
+  <h4>不是四个玩具，而是一条完整的「模型 → 知识 → 智能体 → 平台」链路</h4>
+  <p>单独一个 Demo 证明不了架构能力。四个项目共享同一套底座（模型网关、评测、租户与审计、沙箱、成本归因），互相复用：RAG 平台给 Agent 提供知识检索与引用；工单审批 Agent 是「可恢复、可人工确认」的标杆 Agent；智能体中台负责把 Skill、MCP、Agent 配置安全地发布和管理；推理与微调平台提供私有化模型、路由降级与微调对齐门禁。做完后，你的项目经历能对上「2 个 Agent + 1 个 RAG + 微调对齐 + 平台治理」。</p>
+</div>
+<div class="model">
+  <p><strong>共享底座（每个项目都会用到）：</strong>模型网关（04 / 12）、评测与门禁（06）、租户与审计（07 / 15）、上下文预算（14）、成本归因（20）、SDD 与 CI（18）。</p>
+  <pre>项目关系与数据流
+
+                     ┌──────────────────────────────┐
+                     │ 04 私有化推理与微调对齐平台   │
+                     │ vLLM/SGLang · 网关路由 · LoRA  │
+                     │ 评测门禁 · 灰度回滚 · 成本归因 │
+                     └───────────────┬──────────────┘
+                                     │ 模型 API / 微调候选 / 评测基线
+        ┌────────────────────────────┼────────────────────────────┐
+        ▼                            ▼                            ▼
+┌────────────────┐        ┌──────────────────┐        ┌────────────────────┐
+│ 01 企业知识库   │───────▶│ 02 智能体中台     │◀───────│ 03 多 Agent 工单    │
+│ RAG 平台        │ 知识检索│ Skill/MCP 上传    │ 发布   │ 审批平台            │
+│ 入库·混合检索·  │ 与引用  │ Agent 配置·版本   │ Agent  │ LangGraph·Checkpointer│
+│ 改写重排·引用   │        │ 审批·沙箱·审计    │ 配置   │ 人工审批·幂等执行    │
+└────────────────┘        └──────────────────┘        └────────────────────┘
+        ▲                            ▲                            ▲
+        └────────── 共享底座：模型网关 / 评测门禁 / 租户与审计 / 成本归因 ──────────┘
+</pre>
+</div>
+
+<h2 id="projects">二、四个实战项目</h2>
+<ul class="toc-list">
+  <li><a class="toc-item" href="./01-企业知识库RAG平台.html"><span class="idx">01</span><span><span class="ttl">企业知识库 RAG 平台<span class="badge-new">项目手册</span></span><span class="desc">多租户文档入库、结构化切分、向量+BM25 多路召回、问题改写、RRF 融合、重排、带引用回答、分阶段评测。脚手架：<code>project/rag-platform/</code>（5 个单元测试通过）。对应手册：05、19、14、06、07、15。</span></span></a></li>
+  <li><a class="toc-item" href="./02-智能体中台管理平台.html"><span class="idx">02</span><span><span class="ttl">智能体中台管理平台<span class="badge-new">项目手册</span></span><span class="desc">用户上传 MCP 服务与 Skill 包、按需组装并定制 Agent、版本发布与回滚、租户隔离、运行时权限与审计。脚手架：<code>project/agent-hub/</code>（5 个单元测试通过）。对应手册：17、15、08、09、07、16、20。</span></span></a></li>
+  <li><a class="toc-item" href="./03-多Agent工单审批平台.html"><span class="idx">03</span><span><span class="ttl">多 Agent 工单审批平台<span class="badge-new">项目手册</span></span><span class="desc">状态图编排、SQLite/Postgres 检查点、interrupt 人工审批、重启恢复、工具权限与幂等、并发与审计、评测闭环。脚手架：<code>project/ticket-approval/</code>（6 个单元测试通过）。对应手册：01、02、03、15、07、16、06。</span></span></a></li>
+  <li><a class="toc-item" href="./04-私有化推理与微调平台.html"><span class="idx">04</span><span><span class="ttl">私有化推理与微调对齐平台<span class="badge-new">项目手册</span></span><span class="desc">vLLM / SGLang 部署、显存与容量测算、模型网关路由与熔断降级、LoRA SFT 与 DPO 偏好对齐、基座对比评测门禁、灰度回滚与成本归因。脚手架：<code>project/llm-ops/</code>（6 个单元测试通过）。对应手册：11、12、13、04、06、07、20。</span></span></a></li>
+</ul>
+
+<h2 id="order">三、建议项目顺序与运行入口</h2>
+<div class="grid2">
+  <div class="mini"><h4>先 01 RAG，再 03 审批</h4><p>01 练「知识 + 检索 + 引用 + 评测」，是所有 Agent 的知识底座；03 练「图编排 + 断点恢复 + 人工审批 + 幂等」，是从 Demo 到生产 Agent 的门槛。</p></div>
+  <div class="mini"><h4>然后 02 中台，最后 04 底座</h4><p>02 把 Skill/MCP/Agent 配置变成可发布、可回滚的平台能力；04 覆盖推理部署与微调对齐，节奏取决于你主攻「应用/平台」还是「推理/微调」岗位，后者可把 04 提前到 01 之后。</p></div>
+  <div class="mini"><h4>每个项目的固定流程</h4><p>读项目手册第 3 章 → 跑脚手架 demo 与单元测试 → 按「从脚手架到生产」扩展成真实服务 → 补齐评测集与压测 → 用 20 章 DoD 验收 → 写进作品集（架构图 + ADR + 评测数字 + 故障复盘）。</p></div>
+  <div class="mini"><h4>脚手架统一运行方式</h4><p>进入对应目录执行 <code>python3 demo.py</code>，再执行 <code>python3 -m unittest -v</code> 跑测试；核心代码仅用标准库，生产依赖与扩展点见各目录 <code>README.md</code> 与 <code>requirements.txt</code>。</p></div>
+</div>
+<div class="note ok"><strong>快速验证四个脚手架</strong><br />
+<code>cd 实战/project/rag-platform &amp;&amp; python3 demo.py &amp;&amp; python3 -m unittest -v test_rag_core.py</code><br />
+<code>cd 实战/project/agent-hub &amp;&amp; python3 demo.py &amp;&amp; python3 -m unittest -v test_hub_core.py</code><br />
+<code>cd 实战/project/ticket-approval &amp;&amp; python3 demo.py &amp;&amp; python3 -m unittest -v test_workflow.py</code><br />
+<code>cd 实战/project/llm-ops &amp;&amp; python3 demo.py &amp;&amp; python3 -m unittest -v test_ops_core.py</code>
+</div>
+
+<h2 id="base">四、共享底座：每个项目都应直接复用</h2>
+<table>
+<tr><th>底座能力</th><th>做什么</th><th>对应手册</th><th>判断做没做对</th></tr>
+<tr><td>模型网关</td><td>统一模型接口、超时重试、路由降级、结构化输出、租户配额</td><td>04、12</td><td>主模型故障时请求能自动降级且不放大故障</td></tr>
+<tr><td>评测与门禁</td><td>固定评测集、分阶段指标、CI 回归、灰度与回滚</td><td>06、20</td><td>每次改动都有基线对比，指标下降不发版</td></tr>
+<tr><td>租户与安全</td><td>认证上下文注入租户、行级过滤、工具权限、沙箱、审计与脱敏</td><td>07、15</td><td>越权/跨租户用例全部拦截，日志可追溯</td></tr>
+<tr><td>上下文与记忆</td><td>Token 预算、摘要压缩、关键事实外置、子代理隔离</td><td>14、16</td><td>上下文不超窗，关键事实不因截断丢失</td></tr>
+<tr><td>成本与治理</td><td>按请求/租户/功能归因、月度预算告警、ADR 与 DoD</td><td>20、07</td><td>能回答钱花在哪、超预算怎么处理</td></tr>
+<tr><td>工程流程</td><td>Spec → 测试 → 小步实现 → 人工评审 → CI 门禁</td><td>18、03</td><td>AI 生成代码同样过测试与评审</td></tr>
+</table>
+
+<h2 id="map">五、项目与手册对应关系</h2>
+<table class="compact">
+<tr><th>项目</th><th>核心手册</th><th>交付物</th></tr>
+<tr><td><a href="./01-企业知识库RAG平台.html">01 企业知识库 RAG 平台</a></td><td>05 切分与混合检索 · 19 改写与多路召回 · 14 上下文 · 06 评测 · 07/15 权限隔离</td><td>服务 + 入库流水线 + 评测报告 + 引用校验 + 租户隔离用例</td></tr>
+<tr><td><a href="./02-智能体中台管理平台.html">02 智能体中台管理平台</a></td><td>17 Skills/框架 · 15 Harness/Sandbox · 08 MCP · 09 平台 · 07 审计 · 16 并发 · 20 治理</td><td>Skill/MCP 上传与校验 + Agent 版本发布/回滚 + 运行时解析 + 审计</td></tr>
+<tr><td><a href="./03-多Agent工单审批平台.html">03 多 Agent 工单审批平台</a></td><td>01/02 LangGraph · 03 FastAPI · 15 权限 · 07 审计 · 16 并发 · 06 评测</td><td>状态图 + 检查点恢复 + 人工审批 + 幂等工具 + 审计与评测</td></tr>
+<tr><td><a href="./04-私有化推理与微调平台.html">04 私有化推理与微调对齐平台</a></td><td>11 Transformer/显存 · 12 vLLM/SGLang · 13 微调对齐 · 04 网关 · 06 评测 · 20 治理</td><td>部署配置 + 容量/成本报告 + 网关降级 + 微调评测门禁</td></tr>
+</table>
+<div class="note"><strong>回到主线：</strong><a href="../智能体架构师/00-智能体架构师技能地图.html">大模型 / 智能体架构师技能地图</a>（技能点对照与学习路线） · <a href="../00-全栈学习总导航.html">全栈学习总导航</a>。每个项目手册结尾都有对应的自检与下一步，建议边做项目边回查手册。</div>
+
+<footer>实战项目总览 · 大模型架构师主线 · 4 个项目</footer>
+</div>
+</body>
+</html>

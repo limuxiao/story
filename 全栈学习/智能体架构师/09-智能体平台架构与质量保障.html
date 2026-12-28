@@ -117,6 +117,25 @@ def test_graph_always_terminates(review_always_fail):
                    ──▶ 5. 灰度发布 + 观察窗口(错误率/成本/效果指标) → 放量或回滚</code></pre>
 <p>AI 辅助编程提高了产出速度，也放大了「看似合理但缺非功能约束」的风险：忘幂等、信模型传参、无超时、无测试。把架构约束固化进模板与 CI 门禁，让「不合规的代码过不了」，比反复口头提醒有效得多。</p>
 
+<h3>3.4 中台化：Skill 上传、MCP 注册与 Agent 版本发布（对应实战项目 02）</h3>
+<p>平台不只是「跑 Agent 的底座」，还要让业务方能<strong>上传 Skill、注册 MCP 服务、定制并发布 Agent</strong>。这三类写操作都是不可信输入，平台必须提供四类保证：入口安全校验、同租户引用校验、限额封顶、不可变版本与回滚。</p>
+<table>
+  <tr><th>平台对象</th><th>入口校验（拒绝什么）</th><th>数据模型与约束</th><th>运行时解析</th></tr>
+  <tr><td>Skill 技能包</td><td>清单 name/description 不含触发条件；zip 路径穿越、绝对路径、符号链接、非法后缀、超量/超大、缺少 <code>SKILL.md</code></td><td>键 <code>(tenant, name)</code>；状态 <code>uploaded → ready</code>；保存文件清单与 sha256</td><td>只返回 <code>name + sha256</code>，按指纹锁定技能包内容</td></tr>
+  <tr><td>MCP 服务</td><td>transport 非 http/sse/stdio；非 HTTPS；访问 <code>localhost</code> / 云元数据主机名 / 内网 / 回环 / 链路本地地址；stdio 命令不在白名单（<code>python3 / uvx / npx</code>）或参数含 shell 元字符</td><td>键 <code>(tenant, name)</code>；记录负责人、健康状态、transport 与端点</td><td>只暴露 <code>transport / url / command / args</code></td></tr>
+  <tr><td>Agent 配置</td><td>缺少 name/model/system_prompt；引用不存在或未就绪的技能/MCP；<code>limits</code> 非法</td><td><code>agents[(tenant, id)]</code> 保存 <code>versions[]</code> 与 <code>current</code> 指针，版本只追加</td><td><code>resolve_runtime</code> 按 <code>current</code> 取快照；<code>rollback</code> 只移动指针并审计</td></tr>
+</table>
+<pre><code># 限额封顶：用户可调，但不能突破平台上限（防死循环烧预算）
+limits["max_steps"] = min(int(limits.get("max_steps", 8)), self.platform_max_steps)
+limits["max_tokens"] = min(int(limits.get("max_tokens", 4000)), self.platform_max_tokens)
+
+# 每次发布追加不可变快照，rollback 只改 current 指针
+record = self.agents.setdefault((tenant, agent_id), {"versions": [], "current": None})
+version = len(record["versions"]) + 1
+record["versions"].append(snapshot); record["current"] = version</code></pre>
+<p>三个容易被忽略的点：第一，<strong>域名不是 IP 不等于安全</strong>，生产还必须做 DNS 解析后的二次校验（防重绑定）并通过统一出网代理访问；第二，<strong>租户是主键的一部分</strong>，t2 读取 t1 的 Agent 应返回无权限，t2 的 Agent 引用 t1 的 Skill 应在发布时失败；第三，<strong>发布 ≠ 上线</strong>，生产还要在发布前加审核、灰度百分比、版本 diff 与一键回滚演练。所有写操作与运行时解析都落审计事件（who / when / tenant / action / target），与 <a href="./07-智能体安全审计与成本控制.html">07 安全审计</a> 的审计体系打通。</p>
+<div class="note ok"><strong>动手验证：</strong>完整的 <code>AgentHub</code> 实现、demo 与 5 个单元测试（清单校验、zip 穿越/符号链接/坏后缀、MCP 内网与危险命令、版本回滚与 limits 封顶、跨租户隔离）见 <a href="../实战/02-智能体中台管理平台.html">项目 02 智能体中台管理平台</a> 与 <code>实战/project/agent-hub/</code>；MCP 协议与工具服务治理解读见 <a href="./08-MCP与工具服务集成.html">08 MCP 与工具服务集成</a>，沙箱与权限裁决见 <a href="./15-Harness工程与Sandbox沙箱.html">15 Harness 与 Sandbox</a>。</div>
+
 <h2 id="debug">四、三个失败现场</h2>
 <div class="debug">
   <h4>现场一：为平台而平台，半年没产出业务价值</h4>
@@ -176,7 +195,7 @@ def test_graph_always_terminates(review_always_fail):
 <h2 id="next">九、下一步</h2>
 <p>智能体架构师 9 本工程化专项至此闭环，与 Agent W1–W8 一起构成完整能力体系。建议在真实项目里走一遍「LangGraph 图 → FastAPI 服务 → RAG → 评测 → 安全成本 → CI/CD 上线」的完整循环，并结合 <code>../后端架构师/25-架构师软技能与技术领导力.html</code> 写 ADR、做评审与复盘。也可回 <a href="./00-智能体架构师技能地图.html">技能地图</a> 或 <a href="../00-全栈学习总导航.html">总导航</a>。</p>
 
-<footer>智能体架构师学习手册 · 09/09 · 智能体平台架构与质量保障</footer>
+<footer>智能体架构师学习手册 · 09/20 · 智能体平台架构与质量保障</footer>
 </div>
 </body>
 </html>

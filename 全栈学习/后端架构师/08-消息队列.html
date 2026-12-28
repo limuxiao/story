@@ -72,193 +72,346 @@ Kafka：分区日志（消息按保留期删除，可回放，适合「事件流
 <tr><td>headers</td><td>按消息头键值匹配</td><td>少用，规则复杂且性能不如 topic</td></tr>
 </table>
 
-<h2 id="walk">三、从零跑通</h2>
-<p>链路：订单服务在同一事务里写订单 + outbox → 定时中继带 confirm 发布到 RabbitMQ → 发券消费者手动 ack、幂等处理、失败退避后进死信 → DLQ 落库告警；再用 Kafka 发布同一事件，按 userId 分区消费。省略 import。</p>
+<h2 id="walk">三、从零跑通：先跑最小例子，一次只加一个概念</h2>
+<div class="note ok"><strong>先读这一段，别被后面的生产代码吓退。</strong>上一版这一节一上来就是 Spring 配置 + 手动 ack + 死信队列 + Outbox + Kafka 分区，那是「上线最终形态」，不是学习顺序。这次改成 <strong>9 个小步骤</strong>：每一步只增加一个新概念，代码控制在 10~20 行，先看到现象，再理解为什么。示例用 Python 写，是因为十几行就能把消息队列的行为看清，不用先搭一个 Spring 工程；熟悉 Java 的同学请在第 8 步看与 Spring Boot 的对照。第一遍请跳过所有「生产」字样，只跟着敲第 0~5 步。</div>
+<pre>本节路线（每步都先跑通，再进入下一步）
 
-<h3>第 1 步：本机拉起 RabbitMQ 与 Kafka</h3>
-<pre><code># RabbitMQ：5672 是 AMQP 端口，15672 是管理台（默认 guest/guest）
-docker run -d --name rabbitmq -p 5672:5672 -p 15672:15672 rabbitmq:3.13-management
+  第 0 步  起服务：Docker 启动 RabbitMQ 与 Kafka
+  第 1 步  RabbitMQ 最小闭环：生产者 → 队列 → 消费者（管理台 + 10 行 Python）
+  第 2 步  消息不丢：队列持久化 + 消息持久化 + 发布确认 + 手动 ack
+  第 3 步  失败消息去哪：basic_nack + 死信队列（DLQ）
+  第 4 步  一份消息多个下游：Exchange + Binding + routing key
+  第 5 步  Kafka 最小闭环：建 topic → 生产 → 消费 → 换组重读 → 看 LAG
+  第 6 步  两张表总结：RabbitMQ 与 Kafka 到底差在哪
+  第 7 步  从教学脚本到生产：还差哪些问题（第一遍可跳过）
+  第 8 步  与 Spring Boot / Spring Kafka 的写法对照（第一遍可跳过）</pre>
 
-# Kafka 3.8（KRaft，单节点，无 ZooKeeper）；生产至少 3 broker、RF=3
-docker run -d --name kafka -p 9092:9092 apache/kafka:3.8.0 \
+<h3>第 0 步：把两个服务拉起来</h3>
+<p>准备：本机有 Docker，Python 3.9+。先建一个练习目录并安装 RabbitMQ 的 Python 客户端（Kafka 这一节先用官方命令行，不装额外包）：</p>
+<pre><code>mkdir mq-lab &amp;&amp; cd mq-lab
+python3 -m venv .venv &amp;&amp; source .venv/bin/activate
+pip install pika</code></pre>
+<p>启动 RabbitMQ（5672 是程序连接端口，15672 是网页管理台）：</p>
+<pre><code>docker run -d --name rabbitmq -p 5672:5672 -p 15672:15672 rabbitmq:3.13-management</code></pre>
+<p>启动 Kafka（单节点 KRaft 模式，仅用于本机练习；生产至少 3 个 broker）：</p>
+<pre><code>docker run -d --name kafka -p 9092:9092 apache/kafka:3.8.0 \
   -e KAFKA_NODE_ID=1 -e KAFKA_PROCESS_ROLES=broker,controller \
   -e KAFKA_LISTENERS=PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093 \
   -e KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://localhost:9092 \
   -e KAFKA_CONTROLLER_QUORUM_VOTERS=1@localhost:9093 \
   -e KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER \
   -e KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT \
-  -e KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1 apache/kafka:3.8.0
+  -e KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1 apache/kafka:3.8.0</code></pre>
+<p>确认两个容器都起来了：</p>
+<pre><code>docker ps --format "table {{.Names}}\t{{.Status}}"</code></pre>
+<p>看到 <code>rabbitmq</code> 和 <code>kafka</code> 都是 Up 即可。RabbitMQ 管理台地址 <code>http://localhost:15672</code>，账号密码都是 <code>guest</code>。如果 Kafka 容器反复重启，多半是内存不够，可以删掉容器后加 <code>-e KAFKA_HEAP_OPTS="-Xmx512M -Xms512M"</code> 再启动。</p>
 
-# 建 topic：12 分区、3 副本；再用 describe 确认 ISR 与 leader
-docker exec kafka kafka-topics.sh --bootstrap-server localhost:9092 --create \
-  --topic order-events --partitions 12 --replication-factor 1
-docker exec kafka kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic order-events</code></pre>
-
-<h3>第 2 步：RabbitMQ 拓扑、发布确认、手动 ack 与死信队列</h3>
-<pre><code># application.yml 关键项（RabbitMQ）
-spring:
-  rabbitmq:
-    host: localhost
-    username: guest
-    password: guest
-    publisher-confirm-type: correlated   # 异步 confirm：broker 落盘后回调 ack/nack
-    publisher-returns: true              # 路由不到队列时退回给生产者
-    template:
-      mandatory: true
-
-@Configuration
-public class RabbitConfig {
-    public static final String EXCHANGE = "order.event";
-    public static final String QUEUE = "coupon.order.created";
-    public static final String DLX = "dlx.order";
-    public static final String DLQ = "dlq.coupon.order.created";
-
-    @Bean TopicExchange orderExchange() { return ExchangeBuilder.topicExchange(EXCHANGE).durable(true).build(); }
-    @Bean DirectExchange dlxExchange() { return ExchangeBuilder.directExchange(DLX).durable(true).build(); }
-    @Bean Queue couponQueue() {
-        return QueueBuilder.durable(QUEUE)                    // 队列持久化
-            .deadLetterExchange(DLX)                          // 被拒绝且不回队列的消息进死信交换机
-            .deadLetterRoutingKey("coupon.failed").build();
-    }
-    @Bean Queue couponDlq() { return QueueBuilder.durable(DLQ).build(); }
-    @Bean Binding couponBinding() { return BindingBuilder.bind(couponQueue()).to(orderExchange()).with("order.created"); }
-    @Bean Binding dlqBinding() { return BindingBuilder.bind(couponDlq()).to(dlxExchange()).with("coupon.failed"); }
-
-    @Bean SimpleRabbitListenerContainerFactory manualAckFactory(ConnectionFactory cf) {
-        var f = new SimpleRabbitListenerContainerFactory();
-        f.setConnectionFactory(cf);
-        f.setAcknowledgeMode(AcknowledgeMode.MANUAL);   // 由业务代码决定何时 ack
-        f.setPrefetchCount(20);                         // 每个消费者最多 20 条未确认
-        f.setConcurrentConsumers(4);
-        f.setMaxConcurrentConsumers(8);
-        return f;
-    }
-}
-
-// 下单：订单 + outbox 在同一个本地事务里，避免「库写了消息没发」
-@Service
-public class OrderService {
-    @Transactional
-    public void create(Order order) {
-        orderMapper.insert(order);
-        outboxMapper.insert("order.created", order.getOrderNo(), toJson(order)); // status=0 待发送
-    }
-}
-
-// 中继：定时扫 outbox，带 confirm 发送；收到 ack 才标记已发送
-@Component
-public class OutboxRelay {
-    @Scheduled(fixedDelay = 1000)
-    public void publishPending() {
-        for (Outbox msg : outboxMapper.lockPending(100)) {  // SELECT ... WHERE status=0 LIMIT 100 FOR UPDATE SKIP LOCKED
-            CorrelationData cd = new CorrelationData(String.valueOf(msg.getId()));
-            try {
-                rabbit.convertAndSend(RabbitConfig.EXCHANGE, msg.getType(), msg.getPayload(), m -&gt; {
-                    m.getMessageProperties().setDeliveryMode(MessageDeliveryMode.PERSISTENT); // 消息持久化
-                    m.getMessageProperties().setMessageId(String.valueOf(msg.getId()));      // 消费端幂等键
-                    return m;
-                }, cd);
-                if (cd.getFuture().get(3, TimeUnit.SECONDS).isAck()) outboxMapper.markSent(msg.getId());
-                // nack 或超时：保持 status=0，下轮重发；消费端靠 messageId 幂等
-            } catch (Exception e) { log.warn("publish retry later, outboxId={}", msg.getId(), e); }
-        }
-    }
-}
-
-// 消费：手动 ack + 幂等 + 本地退避 + 死信
-@Component
-public class CouponConsumer {
-    @RabbitListener(queues = RabbitConfig.QUEUE, containerFactory = "manualAckFactory")
-    public void onMessage(Message message, Channel channel) throws IOException {
-        long tag = message.getMessageProperties().getDeliveryTag();
-        String msgId = message.getMessageProperties().getMessageId();
-        String body = new String(message.getBody(), StandardCharsets.UTF_8);
-        int[] backoffMs = {1000, 3000, 9000};
-        for (int i = 0; ; i++) {
-            try {
-                couponService.issueOnce(msgId, body);   // 发券表唯一索引 (source_msg_id) 保证重复执行不重复发
-                channel.basicAck(tag, false);            // 业务提交后再 ack
-                return;
-            } catch (Exception e) {
-                if (i == backoffMs.length) {             // 重试耗尽：拒绝且不进回队列 -&gt; DLX -&gt; DLQ
-                    channel.basicNack(tag, false, false);
-                    return;
-                }
-                Thread.sleep(backoffMs[i]);
-            }
-        }
-    }
-}
-
-@RabbitListener(queues = RabbitConfig.DLQ)
-public void onDead(Message message) {
-    deadMessageMapper.save(message.getMessageProperties().getMessageId(), message.getBody());
-    alert.fire("dead message: " + message.getMessageProperties().getMessageId()); // 不自动重放，人工修数据后重放
-}</code></pre>
-
-<h3>第 3 步：Kafka 生产者与按分区消费</h3>
-<pre><code># application.yml（Kafka）
-spring:
-  kafka:
-    bootstrap-servers: localhost:9092
-    producer:
-      acks: all                               # leader 等 ISR 全部落盘才算成功
-      key-serializer: org.apache.kafka.common.serialization.StringSerializer
-      value-serializer: org.apache.kafka.common.serialization.StringSerializer
-      properties:
-        enable.idempotence: true              # 重试不会产生 broker 端重复，且保持分区内顺序
-    consumer:
-      group-id: coupon-svc
-      enable-auto-commit: false               # 由业务成功后手动提交 offset
-      auto-offset-reset: earliest
-      max-poll-records: 200                   # 一批最多 200 条，避免单次处理太久触发 rebalance
-      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-    listener:
-      ack-mode: manual_immediate
-
-@Service
-public class OrderEventProducer {
-    private final KafkaTemplate&lt;String, String&gt; kafka;
-    public OrderEventProducer(KafkaTemplate&lt;String, String&gt; kafka) { this.kafka = kafka; }
-
-    public void publish(Order order) {
-        // key=userId：同一用户的订单事件固定落在同一分区，保证按用户局部有序
-        kafka.send("order-events", String.valueOf(order.getUserId()), toJson(order))
-             .whenComplete((r, ex) -&gt; {
-                 if (ex != null) log.warn("send failed, outbox will retry, orderNo={}", order.getOrderNo(), ex);
-                 else log.info("sent partition={} offset={}", r.getRecordMetadata().partition(), r.getRecordMetadata().offset());
-             });
-    }
-}
-
-@Component
-public class OrderEventConsumer {
-    @KafkaListener(topics = "order-events", concurrency = "3")   // 3 个线程，对应最多 3 个分区并行
-    public void onMessage(ConsumerRecord&lt;String, String&gt; record, Acknowledgment ack) {
-        String msgId = record.topic() + "-" + record.partition() + "-" + record.offset();
-        couponService.issueOnce(msgId, record.value());   // 唯一索引兜底幂等
-        ack.acknowledge();                                 // 业务成功后提交 offset；崩溃重投由幂等吸收
-    }
-}</code></pre>
-
-<h3>逐块拆解：为什么这么写，不这么写会怎样</h3>
+<h3>第 1 步：RabbitMQ 最小闭环（先不写代码也行）</h3>
+<p>先记住三个角色，本节后面的所有代码都只是这三个角色在做动作：</p>
 <table>
-<tr><th>代码/命令</th><th>为什么这么写</th><th>不这么写会怎样</th></tr>
-<tr><td><code>durable(true)</code> 的 Exchange 与 Queue</td><td>Broker 重启后拓扑还在，消息仍有地方投递</td><td>重启后 exchange/queue 消失，生产者消息路由不到被丢弃或退回</td></tr>
-<tr><td><code>MessageDeliveryMode.PERSISTENT</code></td><td>消息写盘，配合持久化队列扛 Broker 重启</td><td>队列在、消息没了：内存中的非持久化消息随进程消失</td></tr>
-<tr><td><code>publisher-confirm-type: correlated</code> + <code>isAck()</code></td><td>拿到 Broker 落盘确认后才标记 outbox 已发</td><td>fire-and-forget：Broker 磁盘满、无路由、网络断都不知道，消息静默丢失</td></tr>
-<tr><td>本地事务写订单 + outbox，中继再发</td><td>DB 与 MQ 没有共同事务，用 outbox 把「写库」和「待发」变成原子的</td><td>先写库再发 MQ：进程在两步之间崩溃，订单存在但下游永远收不到事件</td></tr>
-<tr><td><code>SKIP LOCKED</code> 取待发消息</td><td>多个中继实例并行扫表而不互相锁等</td><td>普通 FOR UPDATE 让中继串行化，或重复发送同一批</td></tr>
-<tr><td><code>AcknowledgeMode.MANUAL</code> 且业务后再 ack</td><td>至少一次：消费者崩溃时消息还在队列，会重投</td><td>AUTO ack 在投递时就确认，处理中崩溃或抛异常即永久丢失</td></tr>
-<tr><td><code>setPrefetchCount(20)</code></td><td>限制单个消费者手里的未确认消息，避免囤积和内存膨胀</td><td>不设上限：一个慢消费者抢走几千条，其他消费者空闲，整体吞吐下降</td></tr>
-<tr><td>本地退避 1s/3s/9s 后 <code>basicNack(tag, false, false)</code></td><td>给下游恢复时间，耗尽后送 DLQ 隔离，不阻塞正常消息</td><td>失败立即 <code>requeue=true</code> 会死循环占满 CPU，一条坏消息堵死整个队列</td></tr>
-<tr><td><code>deadLetterExchange</code> + DLQ 消费者</td><td>保留毒消息现场，落库告警，人工修复后可重放</td><td>消息被丢弃无从排查，或永远重试拖垮消费端</td></tr>
-<tr><td><code>enable-auto-commit: false</code> + <code>ack.acknowledge()</code></td><td>offset 在业务成功后提交，崩溃只会重投不会丢</td><td>自动提交按时间提交 offset：还没处理完就提交了，崩溃即丢消息</td></tr>
-<tr><td>Kafka <code>key=userId</code></td><td>同 key 进同一分区，实现按用户局部有序</td><td>无 key 轮询写各分区，同一用户的事件乱序到达</td></tr>
-<tr><td><code>acks=all</code> + <code>enable.idempotence=true</code></td><td>ISR 全部落盘才算成功；重试不产生 broker 端重复且保序</td><td>acks=1 时 leader 落盘即返回，leader 随后宕机且未同步，消息丢失</td></tr>
-<tr><td><code>concurrency=3</code> + <code>max-poll-records=200</code></td><td>并行度不超过分区数；批量适中，避免超 <code>max.poll.interval.ms</code> 被踢出组</td><td>concurrency 大于分区数只是空转；一次拉太多且处理慢，反复 rebalance</td></tr>
+<tr><th>角色</th><th>做什么</th><th>生活比喻</th></tr>
+<tr><td>生产者 Producer</td><td>把消息发到队列</td><td>寄信人</td></tr>
+<tr><td>队列 Queue</td><td>先把消息存住，等消费者来取</td><td>信箱</td></tr>
+<tr><td>消费者 Consumer</td><td>从队列取出消息并处理</td><td>开信箱取信的人</td></tr>
 </table>
+<p><strong>1.1 不写代码，先在管理台点一遍。</strong>打开 <code>http://localhost:15672</code> 登录后：</p>
+<ol>
+  <li>点顶部 <strong>Queues</strong> 标签 → 下方 <strong>Add a new queue</strong>：Name 填 <code>hello</code>，其他默认，点 <strong>Add queue</strong>。</li>
+  <li>在列表里点 <code>hello</code> 进入队列详情 → 展开 <strong>Publish message</strong>：Payload 填 <code>hello mq</code>，点 <strong>Publish message</strong>。此时队列的 Ready 变成 1。</li>
+  <li>展开 <strong>Get messages</strong>：Messages 填 1，Ack Mode 保持默认，点 <strong>Get Message(s)</strong>。你会看到消息内容，同时 Ready 变回 0——消息被「取走」了。</li>
+</ol>
+<p>你已经完成了「生产者发消息 → 队列暂存 → 消费者取消息」。只是刚才生产者和消费者都是管理台扮演的。下面用代码重做一遍。</p>
+
+<p><strong>1.2 生产者 <code>producer.py</code>：</strong></p>
+<pre><code>import pika
+
+# ① 连上本机 RabbitMQ（服务默认在 localhost:5672，账号 guest/guest）
+conn = pika.BlockingConnection(pika.ConnectionParameters("localhost"))
+ch = conn.channel()                      # ② 打开一个频道，几乎所有操作都在频道上做
+
+ch.queue_declare(queue="hello")          # ③ 声明队列：不存在就创建，已存在就用现成的
+
+# ④ 发消息：exchange="" 表示默认交换机，消息直接进入 routing_key 指定的队列
+ch.basic_publish(exchange="", routing_key="hello", body="hello mq")
+print("[x] 已发送: hello mq")
+conn.close()                             # ⑤ 关连接</code></pre>
+
+<p><strong>1.3 消费者 <code>consumer.py</code>：</strong></p>
+<pre><code>import pika
+
+conn = pika.BlockingConnection(pika.ConnectionParameters("localhost"))
+ch = conn.channel()
+ch.queue_declare(queue="hello")          # 消费者也要确保队列存在
+
+def on_message(ch, method, properties, body):
+    # 收到一条消息就调用一次这个函数；body 是字节串，要 decode 成文字
+    print("[x] 收到:", body.decode())
+
+ch.basic_consume(queue="hello", on_message_callback=on_message, auto_ack=True)
+print("等待消息，按 Ctrl+C 退出")
+ch.start_consuming()                     # 阻塞在这里，一直等新消息</code></pre>
+<p><strong>运行方式：</strong>开两个终端（都进入 <code>mq-lab</code> 并激活 venv）。终端 A 运行 <code>python3 consumer.py</code>，看到「等待消息」；终端 B 运行 <code>python3 producer.py</code>。终端 A 立刻打印 <code>[x] 收到: hello mq</code>，终端 B 打印已发送。</p>
+<div class="note">
+<p><strong>改一改，理解三个现象：</strong></p>
+<ol>
+  <li><strong>先发后收：</strong>Ctrl+C 停掉消费者，运行两次 <code>python3 producer.py</code>，再打开管理台看 <code>hello</code> 队列，Ready 是 2——队列真的在帮我们暂存消息。重新运行 <code>consumer.py</code>，两条消息立刻被打印出来。</li>
+  <li><strong>多个消费者抢同一队列：</strong>开两个终端都运行 <code>consumer.py</code>，再运行 4 次生产者。你会看到消息被两个消费者轮流拿到（大致一人两条）——同一个队列里的每条消息只会交给一个消费者，这叫「竞争消费」，用来分摊压力。</li>
+  <li><strong>队列名就是地址：</strong>把 <code>consumer.py</code> 里的队列名改成 <code>hello2</code> 再运行，它收不到 <code>hello</code> 的消息。在默认交换机下，<code>routing_key</code> 写什么队列名，消息就进哪个队列。</li>
+</ol>
+</div>
+<p>到这里先停下来确认：你已经会用 RabbitMQ 的「发」和「收」了。接下来每一个步骤都只是给这个最小例子打补丁。</p>
+
+<h3>第 2 步：消息不能丢——持久化、发布确认与手动 ack</h3>
+<p>第 1 步的写法有三个漏洞：队列在服务重启后可能没了；消息在 RabbitMQ 重启后可能没了；消费者拿到消息就自动确认，如果处理到一半进程崩溃，消息已经删了，业务却没做完。下面逐个补上。</p>
+
+<p><strong>2.1 生产者 <code>producer_durable.py</code>：</strong></p>
+<pre><code>import pika
+
+conn = pika.BlockingConnection(pika.ConnectionParameters("localhost"))
+ch = conn.channel()
+ch.confirm_delivery()                          # ① 打开发布确认：Broker 落盘后才返回成功
+
+ch.queue_declare(queue="task", durable=True)   # ② 队列持久化：RabbitMQ 重启后队列还在
+for i in range(1, 4):
+    ch.basic_publish(
+        exchange="",
+        routing_key="task",
+        body=f"任务 {i}",
+        properties=pika.BasicProperties(delivery_mode=2),  # ③ 消息持久化：写盘，重启后消息还在
+    )
+    print(f"[x] 已发送 任务 {i}（Broker 已确认）")
+conn.close()</code></pre>
+
+<p><strong>2.2 消费者 <code>worker.py</code>：</strong></p>
+<pre><code>import time
+import pika
+
+conn = pika.BlockingConnection(pika.ConnectionParameters("localhost"))
+ch = conn.channel()
+ch.queue_declare(queue="task", durable=True)
+ch.basic_qos(prefetch_count=1)                 # ① 一次只拿一条，处理完再拿，别囤一堆在手里
+
+def on_message(ch, method, properties, body):
+    print("[x] 开始处理:", body.decode())
+    time.sleep(3)                              # 模拟耗时业务，比如 3 秒
+    print("[x] 处理完成:", body.decode())
+    ch.basic_ack(delivery_tag=method.delivery_tag)  # ② 处理完成后才确认；Broker 这时才删除消息
+
+# ③ 注意：这里没有写 auto_ack=True，默认就是 False（手动确认）
+ch.basic_consume(queue="task", on_message_callback=on_message)
+
+print("worker 等待任务，按 Ctrl+C 退出")
+ch.start_consuming()</code></pre>
+
+<table>
+<tr><th>加的这行</th><th>解决什么</th><th>不加会怎样</th></tr>
+<tr><td><code>durable=True</code></td><td>队列本身持久化</td><td>RabbitMQ 重启后队列消失，里面消息一起没</td></tr>
+<tr><td><code>delivery_mode=2</code></td><td>消息写盘</td><td>队列在，但里面消息随重启消失</td></tr>
+<tr><td><code>confirm_delivery()</code></td><td>生产者确认 Broker 已经收下</td><td>网络断或 Broker 异常时生产者还以为是成功</td></tr>
+<tr><td><code>auto_ack=False</code> + <code>basic_ack</code></td><td>业务处理完才让 Broker 删除消息</td><td>投递瞬间就删，消费者崩溃则消息永久丢失</td></tr>
+<tr><td><code>basic_qos(prefetch_count=1)</code></td><td>限制每个消费者手里未确认的消息数</td><td>一个慢消费者把消息全抢到手里，别人闲着</td></tr>
+</table>
+
+<div class="note">
+<p><strong>做两个小实验，亲眼看到效果：</strong></p>
+<ol>
+  <li><strong>模拟消费者崩溃：</strong>运行 <code>python3 producer_durable.py</code> 发 3 条任务；运行 <code>python3 worker.py</code>，当它打印「开始处理: 任务 1」时立刻 Ctrl+C（或在另一个终端 <code>kill -9</code> 掉它）。再运行一次 <code>worker.py</code>，你会发现 <code>任务 1</code> 又出现了——因为上次没来得及 ack，Broker 把消息重新投递了。这就是「至少一次」：不丢，但可能重复，所以消费端要做幂等（第四节现场 2）。</li>
+  <li><strong>模拟 RabbitMQ 重启：</strong>先不启动 worker，运行 <code>python3 producer_durable.py</code> 发 3 条；执行 <code>docker restart rabbitmq</code>，等它起来后打开管理台看 <code>task</code> 队列，Ready 仍然是 3。说明队列和消息都活下来了。</li>
+</ol>
+</div>
+
+<h3>第 3 步：处理失败怎么办——拒绝并送进死信队列</h3>
+<p>第 2 步的 worker 如果处理失败会怎样？如果我们写 <code>basic_nack(..., requeue=True)</code>，消息会马上回到队列、马上又被投给这个消费者、又失败，形成死循环，把整个队列堵死。正确做法是：<strong>失败且不回队列（<code>requeue=False</code>），让 Broker 把消息转到另一个专门存放失败消息的队列（死信队列 DLQ）</strong>。</p>
+<p>为了让生产者和消费者共用同一份队列声明，新建 <code>topology.py</code>：</p>
+<pre><code># topology.py —— 大家共用同一份「拓扑」，避免生产者、消费者声明不一致
+DLX = "dlx.tasks"      # 死信交换机 Dead Letter Exchange
+DLQ = "tasks.dlq"      # 死信队列：专门放处理失败的消息
+QUEUE = "task_dlx"     # 正常任务队列（新名字，避免和第 2 步的 task 队列参数冲突）
+
+def declare(ch):
+    # 1) 声明死信交换机与死信队列，并绑定；routing_key 用 failed 当约定
+    ch.exchange_declare(exchange=DLX, exchange_type="direct", durable=True)
+    ch.queue_declare(queue=DLQ, durable=True)
+    ch.queue_bind(queue=DLQ, exchange=DLX, routing_key="failed")
+
+    # 2) 声明正常队列，并告诉它：消息被拒绝且 requeue=False 时送到 DLX
+    ch.queue_declare(queue=QUEUE, durable=True, arguments={
+        "x-dead-letter-exchange": DLX,
+        "x-dead-letter-routing-key": "failed",
+    })</code></pre>
+<p>消费者 <code>worker_dlx.py</code>（和第 2 步相比，只多了 try/except 和 basic_nack）：</p>
+<pre><code>import pika
+from topology import declare, QUEUE
+
+conn = pika.BlockingConnection(pika.ConnectionParameters("localhost"))
+ch = conn.channel()
+declare(ch)                                    # 先确保交换机、队列、绑定都存在
+ch.basic_qos(prefetch_count=1)
+
+def on_message(ch, method, properties, body):
+    text = body.decode()
+    try:
+        if "坏" in text:                       # 模拟业务处理时发现这条消息有问题
+            raise ValueError("处理失败")
+        print("[x] 处理成功:", text)
+        ch.basic_ack(delivery_tag=method.delivery_tag)
+    except Exception as e:
+        print("[!] 处理失败，拒绝且不重回队列:", text, e)
+        # requeue=False：不要放回原队列，而是按队列参数送进 DLX → tasks.dlq
+        ch.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+
+ch.basic_consume(queue=QUEUE, on_message_callback=on_message)
+print("worker_dlx 等待任务，按 Ctrl+C 退出")
+ch.start_consuming()</code></pre>
+<p>发送者 <code>send_dlx.py</code>：</p>
+<pre><code>import pika
+from topology import declare, QUEUE
+
+conn = pika.BlockingConnection(pika.ConnectionParameters("localhost"))
+ch = conn.channel()
+ch.confirm_delivery()
+declare(ch)
+for body in ("任务 A", "坏任务 B"):
+    ch.basic_publish(exchange="", routing_key=QUEUE, body=body,
+                     properties=pika.BasicProperties(delivery_mode=2))
+    print("[x] 已发送:", body)
+conn.close()</code></pre>
+<p><strong>运行方式：</strong>一个终端运行 <code>worker_dlx.py</code>，另一个终端运行 <code>send_dlx.py</code>。你会看到：<code>任务 A</code> 处理成功；<code>坏任务 B</code> 处理失败，被拒绝后进入 <code>tasks.dlq</code>。打开管理台 <strong>Queues</strong>，能看到多了一个 <code>tasks.dlq</code>，Ready = 1，点进去 Get messages 能看到那条坏消息的原文。正常队列 <code>task_dlx</code> 没有被堵住，后面再来正常任务照样能处理。</p>
+<div class="note"><strong>两个提醒：</strong>第一，队列参数（比如有没有绑定 DLX）一旦创建就不能改，报 <code>PRECONDITION_FAILED</code> 时要么换队列名，要么先在管理台删掉旧队列；第二，DLQ 不是自动重试，它只是把坏消息隔离出来，生产上要配合告警和人工/定时重放（见第四节现场 3）。</div>
+
+<h3>第 4 步：一份消息发给多个下游——Exchange 与 Binding</h3>
+<p>前面一直写 <code>exchange=""</code> + <code>routing_key=队列名</code>，这是一对一发消息。但业务里「订单创建」这件事，发券服务、积分服务都要知道，总不能让订单服务给每个队列各发一次（以后新增一个下游就要改订单服务代码）。RabbitMQ 的解法是：生产者只把消息发给<strong>交换机 Exchange</strong>，交换机按<strong>绑定规则 Binding</strong> 复制给多个队列。</p>
+<p>新建 <code>topology_events.py</code>：</p>
+<pre><code># topology_events.py
+EXCHANGE = "order.events"
+
+def declare(ch):
+    ch.exchange_declare(exchange=EXCHANGE, exchange_type="topic", durable=True)
+
+    ch.queue_declare(queue="coupon.q", durable=True)
+    ch.queue_bind(queue="coupon.q", exchange=EXCHANGE, routing_key="order.created")
+
+    ch.queue_declare(queue="points.q", durable=True)
+    ch.queue_bind(queue="points.q", exchange=EXCHANGE, routing_key="order.#")</code></pre>
+<p>发布者 <code>publish_events.py</code>：</p>
+<pre><code>import pika
+from topology_events import EXCHANGE, declare
+
+conn = pika.BlockingConnection(pika.ConnectionParameters("localhost"))
+ch = conn.channel()
+ch.confirm_delivery()
+declare(ch)
+for key, body in [("order.created", "SO-001 已创建"), ("order.paid", "SO-001 已支付")]:
+    ch.basic_publish(exchange=EXCHANGE, routing_key=key, body=body,
+                     properties=pika.BasicProperties(delivery_mode=2))
+    print("[x] 发布:", key, "→", body)
+conn.close()</code></pre>
+<p>消费者 <code>consume_queue.py</code>（队列名作为参数传入，两份下游共用）：</p>
+<pre><code>import sys
+import pika
+from topology_events import declare
+
+queue = sys.argv[1]                      # 用法：python3 consume_queue.py coupon.q
+conn = pika.BlockingConnection(pika.ConnectionParameters("localhost"))
+ch = conn.channel()
+declare(ch)
+
+def on_message(ch, method, properties, body):
+    print(f"[{queue}] 收到:", body.decode())
+    ch.basic_ack(delivery_tag=method.delivery_tag)
+
+ch.basic_consume(queue=queue, on_message_callback=on_message)
+print(f"[{queue}] 等待消息，按 Ctrl+C 退出")
+ch.start_consuming()</code></pre>
+<p><strong>运行方式：</strong>开三个终端，分别运行 <code>python3 consume_queue.py coupon.q</code>、<code>python3 consume_queue.py points.q</code>，再在第四个终端运行 <code>python3 publish_events.py</code>。结果：</p>
+<ul>
+  <li><code>[coupon.q]</code> 只收到 <code>SO-001 已创建</code>（因为绑定的是精确词 <code>order.created</code>）。</li>
+  <li><code>[points.q]</code> 收到两条（因为绑定的是 <code>order.#</code>，<code>#</code> 匹配零到多个词，<code>order.created</code> 和 <code>order.paid</code> 都匹配）。</li>
+</ul>
+<p>回顾「二、心智模型」里的路由类型：<code>direct</code> 精确匹配 routing key，<code>topic</code> 支持 <code>*</code>（恰好一个词）与 <code>#</code>（零到多个词），<code>fanout</code> 忽略 routing key 广播给所有绑定的队列。可以在管理台 <strong>Exchanges</strong> → <code>order.events</code> 里看到 Bindings，点击队列也能看到谁绑给了它。</p>
+<div class="note warn"><strong>常见误区：</strong>Exchange 自己<strong>不存消息</strong>。如果消息发到 Exchange 时没有任何队列匹配 routing key，这条消息会直接丢掉（如果开了 <code>confirm_delivery</code> 且 <code>mandatory=True</code>，生产者能收到退回通知）。所以「先声明并绑定队列，再发消息」，或者让消费者启动时完成声明。</div>
+
+<h3>第 5 步：Kafka 最小闭环——先用命令行看懂「分区日志」</h3>
+<p>RabbitMQ 的消息被消费后从队列删除；Kafka 完全不同：消息写在<strong>分区日志</strong>里，读不会删除，只按保留期过期。所以学 Kafka 先记住三个词：<strong>Partition（分区，并行与顺序的单位）、Offset（消息在分区里的行号）、Consumer Group（消费组，记录每个下游读到第几行）</strong>。这一节全程用 Kafka 自带命令行，不用写代码。</p>
+
+<p><strong>5.1 建 topic：3 个分区、1 个副本（本机练习用 1，生产至少 3）。</strong></p>
+<pre><code>docker exec kafka kafka-topics.sh --bootstrap-server localhost:9092 \
+  --create --topic tutorial-events --partitions 3 --replication-factor 1
+
+# 查看：3 个分区各自的 leader 与副本
+docker exec kafka kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic tutorial-events</code></pre>
+
+<p><strong>5.2 启动一个命令行生产者</strong>（终端 A），输入时用「key:消息」的格式，按 Ctrl+D 结束：</p>
+<pre><code>docker exec -it kafka kafka-console-producer.sh \
+  --bootstrap-server localhost:9092 --topic tutorial-events \
+  --property parse.key=true --property key.separator=:</code></pre>
+<p>依次输入三行并回车：</p>
+<pre><code>u1:SO-001 created
+u2:SO-002 created
+u1:SO-003 paid</code></pre>
+
+<p><strong>5.3 启动一个消费者（组 g1），从头读取</strong>（终端 B）：</p>
+<pre><code>docker exec -it kafka kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 --topic tutorial-events \
+  --group g1 --from-beginning \
+  --property print.key=true --property print.partition=true --property print.offset=true</code></pre>
+<p>你会看到类似下面的三行（分区号和先后顺序以实际为准，格式是「分区、行号、key、value」）：</p>
+<pre><code>Partition:1 Offset:0  u1  SO-001 created
+Partition:0 Offset:0  u2  SO-002 created
+Partition:1 Offset:1  u1  SO-003 paid</code></pre>
+<p>观察两件事：第一，<code>u1</code> 的两条消息进了<strong>同一个分区</strong>（分区号相同），并且 <code>Offset 0</code> 在 <code>Offset 1</code> 前面——同一 key 固定进同一分区，所以同 key 的消息有序；不同分区之间不保证先后。第二，为什么需要 key？没有 key 时消息会被轮流写到各分区，同一个用户的订单就可能乱序。</p>
+
+<p><strong>5.4 换一个消费组 g2，还能把同样的消息再读一遍：</strong>Ctrl+C 停掉终端 B，开终端 C 运行同样的命令，只把 <code>--group g1</code> 换成 <code>--group g2</code>（保留 <code>--from-beginning</code>）。三行消息又全部出现了。这说明 <strong>g1 和 g2 的消费进度互不影响</strong>，各自记自己的 offset——这就是「一份日志，多个下游各自读」。注意：用同一个组名 <code>g1</code> 再启动，一般不会重复输出，因为 g1 的 offset 已经记在 Kafka 里了；<code>--from-beginning</code> 只在「这个组还没有提交过 offset」时生效。</p>
+
+<p><strong>5.5 同一消费组内加消费者：</strong>再开两个终端，都用 <code>--group g1</code> 启动消费者（不加 <code>--from-beginning</code> 也可以），然后用终端 A 的生产者再发几条消息。你会发现两条终端各自只收到一部分分区上的消息——同组内一个分区只会分给一个消费者；本 topic 只有 3 个分区，所以同组最多 3 个消费者真正并行，第 4 个只会空转。这就是「Kafka 的并行度上限是分区数」。</p>
+
+<p><strong>5.6 看消费进度与 LAG（积压）：</strong></p>
+<pre><code>docker exec kafka kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
+  --describe --group g1</code></pre>
+<p>输出里重点看四个列：<code>PARTITION</code>、<code>CURRENT-OFFSET</code>（这个组读到第几行）、<code>LOG-END-OFFSET</code>（分区最新写到第几行）、<code>LAG</code>（还差多少条没读，等于两者相减）。现在 Ctrl+C 停掉所有 g1 消费者，用生产者再发 3 条消息，再执行一次 <code>--describe</code>：<code>LAG</code> 会变成 3 左右；重新启动一个 g1 消费者，它会把这 3 条补读出来，<code>LAG</code> 回到 0。Kafka 不会因为消费者停了就丢消息，消费进度全靠 offset。</p>
+<div class="note"><strong>RabbitMQ 与 Kafka 的第 5 步对照：</strong>RabbitMQ 的「删除」由 ack 触发，Kafka 的「读完」由 offset 记录；RabbitMQ 的并行靠多个消费者抢同一个队列，Kafka 的并行靠把分区分给同组内不同消费者。一个像「任务清单」，做完划掉；一个像「流水账」，记下读到哪一行。</div>
+
+<h3>第 6 步：两张表总结刚才跑过的东西</h3>
+<table>
+<tr><th>维度</th><th>RabbitMQ（邮局分拣）</th><th>Kafka（分布式流水账）</th></tr>
+<tr><td>消息是什么</td><td>等待处理的任务，被消费后删除</td><td>追加写入的事件日志，读不删除，按保留期过期</td></tr>
+<tr><td>并行单位</td><td>多个消费者竞争同一个队列</td><td>Topic 切成 Partition，同组内一个分区只给一个消费者</td></tr>
+<tr><td>怎么分发多个下游</td><td>Exchange + 多个队列绑定</td><td>多个 Consumer Group 各自读同一个 Topic</td></tr>
+<tr><td>顺序</td><td>单队列内大体有序（多消费者并发消费时无法保证处理顺序）</td><td>仅保证单分区内有序；同 key 进同分区可保局部有序</td></tr>
+<tr><td>能否重读历史</td><td>消息删除后不能，除非事先另存</td><td>保留期内换一个消费组可以重读</td></tr>
+<tr><td>典型场景</td><td>发券、通知、延迟重试等工作任务</td><td>订单事件流、日志埋点、多下游各自消费与回放</td></tr>
+</table>
+<p>如果只能记一句话：<strong>RabbitMQ 管「任务」，Kafka 管「事件流」</strong>；两者默认都是「至少一次」，业务上的「只生效一次」都要靠消费端幂等。</p>
+
+<h3>第 7 步：从教学脚本到生产代码，还差什么（第一遍可跳过）</h3>
+<p>上面的代码是为了让你看懂行为，生产环境要处理的问题更多。等你把第 0~5 步跑顺，再看这张表就能对上号：</p>
+<table>
+<tr><th>生产会遇到的问题</th><th>RabbitMQ 要加什么</th><th>Kafka 要加什么</th><th>本手册哪里讲</th></tr>
+<tr><td>Broker 重启 / 宕机，消息不能丢</td><td>队列 durable + 消息持久化 + 发布确认</td><td>RF ≥ 3 + <code>acks=all</code> + <code>min.insync.replicas=2</code></td><td>第四节现场 1</td></tr>
+<tr><td>消费者处理中崩溃，消息不能丢</td><td>手动 ack，业务成功后再 ack + prefetch</td><td>关闭自动提交，业务成功后提交 offset</td><td>第四节现场 1、现场 2</td></tr>
+<tr><td>重复投递不能重复生效</td><td>消费端幂等：去重表 / 唯一索引</td><td>同左，幂等键可用 topic-partition-offset</td><td>第四节现场 2、练习 2</td></tr>
+<tr><td>坏消息不能堵住队列</td><td><code>basic_nack(requeue=False)</code> → DLX → DLQ + 告警</td><td>重试 topic + 死信 topic + 告警</td><td>第四节现场 3</td></tr>
+<tr><td>写库和发消息不能一个成一个败</td><td>本地消息表 Outbox + 定时中继</td><td>同左</td><td>练习 2</td></tr>
+<tr><td>突发流量导致积压</td><td>看队列深度、最老消息年龄、unacked，扩消费者</td><td>看 LAG，扩消费者到分区数上限，必要时扩分区</td><td>第六节容量估算、练习 3</td></tr>
+</table>
+
+<h3>第 8 步：与 Spring Boot / Spring Kafka 的写法对照（第一遍可跳过）</h3>
+<p>你刚才用 <code>pika</code> 做的每个动作，在 Spring Boot 里都有对应项；概念完全一样，只是从「手写」变成「配置 + 注解」：</p>
+<table>
+<tr><th>刚才跑通的动作</th><th>Spring Boot / Spring Kafka 里的对应物</th></tr>
+<tr><td><code>BlockingConnection</code> / <code>channel</code></td><td><code>spring.rabbitmq.*</code> 自动配置，注入 <code>RabbitTemplate</code></td></tr>
+<tr><td><code>queue_declare(queue="task", durable=True)</code></td><td><code>@Bean Queue</code>，用 <code>QueueBuilder.durable("task").build()</code></td></tr>
+<tr><td><code>basic_publish</code> + <code>delivery_mode=2</code></td><td><code>rabbitTemplate.convertAndSend(...)</code></td></tr>
+<tr><td><code>confirm_delivery()</code></td><td><code>spring.rabbitmq.publisher-confirm-type: correlated</code></td></tr>
+<tr><td><code>basic_consume(auto_ack=False)</code> + <code>basic_ack</code></td><td><code>@RabbitListener</code> + <code>AcknowledgeMode.MANUAL</code>，业务成功后调用 <code>channel.basicAck</code></td></tr>
+<tr><td><code>basic_qos(prefetch_count=1)</code></td><td><code>spring.rabbitmq.listener.simple.prefetch: 1</code></td></tr>
+<tr><td><code>queue_declare(arguments={"x-dead-letter-exchange": ...})</code></td><td><code>QueueBuilder.durable(...).deadLetterExchange("dlx.tasks")</code></td></tr>
+<tr><td><code>exchange_declare(type="topic")</code> + <code>queue_bind</code></td><td><code>TopicExchange</code> + <code>Binding</code> Bean</td></tr>
+<tr><td><code>kafka-topics.sh --create --partitions 3</code></td><td><code>NewTopic</code> Bean，或继续用命令行 / 运维平台建 topic</td></tr>
+<tr><td>命令行生产者输入 <code>u1:SO-001</code></td><td><code>kafkaTemplate.send("tutorial-events", "u1", "SO-001")</code></td></tr>
+<tr><td><code>--group g1</code> 与 <code>--describe --group g1</code></td><td><code>@KafkaListener</code> + <code>spring.kafka.consumer.group-id: g1</code>，用管理工具看 LAG</td></tr>
+</table>
+<div class="note ok"><strong>学习建议：</strong>不要一开始就背 Spring 配置。先用第 1~5 步把「消息怎么流、什么时候删、失败去哪、为什么重复、积压怎么看」弄明白，再回头看第四节「三个失败现场」和第六节「架构师视角」，那时候每一项配置都能对应到你亲手做过的一个实验。</div>
 
 <h2 id="debug">四、三个失败现场</h2>
 <div class="debug">

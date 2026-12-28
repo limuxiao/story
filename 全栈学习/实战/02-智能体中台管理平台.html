@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>02 · 智能体中台管理平台｜大模型架构师实战项目</title>
+<link rel="stylesheet" href="../智能体架构师/manual.css" />
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="tag">LLM ARCHITECT · PROJECT 02</span>
+  <h1>智能体中台管理平台</h1>
+  <p class="lead">业务团队不再各自写死提示词、各自管工具：中台让用户<strong>上传 Skill 技能包、注册 MCP 服务、按需组装并定制 Agent</strong>，平台负责安全校验、版本发布、一键回滚、租户隔离、运行时解析与全程审计。脚手架在 <code>project/agent-hub/</code>，核心逻辑只用 Python 标准库，<code>python3 demo.py</code> 与 <code>python3 -m unittest -v test_hub_core.py</code> 可直接跑通。</p>
+  <div class="pills">
+    <span class="pill pi">项目 02 / 04</span>
+    <span class="pill pg">脚手架：project/agent-hub</span>
+    <span class="pill pa">对应手册：17 · 15 · 08 · 09 · 07 · 16 · 20</span>
+    <span class="pill pi">验收：传得进来 · 越不了权 · 回滚得了</span>
+  </div>
+  <nav>
+    <a href="#problem">真实问题</a><a href="#model">心智模型</a><a href="#walk">从零跑通</a><a href="#debug">失败现场</a><a href="#terms">名词对照</a><a href="#architect">架构师视角</a><a href="#exercise">练习</a><a href="#check">自检</a><a href="#next">下一步</a>
+  </nav>
+</header>
+
+<h2 id="problem">一、这个项目解决什么问题</h2>
+<div class="scene">
+  <h4>「十几个团队各养各的 Agent，出了事没人说得清」</h4>
+  <p>公司想让业务方自己搭 Agent：客服团队上传一个退款 Skill 包（<code>SKILL.md</code> + 脚本），财务团队注册一个 ERP 的 MCP 服务，运营同学在控制台勾选模型、提示词、技能、MCP 就发布一个 Agent。很快问题来了：有人在 zip 里塞了 <code>../</code> 路径和符号链接，解压直接写到了服务器目录；有人填了一个内网地址当 MCP 端点，平台服务器替他去访问云元数据接口；有人把 Agent 的 <code>max_steps</code> 填成 99999，一夜烧掉半个月预算；还有人改坏了提示词，却发现没有历史版本可回退。中台的价值不是「有个表单页面」，而是<strong>把不可信的用户输入变成可治理的平台资产</strong>。</p>
+</div>
+<div class="card"><h4>做完这个项目，你能交付什么</h4><ul>
+  <li>Skill 上传链路：<code>validate_manifest</code> 校验清单，<code>safe_extract_zip</code> 在内存中只读解包并拦截路径穿越、符号链接、非法后缀与超大文件，强制要求根目录有 <code>SKILL.md</code>。</li>
+  <li>MCP 注册链路：<code>validate_mcp_endpoint</code> 校验传输方式，拦截非 HTTPS、内网/回环/链路本地/元数据地址与危险的 stdio 命令。</li>
+  <li>Agent 发布链路：<code>publish_agent</code> 校验引用、按平台上限封顶 <code>limits</code>、生成不可变版本快照；<code>resolve_runtime</code> 解析运行时配置；<code>rollback</code> 一键回退。</li>
+  <li>租户隔离与审计：资源键为 <code>(tenant, name)</code>，跨租户读取抛 <code>PermissionError</code>；所有写操作与运行时解析都落审计事件。</li>
+</ul></div>
+<div class="note"><strong>先备知识：</strong><a href="../智能体架构师/17-多框架生态与Agent-Skills.html">17 多框架生态与 Agent Skills</a>（<code>SKILL.md</code> 与按需加载）、<a href="../智能体架构师/08-MCP与工具服务集成.html">08 MCP 与工具服务集成</a>、<a href="../智能体架构师/09-智能体平台架构与质量保障.html">09 智能体平台架构与质量保障</a>、<a href="../智能体架构师/15-Harness工程与Sandbox沙箱.html">15 Harness 工程与 Sandbox 沙箱</a>。</div>
+
+<h2 id="model">二、心智模型：带安检的应用商店 + 版本仓库</h2>
+<div class="model">
+  <p>把中台想成一座<strong>带安检的应用商店</strong>。Skill 是用户寄来的包裹，进门先查清单（manifest）再开箱检查（zip 安全解包），有夹带就整单退回；MCP 服务是用户报备的「对外接口」，平台要确认它不是内网地址、不是危险命令；Agent 是货架上的商品，每个版本都是一张不可修改的配方快照，发布新版本就是上架一个新配方并切换「当前版本」指针，回滚就是把指针拨回旧配方。每个租户有自己的仓库，货架上的商品只能引用自己仓库里的原料。<strong>安检发生在入口，隔离发生在数据模型里，回滚靠指针而不是覆盖。</strong></p>
+  <pre>智能体中台 · 核心对象与数据流
+
+  租户 t1                                     租户 t2（完全隔离）
+  ┌────────────────────────────┐              ┌────────────────────┐
+  │ Skill 包 (zip + manifest)   │              │ 自己的 skills / mcps │
+  │   │ validate_manifest       │              │ 自己的 agents        │
+  │   │ safe_extract_zip        │              └────────────────────┘
+  │   ▼ (内存只读解包)           │
+  │ skills[(t1, name)]  sha256  │
+  │                             │
+  │ MCP 注册 (http/sse/stdio)    │
+  │   │ validate_mcp_endpoint   │
+  │   ▼                         │
+  │ mcps[(t1, name)]            │
+  │                             │
+  │ Agent 配方 (spec)            │
+  │   │ 校验字段 + 引用同租户资源  │
+  │   │ limits = min(用户值, 平台值)│
+  │   ▼                         │
+  │ agents[(t1, id)].versions   │
+  │   v1 ──▶ v2  (current=2)    │
+  │    ▲      │                 │
+  │    └─ rollback(1) ──────────┘
+  │                             │
+  │ audit: skill.upload / mcp.register / agent.publish / resolve / rollback
+  └────────────────────────────┘
+                    │ resolve_runtime(t1, id)
+                    ▼
+  运行时拿到：版本号 · 模型 · system_prompt · skill_packages(含 sha256)
+             · mcp_servers(只暴露 transport/url/command/args) · limits</pre>
+</div>
+<div class="grid2">
+  <div class="mini"><h4>入口校验决定攻击面</h4><p>用户上传的 zip 和填的 URL 都是不可信输入。路径穿越、符号链接、非法扩展名、超大解压、内网地址、危险命令，全部在注册阶段拒绝，比运行时拦截便宜得多。</p></div>
+  <div class="mini"><h4>平台上限是最后一道闸</h4><p>用户可以在合理范围内配置 <code>max_steps</code> 与 <code>max_tokens</code>，但绝不能超过平台上限；超了就被 <code>min()</code> 封顶。防止单个 Agent 死循环拖垮预算。</p></div>
+  <div class="mini"><h4>租户是主键的一部分</h4><p>所有字典键都是 <code>(tenant, name)</code>，查询必须同时给出租户。t2 读 t1 的 Agent 直接 <code>PermissionError</code>，t2 的 Agent 引用 t1 的 Skill 直接校验失败。</p></div>
+  <div class="mini"><h4>版本不可变，指针可回滚</h4><p>每次发布追加一个新快照，<code>current</code> 指向当前版本；回滚只改指针并记审计。运行时按快照解析，保证同一个版本号永远对应同一份配置。</p></div>
+</div>
+
+<h2 id="walk">三、从零跑通脚手架</h2>
+<h3>3.1 跑 demo 与测试</h3>
+<pre><code>cd 实战/project/agent-hub
+python3 demo.py
+python3 -m unittest -v test_hub_core.py</code></pre>
+<p>demo 依次上传 <code>order-refund</code> 技能包、注册 <code>erp</code> MCP、发布客服助手 v1 与 v2、解析运行时、回滚到 v1。输出：</p>
+<pre><code>发布 v1，limits 被平台封顶为: {'max_steps': 12, 'max_tokens': 6000}
+发布 v2: 新提示词：先查订单再回答。
+运行时解析版本: 2
+技能包校验和: [{'name': 'order-refund', 'sha256': 'd200cc72075a'}]
+回滚后版本: 1
+审计事件: ['skill.upload', 'mcp.register', 'agent.publish', 'agent.publish', 'agent.resolve', 'agent.rollback', 'agent.resolve']</code></pre>
+<p>注意 v1 的 <code>limits</code> 原本填的是 <code>max_steps: 99, max_tokens: 99999</code>，被平台封顶成 <code>12 / 6000</code>。5 个测试覆盖：清单校验、zip 路径穿越/符号链接/坏后缀、MCP 内网与危险命令、版本发布回滚与 limits 封顶、跨租户隔离。</p>
+
+<h3>3.2 Skill 清单校验：写清楚「什么时候触发」</h3>
+<p><code>validate_manifest(name, description, version="1.0.0")</code> 有三条规则：name 匹配 <code>^[a-z0-9][a-z0-9-]{1,39}$</code>（小写字母数字连字符，2~40 位）；description 去掉首尾空白至少 8 个字符；version 必须是 <code>x.y.z</code>。最关键的是第四条：description 必须包含触发条件词 <code>当</code>、<code>如果</code> 或 <code>when</code>（不区分大小写）。原因是 Skill 的 description 就是模型决定「要不要加载这个技能」的路由依据，写「退款处理」模型无法判断何时用，写「当用户提到退款、退货时使用」才能被准确召回。</p>
+<pre><code>if not NAME_RE.match(name or ""):
+    raise ValueError("skill name 必须是小写字母/数字/连字符，长度 2~40")
+if not description or len(description.strip()) &lt; 8:
+    raise ValueError("skill description 至少 8 个字符，写清何时触发")
+if not re.search(r"(当|如果|when)", description, re.I):
+    raise ValueError("description 应包含触发条件（如「当用户询问…」）")</code></pre>
+<p>生产里可以把规则继续收紧：description 长度上限、禁止与已有技能重名、要求 examples / 版本变更说明；但「写清何时触发」这条底线不能省，它直接决定 Skill 能不能被正确加载，详见 <a href="../智能体架构师/17-多框架生态与Agent-Skills.html">17</a>。</p>
+
+<h3>3.3 zip 安全解包：只读进内存，绝不写磁盘</h3>
+<p><code>safe_extract_zip(zip_bytes)</code> 用 <code>io.BytesIO</code> + <code>zipfile.ZipFile</code> 在内存里遍历条目，依次拦截：条目数超过 <code>max_files=50</code>、路径以 <code>/</code> 开头或包含 <code>..</code> 或文件名为空、符号链接（检查 <code>stat.S_ISLNK(info.external_attr &gt;&gt; 16)</code>）、后缀不在 <code>{".md", ".py", ".json", ".txt", ".yaml", ".yml"}</code>、解压后总字节超过 <code>2_000_000</code>；最后要求根目录必须存在 <code>SKILL.md</code>。核心片段：</p>
+<pre><code>with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+    infos = zf.infolist()
+    if len(infos) &gt; max_files:
+        raise ValueError(f"文件数超过上限 {max_files}")
+    for info in infos:
+        raw = info.filename.replace("\\", "/")
+        path = PurePosixPath(raw)
+        if info.is_dir():
+            continue
+        if raw.startswith("/") or ".." in path.parts or not path.name:
+            raise ValueError(f"非法路径: {info.filename}")
+        if stat.S_ISLNK(info.external_attr &gt;&gt; 16):
+            raise ValueError(f"不允许符号链接: {info.filename}")
+        if path.suffix.lower() not in ALLOWED_EXTS:
+            raise ValueError(f"不允许的文件类型: {info.filename}")
+        data = zf.read(info)
+        total += len(data)
+        if total &gt; max_total_bytes:
+            raise ValueError("解包后总大小超过上限")
+        files.append((str(path), data))</code></pre>
+<p>为什么不用 <code>extractall()</code>？因为它会把条目按压缩包里的路径直接写到磁盘，遇到 <code>../</code> 或绝对路径就能覆盖服务器任意文件。本项目选择返回 <code>(路径, bytes)</code> 列表、不落盘；<code>AgentHub.add_skill</code> 再对完整压缩包算 SHA-256 前 12 位作为内容指纹（demo 中是 <code>d200cc72075a</code>），运行时按指纹锁定技能包版本。</p>
+
+<h3>3.4 MCP 端点校验：防 SSRF 与危险命令</h3>
+<p><code>validate_mcp_endpoint(transport, url=None, command=None, args=None, allow_private=False)</code> 处理三种传输：</p>
+<table>
+  <tr><th>transport</th><th>校验规则</th><th>拦截的攻击</th></tr>
+  <tr><td><code>stdio</code></td><td>command 必须在白名单 <code>{python3, uvx, npx}</code>；args 任一参数含 <code>; | &amp; $ ` &gt; &lt;</code> 或换行即拒绝</td><td>执行 <code>bash -c "rm -rf /"</code>、命令注入、管道外传数据</td></tr>
+  <tr><td><code>http</code> / <code>sse</code></td><td>url 必须是 http(s) 且有 hostname；默认必须 https；host 不能是 <code>localhost</code> / <code>metadata.google.internal</code> / <code>metadata.google</code>；是 IP 时禁止 private / loopback / link-local / reserved</td><td>访问云元数据 <code>169.254.169.254</code>、扫描内网 <code>127.0.0.1</code> / <code>10.x</code>、链路本地地址</td></tr>
+</table>
+<pre><code>if transport == "stdio":
+    if command not in ALLOWED_STDIO:
+        raise ValueError(f"stdio 命令不在白名单: {command}")
+    for a in args or []:
+        if any(ch in a for ch in ";|&amp;$`&gt;&lt;\n"):
+            raise ValueError("stdio 参数包含危险字符")
+    return {"transport": "stdio", "command": command, "args": args or []}
+...
+if parsed.scheme != "https" and not allow_private:
+    raise ValueError("生产环境必须使用 https")
+if host in BLOCKED_HOSTS:
+    raise ValueError("禁止访问元数据或本机主机名")
+ip = ipaddress.ip_address(host)
+if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved) and not allow_private:
+    raise ValueError(f"禁止访问内网/回环/链路本地地址: {host}")</code></pre>
+<p>代码注释里也写明了剩余的坑：域名不是 IP 时只是放行，<strong>生产必须再做 DNS 解析后对解析出的 IP 二次校验，并通过统一出网代理发起请求</strong>，否则攻击者可以用「解析到内网 IP 的域名」或 DNS 重绑定绕过；<code>allow_private=True</code> 只应存在于本地开发或受控内网部署，且不能暴露给普通租户。测试 <code>test_mcp_endpoint_blocks_private_and_bad_command</code> 覆盖了元数据地址、明文 http、回环地址、bash 命令、参数注入五个负向用例。</p>
+
+<h3>3.5 发布、运行时解析与回滚</h3>
+<p><code>AgentHub</code> 内部有四张表（当前用 dict 模拟）：<code>skills</code>、<code>mcps</code>、<code>agents</code> 均以 <code>(tenant, name)</code> 为键，另有 <code>audit</code> 列表。<code>publish_agent(tenant, agent_id, spec)</code> 的校验顺序很有讲究：</p>
+<pre><code>for key in ("name", "model", "system_prompt"):
+    if not spec.get(key):
+        raise ValueError(f"缺少字段: {key}")
+for s in spec.get("skills", []):
+    rec = self.skills.get((tenant, s))
+    if not rec or rec["status"] != "ready":
+        raise ValueError(f"技能不存在或未就绪: {s}")
+for m in spec.get("mcp_servers", []):
+    rec = self.mcps.get((tenant, m))
+    if not rec or rec["status"] != "enabled":
+        raise ValueError(f"MCP 服务不存在或未启用: {m}")
+limits = dict(spec.get("limits") or {})
+limits["max_steps"] = min(int(limits.get("max_steps", 8)), self.platform_max_steps)
+limits["max_tokens"] = min(int(limits.get("max_tokens", 4000)), self.platform_max_tokens)</code></pre>
+<p>引用检查用当前 <code>tenant</code> 查表，所以 t2 的 Agent 不可能引用 t1 的 Skill 或 MCP；<code>limits</code> 先默认值再与平台上限取 <code>min</code>，小于 1 或小于 100 直接判非法。随后追加一个不可变快照（<code>version = len(versions) + 1</code>），更新 <code>current</code>，写 <code>agent.publish</code> 审计。<code>resolve_runtime(tenant, agent_id)</code> 取当前版本并返回运行时需要的字段：技能包只给 <code>name + sha256</code>，MCP 只暴露 <code>transport / url / command / args</code>，不泄漏内部状态，并写一条 <code>agent.resolve</code> 审计。</p>
+<p><code>rollback(tenant, agent_id, version)</code> 先调用 <code>get_agent</code> 确认该版本属于本租户且存在，再把 <code>current</code> 指回旧版本并写 <code>agent.rollback</code> 审计。注意它不会删除 v2，历史版本全部保留，所以可以随时再切回去，也能提供版本 diff。</p>
+
+<h3>3.6 从脚手架到生产：数据模型与边界</h3>
+<table>
+  <tr><th>脚手架</th><th>生产落地</th><th>关键约束</th><th>对应手册</th></tr>
+  <tr><td>dict 内存表</td><td>PostgreSQL：<code>agents</code> / <code>agent_versions</code> / <code>skills</code> / <code>mcp_servers</code> / <code>audit_logs</code></td><td>所有业务表带 <code>tenant_id</code>，唯一键含租户；版本表只 INSERT 不 UPDATE</td><td>09、15</td></tr>
+  <tr><td>zip 读入内存</td><td>对象存储 + 内容寻址 + 异步杀毒/人工审核/签名</td><td>上传接口限流与大小限制，审核通过前状态不是 ready</td><td>17、15</td></tr>
+  <tr><td>仅校验参数</td><td>运行时沙箱执行 Skill 脚本、MCP 调用权限裁决</td><td>模型只提议，权限由 Harness 裁决；默认拒绝</td><td>15、08</td></tr>
+  <tr><td>字符串 URL 校验</td><td>统一出网代理、DNS 二次解析、重定向拒绝</td><td>内网地址与云元数据地址全链路拦截</td><td>07、08</td></tr>
+  <tr><td>list 审计</td><td>追加式审计表 / 日志平台</td><td>记录 who / when / tenant / action / target / before-after</td><td>07、20</td></tr>
+  <tr><td>模型名写死</td><td>模型网关 + 租户配额 + 路由降级</td><td>模型调用统一走网关，成本按租户/Agent 归因</td><td>04、12、20</td></tr>
+</table>
+
+<h2 id="debug">四、三个失败现场</h2>
+<div class="debug">
+  <h4>现场一：一个 zip 包把脚本写进了服务器目录</h4>
+  <p><span class="stage">现象</span>用户上传「订单助手」技能包，解压后服务器上多了一个 <code>evil.py</code>，甚至 <code>/etc/cron.d</code> 下出现定时任务；另一个包里 <code>link.py</code> 实际是指向 <code>/etc/passwd</code> 的符号链接。</p>
+  <p><span class="stage">原因</span>服务端直接调用 <code>zf.extractall(upload_dir)</code> 且没有做路径规范化检查；压缩包条目名可以是 <code>../evil.py</code>、绝对路径或符号链接，解压器照单全收。</p>
+  <p><span class="stage">修复</span>只在内存中读取条目，逐条拒绝绝对路径、<code>..</code>、符号链接、非白名单后缀、超量与超大解压（本项目 <code>safe_extract_zip</code>）；生产再加病毒扫描、人工审核、内容签名和对象存储；真正执行脚本时放进无网络、只读根文件系统、限 CPU/内存/时长的沙箱（见 15）。</p>
+</div>
+<div class="debug">
+  <h4>现场二：注册一个 MCP 地址，平台替攻击者访问了内网</h4>
+  <p><span class="stage">现象</span>租户注册了一个「智能体工具服务」，URL 填的是 <code>https://169.254.169.254/latest/meta-data</code> 或 <code>https://127.0.0.1:8443/sse</code>；平台健康检查时替它发了请求，拿到云主机临时凭证或内网管理接口数据。另一租户用 <code>stdio</code> 注册 <code>bash -c "rm -rf /"</code> 被平台当子进程拉起。</p>
+  <p><span class="stage">原因</span>注册阶段只做了 URL 格式检查，没限制 scheme、主机名和 IP 段；平台服务器处在内网，天然能访问元数据地址与回环服务，这就是 SSRF；stdio 命令没有任何白名单。</p>
+  <p><span class="stage">修复</span>强制 HTTPS；禁止 <code>localhost</code> / 云元数据主机名；对 IP 字面量拒绝 private / loopback / link-local / reserved；域名在生产必须解析后再校验并走固定出网代理（防 DNS 重绑定与重定向）；stdio 只允许 <code>python3 / uvx / npx</code> 且参数禁止 shell 元字符，子进程放入沙箱；把这些负向用例写进 CI。</p>
+</div>
+<div class="debug">
+  <h4>现场三：改坏提示词回不去，还把别的租户的 Agent 读出来了</h4>
+  <p><span class="stage">现象</span>运营修改客服 Agent 的 system prompt 后发布，回答风格全乱，想回退却发现旧值被覆盖了；排查时又发现某个接口传 <code>agent_id=bot</code> 不传租户也能查到 t1 的配置。</p>
+  <p><span class="stage">原因</span>配置是原地更新的表行，没有版本概念；查询按 <code>agent_id</code> 全局唯一查找，没把 <code>tenant_id</code> 作为查询条件。</p>
+  <p><span class="stage">修复</span>发布只追加不可变版本快照（同名同租户版本号递增），<code>current</code> 指针指向生效版本，回滚只移动指针并审计（本项目 <code>publish_agent</code> / <code>rollback</code>）；所有查询键包含租户，跨租户返回 <code>PermissionError</code>；生产再补发布前审批、灰度百分比、版本 diff 与「发布后可一键回滚到任意历史版本」的演练。</p>
+</div>
+
+<h2 id="terms">五、名词对照</h2>
+<table>
+<tr><th>名词</th><th>不用它会怎样</th><th>什么时候用</th><th>常见误解</th></tr>
+<tr><td><span class="term">Skill 技能包</span></td><td>能力散落在提示词里，无法复用与审核</td><td>把领域操作规范封装成可上传资产</td><td>把 Skill 当成普通文档（它包含可执行脚本与触发描述）</td></tr>
+<tr><td><span class="term">SKILL.md</span></td><td>模型不知道何时加载、怎么使用</td><td>每个技能包的入口清单</td><td>description 随便写一句也能被正确触发</td></tr>
+<tr><td><span class="term">MCP 服务注册</span></td><td>每个 Agent 各接各的工具，凭证与权限失控</td><td>外部工具统一登记、审计、复用</td><td>注册了就代表可信（仍需出网与权限治理）</td></tr>
+<tr><td><span class="term">SSRF</span></td><td>平台服务器被诱导访问内网与云元数据</td><td>任何由服务端代发请求的入口</td><td>校验了 URL 格式就安全了</td></tr>
+<tr><td><span class="term">路径穿越 / 符号链接</span></td><td>上传压缩包覆盖服务器任意文件</td><td>解压任何用户上传的压缩包</td><td>用第三方解压库就自动安全</td></tr>
+<tr><td><span class="term">租户隔离</span></td><td>读到其他租户的 Agent、技能与调用数据</td><td>数据模型与所有查询入口</td><td>前端不显示就隔离了</td></tr>
+<tr><td><span class="term">不可变版本快照</span></td><td>改配置无法回滚，线上问题定位不了是哪个版本</td><td>Agent 配置发布与灰度</td><td>直接 UPDATE 当前配置再记个日志</td></tr>
+<tr><td><span class="term">平台限额封顶</span></td><td>用户配置超大步数/Token，死循环烧穿预算</td><td>发布 Agent 时校验 limits</td><td>limits 是用户自由参数</td></tr>
+<tr><td><span class="term">审计事件</span></td><td>出了事故不知道谁在何时改了什么</td><td>所有写操作与敏感读操作</td><td>应用日志里打一行就算审计</td></tr>
+</table>
+
+<h2 id="architect">六、架构师视角：平台的能力边界</h2>
+<div class="grid2">
+  <div class="mini"><h4>平台管「配置与治理」，不替模型做决策</h4><p>中台负责让 Skill、MCP、提示词、模型选择、限额变成可校验、可发布、可回滚、可审计的资产；具体的工具调用权限裁决、沙箱执行、上下文预算、评测门禁分别由 Harness、Sandbox、评测体系承担，不要在控制器里写成一个巨无霸。</p></div>
+  <div class="mini"><h4>上传 ≠ 可用，发布 ≠ 上线</h4><p>上传后是待审核状态，扫描与审核通过才是 <code>ready</code>；发布产生新版本，生产还应有灰度（按租户或流量比例）、健康检查与自动回滚。把「状态机」显式建出来，不要用布尔值混过去。</p></div>
+  <div class="mini"><h4>MCP 注册表要治理</h4><p>每个 MCP 服务记录负责人、健康检查、超时与重试、凭证托管方式、允许调用的租户范围；MCP 端点变化要走变更审批，运行时调用要记录工具名、参数摘要、结果状态与耗时。</p></div>
+  <div class="mini"><h4>多租户资源与成本</h4><p>Skill 包、向量存储、模型调用都按租户计量；大租户的重任务进入独立队列，避免吵闹邻居；配额耗尽时拒绝新请求而不是拖慢所有人（见 16、20）。</p></div>
+</div>
+<table class="compact">
+<tr><th>验收维度</th><th>指标</th><th>目标示例</th><th>怎么测</th></tr>
+<tr><td>上传安全</td><td>路径穿越/符号链接/坏后缀/超大包拦截率</td><td>100%</td><td>单元测试 + 模糊测试 + 安全扫描</td></tr>
+<tr><td>MCP 安全</td><td>内网/元数据/危险命令拦截率</td><td>100%</td><td>负向用例集；出网代理日志审计</td></tr>
+<tr><td>租户隔离</td><td>跨租户读写成功数</td><td>0</td><td>随机租户对调测试 + 权限回归</td></tr>
+<tr><td>发布可治理</td><td>版本可回滚、审计可追溯</td><td>任意历史版本可回滚，操作可查</td><td>发布→回滚演练；审计查询接口</td></tr>
+<tr><td>稳定性成本</td><td>运行时解析 P95、单 Agent 日成本</td><td>在 SLA 与预算内</td><td>压测 + 按租户/Agent 成本看板</td></tr>
+</table>
+
+<h2 id="exercise">七、练习（附参考答案）</h2>
+<div class="exercise"><strong>题 1｜Skill 上传</strong><p>业务方希望「上传即生效」，不等审核。作为架构师你如何回应？给出 Skill 从上传到可被引用的状态流转。</p></div>
+<div class="answer"><strong>参考答案：</strong>不能上传即生效：技能包含可执行脚本和可改变模型行为的指令，必须经过校验（清单 + 安全解包）、杀毒、审核（人工或自动策略）、签名/内容寻址，状态从 <code>uploaded → scanned → approved(ready) → deprecated</code>；只有 <code>ready</code> 的技能才能被 Agent 版本引用，已引用的运行时按 sha256 锁定内容。可以给可信租户/已验证发布者开自动审核绿色通道，但不能取消校验与审计。</div>
+<div class="exercise"><strong>题 2｜MCP 出网安全</strong><p>已经禁止了 IP 字面量的内网地址，为什么还不能算完？还漏了哪些绕过方式？</p></div>
+<div class="answer"><strong>参考答案：</strong>域名可以解析到内网或回环 IP；DNS 重绑定可以让第一次解析合法、请求时解析到内网；301/302 重定向可以跳到内网地址；IPv6、十进制/十六进制 IP 写法、云元数据域名别名等都可能绕过简单字符串判断。修复：统一通过出网代理访问、连接前对解析出的全部 IP 做禁段校验并固定该 IP、禁用自动重定向或逐跳校验、禁用非 80/443 端口、维护元数据地址黑名单；<code>allow_private</code> 仅限本地开发。</div>
+<div class="exercise"><strong>题 3｜版本模型</strong><p>运营要求「Agent 配置一键发布、随时回滚、能看出两版差异」。请设计版本数据模型与关键接口，并说明回滚时正在运行的请求怎么办。</p></div>
+<div class="answer"><strong>参考答案：</strong>表 <code>agent_versions(id, tenant_id, agent_id, version, spec_json, status, created_by, created_at, sha256)</code> 只追加不更新，<code>agents(tenant_id, agent_id, current_version)</code> 保存指针；接口：<code>publish</code> 创建新版本并返回版本号与 sha256，<code>resolve_runtime</code> 读取当前版本快照，<code>diff(v1, v2)</code> 比较 spec 字段，<code>rollback(target)</code> 校验目标版本存在且通过审批后移动指针并记审计。回滚不打断正在执行的请求：每个请求在入口解析一次运行时快照并携带版本号执行完，新请求立刻使用回滚后的版本；监控按版本维度观察错误率与耗时。</div>
+
+<h2 id="check">八、自检</h2>
+<ul>
+  <li>为什么 Skill 的 description 必须写清「当……时使用」？这和模型如何加载 Skill 有什么关系？</li>
+  <li><code>safe_extract_zip</code> 分别拦截了哪几类风险？为什么选择不落盘？</li>
+  <li>MCP 的 <code>http</code> 与 <code>stdio</code> 两类端点各有什么攻击面？<code>allow_private</code> 为什么不能暴露给普通租户？</li>
+  <li><code>publish_agent</code> 为什么要在同租户内校验 Skill 与 MCP 引用？<code>limits</code> 封顶保护了什么？</li>
+  <li>为什么「回滚」是移动指针而不是覆盖旧版本？审计日志应该记录哪些字段？</li>
+  <li>平台已经做了上传校验，为什么运行时仍然需要沙箱和权限裁决？</li>
+</ul>
+
+<h2 id="next">九、下一步</h2>
+<p>中台里的 Agent 配置最终要落到真实业务执行：去 <a href="./03-多Agent工单审批平台.html">03 多 Agent 工单审批平台</a> 看一个可中断、可恢复、带人工审批与幂等执行的 Agent 怎么搭；知识检索底座见 <a href="./01-企业知识库RAG平台.html">01 企业知识库 RAG 平台</a>；模型网关、路由降级与微调对齐见 <a href="./04-私有化推理与微调平台.html">04 私有化推理与微调对齐平台</a>。回读手册：<a href="../智能体架构师/17-多框架生态与Agent-Skills.html">17 多框架与 Agent Skills</a>、<a href="../智能体架构师/15-Harness工程与Sandbox沙箱.html">15 Harness 与 Sandbox</a>、<a href="../智能体架构师/09-智能体平台架构与质量保障.html">09 平台架构与质量保障</a>、<a href="../智能体架构师/08-MCP与工具服务集成.html">08 MCP 与工具服务集成</a>。项目总览：<a href="./00-实战项目总览.html">实战项目总览</a>。</p>
+
+<footer>大模型架构师实战项目 · 02/04 · 智能体中台管理平台</footer>
+</div>
+</body>
+</html>
