@@ -1,0 +1,80 @@
+{
+  "kbId": "kb_chem_process_v1",
+  "version": 1,
+  "cases": [
+    {
+      "id": "q1",
+      "question": "P-101A 的设计压力是多少？",
+      "expect": {
+        "refuse": false,
+        "minCitation": 1,
+        "blockTypes": [
+          "kv",
+          "citation"
+        ],
+        "mustContain": [
+          "MPa"
+        ]
+      }
+    },
+    {
+      "id": "q2",
+      "question": "FV-101 附近有哪些联锁？",
+      "expect": {
+        "refuse": false,
+        "minCitation": 1,
+        "blockTypes": [
+          "relation",
+          "citation"
+        ]
+      }
+    },
+    {
+      "id": "q3",
+      "question": "2026年3月产值是多少？",
+      "expect": {
+        "refuse": false,
+        "minCitation": 1,
+        "blockTypes": [
+          "table"
+        ],
+        "mustContain": [
+          "修订"
+        ]
+      }
+    },
+    {
+      "id": "q4",
+      "question": "修订前的产值是多少？",
+      "expect": {
+        "refuse": false,
+        "minCitation": 1,
+        "blockTypes": [
+          "table"
+        ]
+      }
+    },
+    {
+      "id": "q5",
+      "question": "2026年3月产值比2月增长多少？",
+      "expect": {
+        "refuse": false,
+        "minCitation": 1,
+        "blockTypes": [
+          "table"
+        ],
+        "mustContain": [
+          "非文档原文"
+        ]
+      }
+    },
+    {
+      "id": "q6",
+      "question": "装置明年计划产量是多少？",
+      "expect": {
+        "refuse": true,
+        "reason": "资料中无计划产量数据"
+      }
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+# RabbitMQ 4.4 quorum 拓扑：部署前先创建 definitions ConfigMap：
+#   kubectl -n knowledge-hub create configmap kh-rabbitmq-definitions \
+#     --from-file=definitions.json=deploy/rabbitmq/definitions.json
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rabbitmq
+  namespace: knowledge-hub
+spec:
+  serviceName: rabbitmq
+  replicas: 1
+  selector:
+    matchLabels: { app: rabbitmq }
+  template:
+    metadata:
+      labels: { app: rabbitmq, kh.role: stateful }
+    spec:
+      containers:
+        - name: rabbitmq
+          image: rabbitmq:4.4-management
+          env:
+            - name: RABBITMQ_DEFAULT_USER
+              valueFrom: { secretKeyRef: { name: kh-secrets, key: RABBITMQ_USER } }
+            - name: RABBITMQ_DEFAULT_PASS
+              valueFrom: { secretKeyRef: { name: kh-secrets, key: RABBITMQ_PASSWORD } }
+            - { name: RABBITMQ_LOAD_DEFINITIONS, value: /etc/rabbitmq/definitions.json }
+          ports:
+            - { containerPort: 5672 }
+            - { containerPort: 15672 }
+          readinessProbe:
+            exec: { command: ["rabbitmq-diagnostics", "-q", "ping"] }
+            initialDelaySeconds: 20
+            periodSeconds: 15
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/rabbitmq }
+            - { name: definitions, mountPath: /etc/rabbitmq/definitions.json, subPath: definitions.json }
+      volumes:
+        - name: definitions
+          configMap:
+            name: kh-rabbitmq-definitions
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: { storage: 20Gi }

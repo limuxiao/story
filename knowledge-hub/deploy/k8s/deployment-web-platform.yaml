@@ -1,0 +1,19 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web-platform
+  namespace: knowledge-hub
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: web-platform } }
+  template:
+    metadata:
+      labels: { app: web-platform, kh.role: web-platform }
+    spec:
+      containers:
+        - name: web-platform
+          image: knowledge-hub/web-platform:2.0.0
+          ports: [{ containerPort: 5173 }]
+          readinessProbe:
+            httpGet: { path: /, port: 5173 }
+            initialDelaySeconds: 5

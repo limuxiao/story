@@ -1,0 +1,23 @@
+# KEDA 按 RabbitMQ 队列长度 0→N 弹性伸缩；空闲缩至 0
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ingest-worker
+  namespace: knowledge-hub
+spec:
+  replicas: 0
+  selector: { matchLabels: { app: ingest-worker } }
+  template:
+    metadata:
+      labels: { app: ingest-worker, kh.role: worker }
+    spec:
+      containers:
+        - name: ingest-worker
+          image: knowledge-hub/ai-agent:2.0.0
+          command: ["python", "-m", "ai.agent.ingest_worker"]
+          envFrom:
+            - configMapRef: { name: kh-config }
+            - secretRef: { name: kh-secrets }
+          resources:
+            requests: { cpu: "250m", memory: 512Mi }
+            limits: { cpu: "1", memory: 2Gi }

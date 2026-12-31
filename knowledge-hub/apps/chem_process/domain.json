@@ -1,0 +1,11 @@
+{
+  "kbId": "kb_chem_process_v1",
+  "appId": "app_chem_process",
+  "appSlug": "chem-process",
+  "templateId": "tpl_chem_process",
+  "name": "化工工艺知识库",
+  "storePath": "../化工rag/chem-rag-demo/data/store.json",
+  "profilePath": "contracts/examples/chem-process.profile.json",
+  "denseDim": 1024,
+  "embedModel": "bge-m3"
+}

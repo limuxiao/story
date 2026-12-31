@@ -1,0 +1,19 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web-app-runtime
+  namespace: knowledge-hub
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: web-app-runtime } }
+  template:
+    metadata:
+      labels: { app: web-app-runtime, kh.role: web-app-runtime }
+    spec:
+      containers:
+        - name: web-app-runtime
+          image: knowledge-hub/web-app-runtime:2.0.0
+          ports: [{ containerPort: 5174 }]
+          readinessProbe:
+            httpGet: { path: /, port: 5174 }
+            initialDelaySeconds: 5

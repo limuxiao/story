@@ -1,0 +1,524 @@
+{
+  "rabbit_version": "4.4.0",
+  "exchanges": [
+    {
+      "name": "kb.ingest",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "kb.eval",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "kb.event",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "kb.retry",
+      "vhost": "/",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "queues": [
+    {
+      "name": "q.ingest.parse",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "kb.retry",
+        "x-dead-letter-routing-key": "retry.5s.q.ingest.parse"
+      }
+    },
+    {
+      "name": "q.ingest.chunk",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "kb.retry",
+        "x-dead-letter-routing-key": "retry.5s.q.ingest.chunk"
+      }
+    },
+    {
+      "name": "q.ingest.embed",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "kb.retry",
+        "x-dead-letter-routing-key": "retry.5s.q.ingest.embed"
+      }
+    },
+    {
+      "name": "q.ingest.index",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "kb.retry",
+        "x-dead-letter-routing-key": "retry.5s.q.ingest.index"
+      }
+    },
+    {
+      "name": "q.eval.run",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "kb.retry",
+        "x-dead-letter-routing-key": "retry.5s.q.eval.run"
+      }
+    },
+    {
+      "name": "q.billing.usage",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "kb.retry",
+        "x-dead-letter-routing-key": "retry.5s.q.billing.usage"
+      }
+    },
+    {
+      "name": "q.observe.feedback",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "kb.retry",
+        "x-dead-letter-routing-key": "retry.5s.q.observe.feedback"
+      }
+    },
+    {
+      "name": "q.notify.doc",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "kb.retry",
+        "x-dead-letter-routing-key": "retry.5s.q.notify.doc"
+      }
+    },
+    {
+      "name": "q.retry.5s",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-message-ttl": 5000,
+        "x-dead-letter-exchange": "kb.retry",
+        "x-dead-letter-routing-key": "dlq"
+      }
+    },
+    {
+      "name": "q.retry.30s",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-message-ttl": 30000,
+        "x-dead-letter-exchange": "kb.retry",
+        "x-dead-letter-routing-key": "dlq"
+      }
+    },
+    {
+      "name": "q.retry.180s",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-message-ttl": 180000,
+        "x-dead-letter-exchange": "kb.retry",
+        "x-dead-letter-routing-key": "dlq"
+      }
+    },
+    {
+      "name": "q.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    }
+  ],
+  "bindings": [
+    {
+      "source": "kb.ingest",
+      "vhost": "/",
+      "destination": "q.ingest.parse",
+      "destination_type": "queue",
+      "routing_key": "ingest.parse",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.5s",
+      "destination_type": "queue",
+      "routing_key": "retry.5s.q.ingest.parse",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.30s",
+      "destination_type": "queue",
+      "routing_key": "retry.30s.q.ingest.parse",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.180s",
+      "destination_type": "queue",
+      "routing_key": "retry.180s.q.ingest.parse",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.ingest.parse",
+      "destination_type": "queue",
+      "routing_key": "requeue.q.ingest.parse",
+      "arguments": {}
+    },
+    {
+      "source": "kb.ingest",
+      "vhost": "/",
+      "destination": "q.ingest.chunk",
+      "destination_type": "queue",
+      "routing_key": "ingest.chunk",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.5s",
+      "destination_type": "queue",
+      "routing_key": "retry.5s.q.ingest.chunk",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.30s",
+      "destination_type": "queue",
+      "routing_key": "retry.30s.q.ingest.chunk",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.180s",
+      "destination_type": "queue",
+      "routing_key": "retry.180s.q.ingest.chunk",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.ingest.chunk",
+      "destination_type": "queue",
+      "routing_key": "requeue.q.ingest.chunk",
+      "arguments": {}
+    },
+    {
+      "source": "kb.ingest",
+      "vhost": "/",
+      "destination": "q.ingest.embed",
+      "destination_type": "queue",
+      "routing_key": "ingest.embed",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.5s",
+      "destination_type": "queue",
+      "routing_key": "retry.5s.q.ingest.embed",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.30s",
+      "destination_type": "queue",
+      "routing_key": "retry.30s.q.ingest.embed",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.180s",
+      "destination_type": "queue",
+      "routing_key": "retry.180s.q.ingest.embed",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.ingest.embed",
+      "destination_type": "queue",
+      "routing_key": "requeue.q.ingest.embed",
+      "arguments": {}
+    },
+    {
+      "source": "kb.ingest",
+      "vhost": "/",
+      "destination": "q.ingest.index",
+      "destination_type": "queue",
+      "routing_key": "ingest.index",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.5s",
+      "destination_type": "queue",
+      "routing_key": "retry.5s.q.ingest.index",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.30s",
+      "destination_type": "queue",
+      "routing_key": "retry.30s.q.ingest.index",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.180s",
+      "destination_type": "queue",
+      "routing_key": "retry.180s.q.ingest.index",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.ingest.index",
+      "destination_type": "queue",
+      "routing_key": "requeue.q.ingest.index",
+      "arguments": {}
+    },
+    {
+      "source": "kb.eval",
+      "vhost": "/",
+      "destination": "q.eval.run",
+      "destination_type": "queue",
+      "routing_key": "eval.run",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.5s",
+      "destination_type": "queue",
+      "routing_key": "retry.5s.q.eval.run",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.30s",
+      "destination_type": "queue",
+      "routing_key": "retry.30s.q.eval.run",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.180s",
+      "destination_type": "queue",
+      "routing_key": "retry.180s.q.eval.run",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.eval.run",
+      "destination_type": "queue",
+      "routing_key": "requeue.q.eval.run",
+      "arguments": {}
+    },
+    {
+      "source": "kb.event",
+      "vhost": "/",
+      "destination": "q.billing.usage",
+      "destination_type": "queue",
+      "routing_key": "chat.completed",
+      "arguments": {}
+    },
+    {
+      "source": "kb.event",
+      "vhost": "/",
+      "destination": "q.billing.usage",
+      "destination_type": "queue",
+      "routing_key": "usage.recorded",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.5s",
+      "destination_type": "queue",
+      "routing_key": "retry.5s.q.billing.usage",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.30s",
+      "destination_type": "queue",
+      "routing_key": "retry.30s.q.billing.usage",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.180s",
+      "destination_type": "queue",
+      "routing_key": "retry.180s.q.billing.usage",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.billing.usage",
+      "destination_type": "queue",
+      "routing_key": "requeue.q.billing.usage",
+      "arguments": {}
+    },
+    {
+      "source": "kb.event",
+      "vhost": "/",
+      "destination": "q.observe.feedback",
+      "destination_type": "queue",
+      "routing_key": "feedback.created",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.5s",
+      "destination_type": "queue",
+      "routing_key": "retry.5s.q.observe.feedback",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.30s",
+      "destination_type": "queue",
+      "routing_key": "retry.30s.q.observe.feedback",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.180s",
+      "destination_type": "queue",
+      "routing_key": "retry.180s.q.observe.feedback",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.observe.feedback",
+      "destination_type": "queue",
+      "routing_key": "requeue.q.observe.feedback",
+      "arguments": {}
+    },
+    {
+      "source": "kb.event",
+      "vhost": "/",
+      "destination": "q.notify.doc",
+      "destination_type": "queue",
+      "routing_key": "doc.ready",
+      "arguments": {}
+    },
+    {
+      "source": "kb.event",
+      "vhost": "/",
+      "destination": "q.notify.doc",
+      "destination_type": "queue",
+      "routing_key": "doc.failed",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.5s",
+      "destination_type": "queue",
+      "routing_key": "retry.5s.q.notify.doc",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.30s",
+      "destination_type": "queue",
+      "routing_key": "retry.30s.q.notify.doc",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.retry.180s",
+      "destination_type": "queue",
+      "routing_key": "retry.180s.q.notify.doc",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.notify.doc",
+      "destination_type": "queue",
+      "routing_key": "requeue.q.notify.doc",
+      "arguments": {}
+    },
+    {
+      "source": "kb.retry",
+      "vhost": "/",
+      "destination": "q.dlq",
+      "destination_type": "queue",
+      "routing_key": "dlq",
+      "arguments": {}
+    }
+  ],
+  "policies": [],
+  "parameters": []
+}

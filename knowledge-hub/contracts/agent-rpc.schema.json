@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knowledge-hub.local/contracts/agent-rpc.schema.json",
+  "title": "AgentRpc",
+  "version": "1.1.0",
+  "description": "后端 ↔ Agent 端调用契约（扁平请求体，对齐 v2.0 7.3）。SSE 事件顺序见 sseEvents；服务间 gRPC 契约见 contracts/proto/agent_rpc.proto。所有调用必须携带 trace_id。",
+  "type": "object",
+  "required": ["trace_id", "app_id", "kb_ids", "question", "policy"],
+  "properties": {
+    "trace_id": { "type": "string", "minLength": 1 },
+    "app_id": { "type": "string", "minLength": 1 },
+    "tenant_id": { "type": "string" },
+    "user_id": { "type": "string" },
+    "session_id": { "type": "string" },
+    "kb_ids": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+    "question": { "type": "string", "minLength": 1 },
+    "policy": {
+      "type": "object",
+      "required": ["channels", "top_k", "refusal", "citation_style", "system_prompt"],
+      "properties": {
+        "channels": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["entity", "lexical", "vector", "table", "sparse", "bm25"] }
+        },
+        "top_k": { "type": "integer", "minimum": 1 },
+        "rerank": { "type": "boolean", "default": true },
+        "refusal": {
+          "type": "object",
+          "required": ["mode", "min_score"],
+          "properties": {
+            "mode": { "type": "string", "enum": ["hard", "soft", "pass"] },
+            "min_score": { "type": "number", "minimum": 0, "maximum": 1 }
+          }
+        },
+        "citation_style": { "type": "string", "enum": ["[n]", "【n】"] },
+        "system_prompt": { "type": "string" },
+        "chunking": { "type": "object" },
+        "query_understanding": { "type": "object" },
+        "acl": { "type": "array", "items": { "type": "string" } },
+        "context_budget": { "type": "integer", "minimum": 256 }
+      }
+    },
+    "history": { "type": "array", "items": { "type": "object" } },
+    "capabilities": {
+      "type": "object",
+      "description": "预留确定性工具 / 多 Agent 扩展位，v1 不启用"
+    },
+    "options": {
+      "type": "object",
+      "properties": {
+        "stream": { "type": "boolean" },
+        "topK": { "type": "integer" },
+        "temperature": { "type": "number" }
+      }
+    },
+    "access": {
+      "type": "object",
+      "properties": {
+        "mode": { "type": "string", "enum": ["public", "token", "member", "sso"] },
+        "allowedAcl": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  },
+  "sseEvents": {
+    "type": "array",
+    "description": "SSE 事件顺序：meta → reference → delta* → usage → done（异常以 error 收束）；每 15s 发送 : ping 心跳帧，帧带 id: 供 Last-Event-ID 断点续推",
+    "items": {
+      "type": "object",
+      "required": ["event"],
+      "properties": {
+        "id": { "type": "string" },
+        "event": { "type": "string", "enum": ["meta", "reference", "delta", "usage", "done", "error"] },
+        "data": { "type": "object" }
+      }
+    }
+  }
+}

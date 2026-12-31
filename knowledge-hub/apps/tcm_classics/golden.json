@@ -1,0 +1,63 @@
+{
+  "kbId": "kb_tcm_classics_v1",
+  "version": 1,
+  "cases": [
+    {
+      "id": "tcm_q1",
+      "question": "桂枝汤由哪些药物组成？",
+      "expect": {
+        "refuse": false,
+        "minCitation": 1,
+        "blockTypes": ["kv", "citation"],
+        "mustContain": ["芍药"]
+      }
+    },
+    {
+      "id": "tcm_q2",
+      "question": "桂枝汤与哪些药材有关？",
+      "expect": {
+        "refuse": false,
+        "minCitation": 1,
+        "blockTypes": ["relation", "citation"]
+      }
+    },
+    {
+      "id": "tcm_q3",
+      "question": "麻黄汤由哪些药物组成？",
+      "expect": {
+        "refuse": false,
+        "minCitation": 1,
+        "blockTypes": ["kv", "citation"],
+        "mustContain": ["杏仁"]
+      }
+    },
+    {
+      "id": "tcm_q4",
+      "question": "《上古天真论》关于养生是怎么讲的？",
+      "expect": {
+        "refuse": false,
+        "minCitation": 1,
+        "blockTypes": ["citation"],
+        "mustContain": ["食饮有节"]
+      }
+    },
+    {
+      "id": "tcm_q5",
+      "question": "往来寒热、胸胁苦满见于一首什么方？",
+      "expect": {
+        "refuse": false,
+        "minCitation": 1,
+        "blockTypes": ["citation"],
+        "mustContain": ["小柴胡汤"]
+      }
+    },
+    {
+      "id": "tcm_q6",
+      "question": "某医院 2026 年门诊量是多少？",
+      "expect": {
+        "refuse": true,
+        "reason": "样例语料中无门诊量数据"
+      }
+    }
+  ]
+}

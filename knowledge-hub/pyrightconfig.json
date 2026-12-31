@@ -1,0 +1,8 @@
+{
+  "venvPath": "ai",
+  "venv": ".venv",
+  "extraPaths": ["ai", "ai/.venv/lib/python3.12/site-packages"],
+  "include": ["ai", "tests", "apps"],
+  "exclude": ["**/__pycache__", "**/.venv", "services/**/target", "**/node_modules"],
+  "typeCheckingMode": "standard"
+}

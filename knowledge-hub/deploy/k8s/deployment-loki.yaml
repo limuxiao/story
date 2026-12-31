@@ -1,0 +1,24 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loki
+  namespace: knowledge-hub
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: loki } }
+  template:
+    metadata: { labels: { app: loki, kh.role: observability } }
+    spec:
+      containers:
+        - name: loki
+          image: grafana/loki:3.4.2
+          args: ["-config.file=/etc/loki/loki-config.yaml"]
+          ports: [{ containerPort: 3100 }]
+          volumeMounts:
+            - { name: config, mountPath: /etc/loki/loki-config.yaml, subPath: loki-config.yaml }
+            - { name: data, mountPath: /loki }
+      volumes:
+        - name: config
+          configMap: { name: kh-loki-config }
+        - name: data
+          emptyDir: {}

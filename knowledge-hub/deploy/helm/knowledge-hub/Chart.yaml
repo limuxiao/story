@@ -1,0 +1,9 @@
+apiVersion: v2
+name: knowledge-hub
+description: KnowledgeHub 知识库中台（Gateway + Platform Service + Python Agent + gRPC + MQ + OTel）
+type: application
+version: 2.0.0
+appVersion: "2.0.0"
+keywords: [knowledge-hub, rag, llm, milvus, opentelemetry]
+maintainers:
+  - name: knowledge-hub-team

@@ -21,6 +21,9 @@
     <a href="#problem">问题</a>
     <a href="#model">心智模型</a>
     <a href="#walk">从零跑通</a>
+    <a href="#spring-rabbit">Spring Boot · RabbitMQ</a>
+    <a href="#spring-kafka">Spring Boot · Kafka</a>
+    <a href="#reply">发送者如何得知</a>
     <a href="#debug">失败现场</a>
     <a href="#terms">名词对照</a>
     <a href="#architect">架构取舍</a>
@@ -73,7 +76,7 @@ Kafka：分区日志（消息按保留期删除，可回放，适合「事件流
 </table>
 
 <h2 id="walk">三、从零跑通：先跑最小例子，一次只加一个概念</h2>
-<div class="note ok"><strong>先读这一段，别被后面的生产代码吓退。</strong>上一版这一节一上来就是 Spring 配置 + 手动 ack + 死信队列 + Outbox + Kafka 分区，那是「上线最终形态」，不是学习顺序。这次改成 <strong>9 个小步骤</strong>：每一步只增加一个新概念，代码控制在 10~20 行，先看到现象，再理解为什么。示例用 Python 写，是因为十几行就能把消息队列的行为看清，不用先搭一个 Spring 工程；熟悉 Java 的同学请在第 8 步看与 Spring Boot 的对照。第一遍请跳过所有「生产」字样，只跟着敲第 0~5 步。</div>
+<div class="note ok"><strong>先读这一段，别被后面的生产代码吓退。</strong>上一版这一节一上来就是 Spring 配置 + 手动 ack + 死信队列 + Outbox + Kafka 分区，那是「上线最终形态」，不是学习顺序。这次改成 <strong>11 个小步骤</strong>：每一步只增加一个新概念，代码控制在 10~20 行，先看到现象，再理解为什么。示例用 Python 写，是因为十几行就能把消息队列的行为看清，不用先搭一个 Spring 工程；熟悉 Java 的同学请在第 8~10 步看与 Spring Boot 的对照和可直接落地的完整配置，第 11 步专门回答「发送者怎么知道消息被处理了」。第一遍请跳过所有「生产」字样，只跟着敲第 0~5 步。</div>
 <pre>本节路线（每步都先跑通，再进入下一步）
 
   第 0 步  起服务：Docker 启动 RabbitMQ 与 Kafka
@@ -84,7 +87,10 @@ Kafka：分区日志（消息按保留期删除，可回放，适合「事件流
   第 5 步  Kafka 最小闭环：建 topic → 生产 → 消费 → 换组重读 → 看 LAG
   第 6 步  两张表总结：RabbitMQ 与 Kafka 到底差在哪
   第 7 步  从教学脚本到生产：还差哪些问题（第一遍可跳过）
-  第 8 步  与 Spring Boot / Spring Kafka 的写法对照（第一遍可跳过）</pre>
+  第 8 步  与 Spring Boot / Spring Kafka 的写法对照（第一遍可跳过）
+  第 9 步  Spring Boot 中真正用 RabbitMQ：配置、拓扑、生产者、消费者（第一遍可跳过）
+  第 10 步 Spring Boot 中真正用 Kafka：配置、生产者、消费者、错误处理（第一遍可跳过）
+  第 11 步 发送者怎么知道消息被处理了：confirm / ack / 业务回执三层确认</pre>
 
 <h3>第 0 步：把两个服务拉起来</h3>
 <p>准备：本机有 Docker，Python 3.9+。先建一个练习目录并安装 RabbitMQ 的 Python 客户端（Kafka 这一节先用官方命令行，不装额外包）：</p>
@@ -411,7 +417,217 @@ Partition:1 Offset:1  u1  SO-003 paid</code></pre>
 <tr><td>命令行生产者输入 <code>u1:SO-001</code></td><td><code>kafkaTemplate.send("tutorial-events", "u1", "SO-001")</code></td></tr>
 <tr><td><code>--group g1</code> 与 <code>--describe --group g1</code></td><td><code>@KafkaListener</code> + <code>spring.kafka.consumer.group-id: g1</code>，用管理工具看 LAG</td></tr>
 </table>
-<div class="note ok"><strong>学习建议：</strong>不要一开始就背 Spring 配置。先用第 1~5 步把「消息怎么流、什么时候删、失败去哪、为什么重复、积压怎么看」弄明白，再回头看第四节「三个失败现场」和第六节「架构师视角」，那时候每一项配置都能对应到你亲手做过的一个实验。</div>
+<div class="note ok"><strong>学习建议：</strong>不要一开始就背 Spring 配置。先用第 1~5 步把「消息怎么流、什么时候删、失败去哪、为什么重复、积压怎么看」弄明白，再回头看第 8~10 步的 Spring Boot 落地代码、第四节「三个失败现场」和第六节「架构师视角」，那时候每一项配置都能对应到你亲手做过的一个实验。</div>
+
+<h3 id="spring-rabbit">第 9 步：Spring Boot 中真正用 RabbitMQ</h3>
+<p>把第 2~4 步的 Python 动作逐个翻译成 Spring AMQP。下面基于 Spring Boot 3.x（Java 17），依赖只有一个：</p>
+<pre><code>&lt;!-- pom.xml --&gt;
+&lt;dependency&gt;
+  &lt;groupId&gt;org.springframework.boot&lt;/groupId&gt;
+  &lt;artifactId&gt;spring-boot-starter-amqp&lt;/artifactId&gt;
+&lt;/dependency&gt;</code></pre>
+<p><strong>9.1 配置 <code>application.yml</code>：</strong>把「发布确认、手动 ack、prefetch、重试」全部打开，对应第 2 步那张表。</p>
+<pre><code>spring:
+  rabbitmq:
+    host: localhost
+    port: 5672
+    username: guest
+    password: guest
+    virtual-host: /
+    publisher-confirm-type: correlated   # 生产者确认：Broker 落盘后回调
+    publisher-returns: true              # 消息不可路由时退回
+    template:
+      mandatory: true                    # 配合 returns，否则不可路由的消息被静默丢弃
+    listener:
+      simple:
+        acknowledge-mode: manual         # 手动 ack，默认 auto 会先确认后处理
+        prefetch: 10                     # 一次最多拿 10 条未确认消息
+        concurrency: 4                   # 消费者并发数
+        max-concurrency: 8
+        retry:                           # 业务异常本地重试，耗尽后交给 DLQ
+          enabled: true
+          max-attempts: 3
+          initial-interval: 1000
+          multiplier: 2
+          max-interval: 10000</code></pre>
+<p><strong>9.2 拓扑（Exchange / Queue / Binding / DLX）：</strong>把第 3、4 步的声明集中到一个 Bean，生产者和消费者共用一份，避免参数不一致导致 <code>PRECONDITION_FAILED</code>。</p>
+<pre><code>@Configuration
+public class RabbitTopology {
+    public static final String EXCHANGE = "order.events";
+    public static final String QUEUE    = "coupon.q";
+    public static final String DLX      = "dlx.order";
+    public static final String DLQ      = "coupon.dlq";
+    public static final String RK       = "order.created";
+
+    @Bean TopicExchange orderEvents() {
+        return new TopicExchange(EXCHANGE, true, false);          // durable=true
+    }
+    @Bean DirectExchange dlx() {
+        return new DirectExchange(DLX, true, false);
+    }
+    @Bean Queue couponQueue() {
+        return QueueBuilder.durable(QUEUE)
+                .deadLetterExchange(DLX)                        // 拒绝/过期/超长 → DLX
+                .deadLetterRoutingKey("failed")
+                .build();
+    }
+    @Bean Queue couponDlq() { return QueueBuilder.durable(DLQ).build(); }
+    @Bean Binding couponBinding() {
+        return BindingBuilder.bind(couponQueue()).to(orderEvents()).with(RK);
+    }
+    @Bean Binding dlqBinding() {
+        return BindingBuilder.bind(couponDlq()).to(dlx()).with("failed");
+    }
+}</code></pre>
+<p><strong>9.3 生产者：</strong>用 <code>RabbitTemplate</code> 发消息，配 <code>ConfirmCallback</code>（Broker 是否收下）和 <code>ReturnCallback</code>（是否路由到队列），并给每条消息带一个 <code>correlationData</code> ID 便于对账。</p>
+<pre><code>@Service
+public class OrderPublisher {
+    private final RabbitTemplate rabbitTemplate;
+
+    public OrderPublisher(RabbitTemplate rabbitTemplate) {
+        this.rabbitTemplate = rabbitTemplate;
+        rabbitTemplate.setConfirmCallback((data, ack, cause) -&gt; {
+            if (!ack) log.error("Broker 未确认，消息可能未落盘: id={}, cause={}",
+                                data.getId(), cause);
+        });
+        rabbitTemplate.setReturnsCallback(ret -&gt;
+            log.error("消息无法路由到任何队列: {}", ret.getMessage()));
+    }
+
+    public void publishCreated(String orderNo) {
+        String msgId = UUID.randomUUID().toString();
+        CorrelationData cd = new CorrelationData(msgId);
+        rabbitTemplate.convertAndSend(
+            RabbitTopology.EXCHANGE, RabbitTopology.RK, orderNo,
+            msg -&gt; {
+                msg.getMessageProperties().setDeliveryMode(MessageDeliveryMode.PERSISTENT); // 消息持久化
+                msg.getMessageProperties().setMessageId(msgId);
+                return msg;
+            }, cd); // 对应第 2 步的 durable + delivery_mode=2 + confirm_delivery()
+    }
+}</code></pre>
+<p><strong>9.4 消费者：</strong><code>@RabbitListener</code> 等价于 <code>basic_consume</code>；手动 ack 要自己调 <code>channel.basicAck</code>，失败用 <code>basicNack(requeue=false)</code> 送进 DLQ 而不是无限重回队列。</p>
+<pre><code>@Component
+public class CouponConsumer {
+    private final CouponService couponService; // 内部用唯一索引做幂等，见第四节现场 2
+
+    @RabbitListener(queues = RabbitTopology.QUEUE)
+    public void onMessage(String orderNo, Channel channel,
+                          @Header(AmqpHeaders.DELIVERY_TAG) long tag) throws IOException {
+        try {
+            couponService.issueOnce(orderNo);                 // 业务处理（幂等）
+            channel.basicAck(tag, false);                    // 成功后才确认，Broker 此时才删消息
+        } catch (Exception e) {
+            log.error("发券失败，送入死信队列: {}", orderNo, e);
+            channel.basicNack(tag, false, false);            // requeue=false → DLX → coupon.dlq
+        }
+    }
+}</code></pre>
+<div class="note warn"><strong>两个 Spring 特有的坑：</strong>第一，配了 <code>listener.simple.retry.enabled=true</code> 时，本地重试期间 <code>channel</code> 会被 Spring 接管，别再在 <code>catch</code> 里反复 <code>basicNack</code>——要么只靠框架重试 + 耗尽后自动进 DLQ（不手动 ack/nack），要么关闭框架重试、自己用 <code>basicAck/basicNack</code> 控制，二者选一；上面示例以手写 ack 为主，若要启用框架重试，删掉手动 ack/nack 并让异常抛出即可。第二，<code>ConfirmCallback</code> 只保证「Broker 收到了」，<code>ReturnCallback</code> 才告诉你「有没有队列接住」，两个回调要一起看。</div>
+
+<h3 id="spring-kafka">第 10 步：Spring Boot 中真正用 Kafka</h3>
+<p>依赖换成 <code>spring-kafka</code>，核心是把「<code>acks=all</code> + 幂等 producer + 手动提交 offset + 失败进 DLT」配齐。</p>
+<pre><code>&lt;!-- pom.xml --&gt;
+&lt;dependency&gt;
+  &lt;groupId&gt;org.springframework.kafka&lt;/groupId&gt;
+  &lt;artifactId&gt;spring-kafka&lt;/artifactId&gt;
+&lt;/dependency&gt;</code></pre>
+<p><strong>10.1 配置 <code>application.yml</code>：</strong></p>
+<pre><code>spring:
+  kafka:
+    bootstrap-servers: localhost:9092
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      acks: all                     # 所有 ISR 确认才算成功，对应第四节现场 1
+      enable-idempotence: true      # 幂等 producer，防止重试产生重复消息
+      retries: 10
+      properties:
+        max.in.flight.requests.per.connection: 5
+    consumer:
+      group-id: coupon-svc          # 不同下游用不同 group
+      auto-offset-reset: earliest
+      enable-auto-commit: false     # 关掉自动提交，业务成功后手动提交 offset
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.StringDeserializer
+    listener:
+      ack-mode: manual_immediate    # 配合 Acknowledgment.acknowledge()
+      concurrency: 6                # 不超过 topic 分区数，否则多余实例空转</code></pre>
+<p><strong>10.2 Topic 与生产者：</strong>用 <code>key=orderNo</code> 保证同一订单进同一分区、局部有序；<code>send()</code> 返回 <code>CompletableFuture</code>，可以在回调里处理发送失败。</p>
+<pre><code>@Configuration
+public class KafkaTopics {
+    @Bean NewTopic orderEvents() {
+        return TopicBuilder.name("order-events").partitions(12).replicas(3).build(); // 本机练习 replicas=1
+    }
+}
+
+@Service
+public class OrderEventProducer {
+    private final KafkaTemplate&lt;String, String&gt; kafkaTemplate;
+    public OrderEventProducer(KafkaTemplate&lt;String, String&gt; kafkaTemplate) {
+        this.kafkaTemplate = kafkaTemplate;
+    }
+    public void publishCreated(String orderNo, String body) {
+        kafkaTemplate.send("order-events", orderNo, body)   // key=orderNo
+            .whenComplete((result, ex) -&gt; {
+                if (ex != null) log.error("发送失败: {}", orderNo, ex);
+                else log.info("已写入 partition={} offset={}",
+                    result.getRecordMetadata().partition(),
+                    result.getRecordMetadata().offset());
+            });
+    }
+}</code></pre>
+<p><strong>10.3 消费者 + 失败进 DLT：</strong>业务成功才 <code>ack.acknowledge()</code>；持续失败的异常由 <code>DefaultErrorHandler</code> 退避重试，耗尽后转投 <code>order-events.dlt</code> 并告警，不堵住主分区。</p>
+<pre><code>@Component
+public class CouponKafkaConsumer {
+    @KafkaListener(topics = "order-events", groupId = "coupon-svc")
+    public void onEvent(ConsumerRecord&lt;String, String&gt; record, Acknowledgment ack) {
+        couponService.issueOnce(record.key(), record.value()); // 幂等：去重表/唯一索引
+        ack.acknowledge();                                     // 业务成功才提交 offset
+    }
+}
+
+@Configuration
+public class KafkaErrorConfig {
+    @Bean DefaultErrorHandler errorHandler(KafkaTemplate&lt;String, String&gt; template) {
+        var recoverer = new DeadLetterPublishingRecoverer(template,
+            (record, ex) -&gt; new TopicPartition(record.topic() + ".dlt", record.partition()));
+        return new DefaultErrorHandler(recoverer, new FixedBackOff(1000L, 3)); // 退避重试 3 次后进 DLT
+    }
+}</code></pre>
+<div class="note"><strong>和 Python 版对照：</strong><code>KafkaTemplate.send</code> 对应命令行 producer（加了 key 才保序）；<code>@KafkaListener</code> 对应 <code>kafka-console-consumer.sh --group</code>；<code>Acknowledgment.acknowledge()</code> 就是「提交 offset」，<code>DefaultErrorHandler + DLT</code> 是 RabbitMQ 死信队列在 Kafka 侧的等价物（Kafka 没有原生 DLQ，靠框架把失败消息重投到专用 topic）。</div>
+
+<h3 id="reply">第 11 步：发送者怎么知道消息被「处理」了？</h3>
+<p>这是读手册时最容易卡住的地方：<strong>消费者用 <code>basicAck</code> / <code>acknowledge()</code> 确认的是「我处理完了，Broker 可以删了」，这个确认是发给 Broker 的，不会传回给生产者。</strong>生产者能拿到的反馈分三层，各管一段，别混为一谈：</p>
+<table>
+<tr><th>层次</th><th>谁发给谁</th><th>能证明什么</th><th>不能证明什么</th></tr>
+<tr><td>① 发布确认<br>RabbitMQ <code>ConfirmCallback</code> / Kafka <code>acks=all</code></td><td>Broker → 生产者</td><td>Broker 已接收并落盘（Kafka 为已同步到 ISR）</td><td>有没有队列/topic 接住、消费者有没有处理、业务成没成功</td></tr>
+<tr><td>② 消费确认<br>RabbitMQ <code>basicAck</code> / Kafka 提交 offset</td><td>消费者 → Broker</td><td>这条消息可以从队列删除 / offset 可以前进</td><td>生产者无从得知；而且 ack 只代表消费者「报告成功」，不代表业务真的生效（重复消费、下游失败仍可能发生）</td></tr>
+<tr><td>③ 业务回执<br>RPC Reply / 结果事件 / 状态表</td><td>消费者 → 生产者（业务层自己实现）</td><td>业务到底处理成功还是失败</td><td>MQ 本身不提供，必须由业务代码补齐</td></tr>
+</table>
+<p>所以直接回答你的问题：<strong>只靠 RabbitMQ 自身，发送者不知道消息被处理了，最多通过 publisher confirm 知道「Broker 收下了」。</strong>要真的知道「被处理了」，有两条路，按场景选：</p>
+
+<p><strong>方案 A：请求-应答（Reply-To / RPC）——适合「发一条、等一个结果」。</strong>RabbitMQ 原生支持：生产者发消息时带 <code>reply_to</code> 回调队列和 <code>correlation_id</code> 关联号，消费者处理完把结果发到 <code>reply_to</code>，生产者按 <code>correlation_id</code> 对上号。Spring AMQP 把这套封装成 <code>RabbitTemplate.convertSendAndReceive</code>（同步阻塞）或 <code>AsyncRabbitTemplate</code>（返回 <code>CompletableFuture</code>，不占线程）：</p>
+<pre><code>// 生产者：发请求并等待消费者返回的业务结果
+public String requestCreate(String orderNo) {
+    return (String) rabbitTemplate.convertSendAndReceive(
+        "order.rpc.exchange", "order.create", orderNo);   // 内部自动建临时回调队列 + correlation_id
+}
+
+// 消费者：@RabbitListener 方法的返回值会自动发回 reply_to 队列
+@RabbitListener(queues = "order.create.queue")
+public String handleCreate(String orderNo) {
+    return orderService.createAndReturnResult(orderNo);   // 例如 "SUCCESS" 或 "OUT_OF_STOCK"
+}</code></pre>
+<p>Kafka 侧对应 <code>ReplyingKafkaTemplate</code>（请求头带 <code>KafkaHeaders.REPLY_TOPIC</code> 和 <code>CORRELATION_ID</code>）。<strong>代价：</strong>把异步又变回了同步等待，主链路重新受下游耗时和故障影响，必须设超时；所以只适合确需即时结果的场景（如 RPC 式调用），不适合「下单后异步发券」这类火后不管的链路。</p>
+
+<p><strong>方案 B：业务回执 / 状态表 + 结果事件（推荐，异步链路的标准做法）。</strong>不追求「发一条立刻等到返回」，而是让消费者把处理结果落到业务上，生产者/上游通过三种方式感知：</p>
+<ol>
+  <li><strong>状态表：</strong>消费者处理成功就更新业务表（如 <code>t_order.status='COUPON_ISSUED'</code> 或写一张 <code>t_outbox_result(msg_id, status, error)</code>），发起方查表或定时对账（第四节现场 1 末尾的补偿 SQL 就是这个思路）。</li>
+  <li><strong>结果事件：</strong>消费者处理完再发一条 <code>order.coupon.issued</code> / <code>order.coupon.failed</code>，原发起方订阅这个事件做后续动作或告警——这就是第六节「事件流」的用法。</li>
+  <li><strong>失败进 DLQ + 告警：</strong>处理失败的消息落进 <code>coupon.dlq</code> / <code>order-events.dlt</code>，监控队列深度并人工或定时重放，保证「不会静默丢」。</li>
+</ol>
+<div class="note ok"><strong>一句话记住：</strong>① confirm 答「Broker 收没收到」，② ack 答「消费者让不让 Broker 删」，③ 业务回执才答「事情到底办成没办成」。前两层由 MQ 提供，第三层必须业务自己建；而因为第②层到第③层之间总有窗口（进程崩溃、下游失败），「不丢 + 幂等 + 对账」才是端到端可靠的完整答案，而不是指望某个 ack。</div>
 
 <h2 id="debug">四、三个失败现场</h2>
 <div class="debug">

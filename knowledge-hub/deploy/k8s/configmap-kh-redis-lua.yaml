@@ -1,0 +1,28 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kh-redis-lua
+  namespace: knowledge-hub
+data:
+  ratelimit.lua: |
+    local rate  = tonumber(ARGV[1])
+    local burst = tonumber(ARGV[2])
+    local now   = tonumber(ARGV[3])
+    local ttl   = tonumber(ARGV[4])
+    if not rate or not burst or not now or not ttl or rate <= 0 or burst <= 0 or ttl <= 0 then
+      return {0, 0, -1}
+    end
+    local state = redis.call('HMGET', KEYS[1], 'tokens', 'ts')
+    local tokens = tonumber(state[1]) or burst
+    local ts = tonumber(state[2]) or now
+    tokens = math.min(burst, tokens + math.max(0, now - ts) / 1000.0 * rate)
+    local allowed, reset = 0, 0
+    if tokens >= 1 then
+      tokens = tokens - 1
+      allowed = 1
+    else
+      reset = math.ceil((1 - tokens) / rate * 1000)
+    end
+    redis.call('HSET', KEYS[1], 'tokens', tokens, 'ts', now)
+    redis.call('PEXPIRE', KEYS[1], ttl)
+    return {allowed, math.floor(tokens), reset}

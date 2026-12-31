@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knowledge-hub.local/contracts/evidence-block.schema.json",
+  "title": "EvidenceBlock",
+  "version": "1.0.0",
+  "description": "SSE reference 事件中的结构化展示块协议，驱动通用应用前端按 type 分发渲染。扩展 v1.0 8.2 的文本引用字段。",
+  "oneOf": [
+    { "$ref": "#/$defs/CitationBlock" },
+    { "$ref": "#/$defs/KvBlock" },
+    { "$ref": "#/$defs/TableBlock" },
+    { "$ref": "#/$defs/RelationBlock" }
+  ],
+  "$defs": {
+    "CitationBlock": {
+      "type": "object",
+      "required": ["type", "idx", "docId", "title", "text", "score"],
+      "properties": {
+        "type": { "const": "citation" },
+        "idx": { "type": "integer", "minimum": 1 },
+        "docId": { "type": "string" },
+        "title": { "type": "string" },
+        "headingPath": { "type": "array", "items": { "type": "string" } },
+        "versionTag": { "type": "string" },
+        "page": { "type": "integer" },
+        "charStart": { "type": "integer" },
+        "charEnd": { "type": "integer" },
+        "text": { "type": "string" },
+        "score": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "KvBlock": {
+      "type": "object",
+      "required": ["type", "label", "pairs", "sourceIdx"],
+      "properties": {
+        "type": { "const": "kv" },
+        "label": { "type": "string" },
+        "pairs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["key", "value"],
+            "properties": {
+              "key": { "type": "string" },
+              "value": {},
+              "unit": { "type": "string" }
+            }
+          }
+        },
+        "sourceIdx": { "type": "array", "items": { "type": "integer", "minimum": 1 } }
+      }
+    },
+    "TableBlock": {
+      "type": "object",
+      "required": ["type", "seriesName", "periodKey", "columns", "rows", "sourceIdx"],
+      "properties": {
+        "type": { "const": "table" },
+        "seriesName": { "type": "string" },
+        "periodKey": { "type": "string" },
+        "columns": { "type": "array", "items": { "type": "string" } },
+        "rows": { "type": "array", "items": { "type": "object" } },
+        "versionSeq": { "type": "integer" },
+        "validFrom": { "type": "string" },
+        "asOf": { "type": "string" },
+        "derivedColumns": { "type": "array", "items": { "type": "string" }, "description": "标注「非文档原文」的服务端计算列" },
+        "sourceIdx": { "type": "array", "items": { "type": "integer", "minimum": 1 } }
+      }
+    },
+    "RelationBlock": {
+      "type": "object",
+      "required": ["type", "center", "nodes", "edges", "sourceIdx"],
+      "properties": {
+        "type": { "const": "relation" },
+        "center": {
+          "type": "object",
+          "required": ["type", "name"],
+          "properties": { "type": { "type": "string" }, "name": { "type": "string" } }
+        },
+        "nodes": { "type": "array", "items": { "type": "object" } },
+        "edges": { "type": "array", "items": { "type": "object" } },
+        "sourceIdx": { "type": "array", "items": { "type": "integer", "minimum": 1 } }
+      }
+    }
+  }
+}

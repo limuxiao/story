@@ -1,0 +1,32 @@
+{
+  "appId": "app_tcm_classics",
+  "appSlug": "tcm-classics",
+  "name": "中医经典问答助手",
+  "status": "PUBLISHED",
+  "profileVersion": 1,
+  "kbIds": ["kb_tcm_classics_v1"],
+  "brand": {
+    "primaryColor": "#8C5A2B",
+    "title": "中医经典资料查询",
+    "welcome": "请输入古籍条文或方剂名称，例如「桂枝汤由哪些药物组成？」",
+    "suggestedQuestions": [
+      "桂枝汤由哪些药物组成？",
+      "桂枝汤与哪些药材有关？",
+      "麻黄汤由哪些药物组成？",
+      "《上古天真论》关于养生是怎么讲的？"
+    ],
+    "disclaimer": "本内容为古籍教学样例，不构成医疗建议，请勿用于诊疗。"
+  },
+  "interaction": {
+    "multiTurn": true,
+    "stream": true,
+    "citationStyle": "[n]",
+    "emptyHint": "试试输入方剂名，如桂枝汤、麻黄汤、小柴胡汤",
+    "language": "zh-CN"
+  },
+  "widgets": ["citation", "kv", "table", "relation"],
+  "access": {
+    "mode": "public",
+    "allowedAcl": ["tcm-learner"]
+  }
+}

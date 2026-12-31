@@ -1,0 +1,13 @@
+# 私有密钥与本地环境
+.env
+.env.local
+*.env
+!deploy/.env.example
+
+# 本地依赖与构建产物
+.venv/
+node_modules/
+dist/
+target/
+__pycache__/
+*.pyc

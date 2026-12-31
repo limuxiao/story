@@ -1,0 +1,1052 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>KnowledgeHub 知识库中台 · 项目需求与技术方案</title>
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700;900&family=Noto+Serif+SC:wght@600;700&display=swap">
+<style>
+:root{
+  --bg:#f6f7f9;--panel:#ffffff;--ink:#14181f;--ink-2:#3d4654;--ink-3:#6b7688;
+  --line:#e2e6ec;--line-2:#eef1f5;--brand:#1f4fd8;--brand-soft:#eaf0ff;
+  --accent:#0e9f6e;--accent-soft:#e6f6ef;--warn:#c2760a;--warn-soft:#fdf3e2;
+  --danger-soft:#fdecea;--code-bg:#11161d;--code-ink:#cfd8e3;
+  --mono:"SFMono-Regular",ui-monospace,Menlo,Consolas,"Liberation Mono",monospace;
+  --sans:"Noto Sans SC","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.78;-webkit-font-smoothing:antialiased}
+.topbar{position:fixed;top:0;left:0;right:0;height:58px;z-index:60;background:rgba(255,255,255,.86);backdrop-filter:blur(14px);border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 26px;gap:14px}
+.topbar .brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:.2px}
+.logo{width:26px;height:26px;border-radius:7px;background:linear-gradient(135deg,#1f4fd8,#0e9f6e);display:grid;place-items:center;color:#fff;font-size:13px;font-weight:900}
+.topbar .ver{font-size:11px;color:var(--brand);background:var(--brand-soft);border:1px solid #d6e2ff;padding:1px 8px;border-radius:999px;font-weight:600}
+.topbar .spacer{flex:1}
+.topbar .meta{font-size:12px;color:var(--ink-3)}
+#progress{position:fixed;top:58px;left:0;height:2px;background:linear-gradient(90deg,#1f4fd8,#0e9f6e);width:0;z-index:61}
+.layout{display:grid;grid-template-columns:264px minmax(0,1fr);max-width:1500px;margin:0 auto;padding-top:58px}
+.side{position:sticky;top:58px;height:calc(100vh - 58px);overflow-y:auto;padding:26px 12px 60px 26px;border-right:1px solid var(--line)}
+.side h4{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--ink-3);margin:0 0 12px 8px;font-weight:700}
+.side a{display:block;padding:6px 10px;border-radius:7px;color:var(--ink-2);text-decoration:none;font-size:13.5px;line-height:1.5;border-left:2px solid transparent}
+.side a:hover{background:#eef1f6;color:var(--ink)}
+.side a.on{background:var(--brand-soft);color:var(--brand);font-weight:600;border-left-color:var(--brand)}
+.side a .n{font-family:var(--mono);font-size:11px;color:var(--ink-3);margin-right:7px}
+.side a.on .n{color:var(--brand)}
+main{padding:40px 52px 120px;max-width:1080px}
+h1{font-size:32px;line-height:1.32;margin:0 0 10px;letter-spacing:-.4px;font-weight:800}
+.subtitle{font-size:16px;color:var(--ink-3);margin:0 0 26px;font-weight:400}
+h2{font-size:23px;margin:64px 0 18px;padding-top:14px;letter-spacing:-.3px;border-top:1px solid var(--line);font-weight:700}
+h2 .idx{font-family:var(--mono);font-size:14px;color:var(--brand);margin-right:10px;font-weight:600}
+h3{font-size:17.5px;margin:34px 0 10px;font-weight:700;letter-spacing:-.1px}
+p{margin:10px 0}
+a{color:var(--brand)}
+ul,ol{padding-left:22px;margin:10px 0}
+li{margin:5px 0}
+code{font-family:var(--mono);font-size:12.5px;background:#eef1f6;color:#2c3646;padding:1.5px 5px;border-radius:4px;border:1px solid #e2e7ef;white-space:nowrap}
+pre{background:var(--code-bg);color:var(--code-ink);padding:18px 20px;border-radius:10px;overflow-x:auto;font-family:var(--mono);font-size:12.5px;line-height:1.7;margin:14px 0;border:1px solid #1d2530}
+pre code{background:none;border:none;padding:0;color:inherit;font-size:12.5px;white-space:pre}
+pre .c{color:#6b7a8d}pre .k{color:#7fb6ff}pre .s{color:#9ad7a0}
+.tw{overflow-x:auto;margin:16px 0;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+table{width:100%;border-collapse:collapse;font-size:13.5px;min-width:620px}
+th{background:#f2f5f9;text-align:left;padding:11px 14px;font-weight:700;color:var(--ink-2);border-bottom:1px solid var(--line);white-space:nowrap;font-size:12.5px}
+td{padding:11px 14px;border-bottom:1px solid var(--line-2);vertical-align:top;line-height:1.65}
+tr:last-child td{border-bottom:none}
+tbody tr:hover{background:#fafbfd}
+.mono td:first-child{font-family:var(--mono);font-size:12.5px}
+.callout{border-radius:10px;padding:15px 18px;margin:16px 0;font-size:14px;border:1px solid #d6e2ff;background:var(--brand-soft);color:#1b3a8f}
+.callout.warn{border-color:#f0d9ac;background:var(--warn-soft);color:#7a4a05}
+.callout.ok{border-color:#bfe6d3;background:var(--accent-soft);color:#0a6b4b}
+.callout .t{font-weight:700;display:block;margin-bottom:4px}
+.tag{display:inline-block;font-size:11.5px;padding:1.5px 8px;border-radius:999px;border:1px solid var(--line);background:#f7f9fb;color:var(--ink-3);font-weight:600;margin:0 4px 4px 0}
+.tag.b{background:var(--brand-soft);border-color:#d6e2ff;color:#1b3a8f}
+.tag.g{background:var(--accent-soft);border-color:#bfe6d3;color:#0a6b4b}
+.tag.o{background:var(--warn-soft);border-color:#f0d9ac;color:#7a4a05}
+.tag.r{background:var(--danger-soft);border-color:#f5c6c0;color:#8c2a20}
+.arch{display:flex;flex-direction:column;gap:9px;margin:20px 0 8px}
+.layer{border:1px solid var(--line);border-radius:11px;background:var(--panel);display:grid;grid-template-columns:112px 1fr;overflow:hidden}
+.layer .lb{background:#f4f7fb;border-right:1px solid var(--line);padding:14px 12px;font-size:12.5px;font-weight:700;color:var(--ink-2);display:flex;flex-direction:column;justify-content:center;gap:2px;text-align:center}
+.layer .lb span{font-size:10.5px;font-weight:500;color:var(--ink-3);letter-spacing:.06em}
+.layer .chips{display:flex;flex-wrap:wrap;gap:7px;padding:13px 15px;align-items:center}
+.chip{font-size:12.5px;padding:5px 11px;border-radius:7px;background:#f7f9fc;border:1px solid var(--line);color:var(--ink-2);font-weight:500}
+.chip.java{background:#fdf1ec;border-color:#f6d5c6;color:#8a3a17}
+.chip.py{background:#eaf3ff;border-color:#cbe0ff;color:#1a4d94}
+.chip.js{background:#eefaf4;border-color:#c8ecd9;color:#0a6b4b}
+.chip.db{background:#f3f0fd;border-color:#ddd5f7;color:#4b3596}
+.chip.infra{background:#f4f5f7;border-color:#e0e3e9;color:#4b5563}
+.chip.hl{background:#fff8e6;border-color:#f2dfa8;color:#7a5a00;font-weight:600}
+.flow{list-style:none;padding:0;margin:16px 0;counter-reset:step}
+.flow li{position:relative;padding:11px 0 11px 44px;border-left:2px solid var(--line-2);margin:0 0 0 14px;font-size:14px}
+.flow li:before{counter-increment:step;content:counter(step);position:absolute;left:-14px;top:11px;width:26px;height:26px;border-radius:50%;background:var(--panel);border:1px solid var(--line);display:grid;place-items:center;font-family:var(--mono);font-size:11.5px;font-weight:700;color:var(--brand)}
+.flow li:last-child{border-left-color:transparent}
+.flow b{color:var(--ink)}
+.grid2{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin:16px 0}
+.card{border:1px solid var(--line);border-radius:11px;background:var(--panel);padding:15px 17px}
+.card h5{margin:0 0 6px;font-size:14px;font-weight:700}
+.card p{margin:0;font-size:13px;color:var(--ink-2);line-height:1.65}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:14px 15px}
+.kpi .v{font-size:21px;font-weight:800;letter-spacing:-.5px;color:var(--brand);font-family:var(--mono)}
+.kpi .l{font-size:12px;color:var(--ink-3);margin-top:2px}
+.docinfo{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--line);border-radius:11px;overflow:hidden;background:var(--panel);margin:18px 0 0;font-size:13px}
+.di{padding:12px 15px;border-right:1px solid var(--line-2);border-bottom:1px solid var(--line-2)}
+.di .k{font-size:11px;color:var(--ink-3);letter-spacing:.06em;text-transform:uppercase}
+.di .v{font-weight:600;margin-top:2px}
+footer{border-top:1px solid var(--line);margin-top:70px;padding-top:22px;font-size:12.5px;color:var(--ink-3)}
+.menubtn{display:none}
+@media(max-width:1100px){
+  .layout{grid-template-columns:1fr}
+  .side{display:none;position:fixed;top:58px;left:0;width:270px;background:#fff;z-index:55;height:calc(100vh - 58px);box-shadow:0 8px 30px rgba(0,0,0,.12)}
+  .side.open{display:block}
+  .menubtn{display:grid;place-items:center;width:34px;height:34px;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:pointer;font-size:16px}
+  main{padding:28px 20px 100px;max-width:100%}
+  h1{font-size:25px}
+  .kpis,.docinfo{grid-template-columns:repeat(2,1fr)}
+  .grid2{grid-template-columns:1fr}
+  .layer{grid-template-columns:1fr}
+  .layer .lb{border-right:none;border-bottom:1px solid var(--line);text-align:left;flex-direction:row;justify-content:flex-start;gap:8px;padding:8px 13px}
+}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <button class="menubtn" id="menubtn">☰</button>
+  <div class="brand"><div class="logo">K</div>KnowledgeHub</div>
+  <span class="ver">v1.0 方案稿</span>
+  <div class="spacer"></div>
+  <div class="meta">知识库中台 · 需求与技术方案</div>
+</div>
+<div id="progress"></div>
+
+<div class="layout">
+  <aside class="side" id="side">
+    <h4>目录</h4>
+    <nav id="toc">
+      <a href="#s1"><span class="n">01</span>项目概述</a>
+      <a href="#s2"><span class="n">02</span>角色与核心场景</a>
+      <a href="#s3"><span class="n">03</span>功能需求</a>
+      <a href="#s4"><span class="n">04</span>总体架构</a>
+      <a href="#s5"><span class="n">05</span>技术选型</a>
+      <a href="#s6"><span class="n">06</span>数据设计</a>
+      <a href="#s7"><span class="n">07</span>RAG 设计</a>
+      <a href="#s8"><span class="n">08</span>接口与协议</a>
+      <a href="#s9"><span class="n">09</span>网关与安全</a>
+      <a href="#s10"><span class="n">10</span>SaaS 部署</a>
+      <a href="#s11"><span class="n">11</span>观测 · 沉淀 · 调优</a>
+      <a href="#s12"><span class="n">12</span>非功能与容量</a>
+      <a href="#s13"><span class="n">13</span>迭代路线</a>
+      <a href="#s14"><span class="n">14</span>风险与对策</a>
+      <a href="#s15"><span class="n">15</span>技能点清单</a>
+      <a href="#s16"><span class="n">16</span>附录</a>
+    </nav>
+  </aside>
+
+  <main>
+    <h1>KnowledgeHub 知识库中台<br>项目需求与技术方案</h1>
+    <p class="subtitle">一个可承载企业制度、桌游规则、中医经典、物理教材等多领域知识库的 SaaS 平台 —— 建库即应用</p>
+
+    <div class="docinfo">
+      <div class="di"><div class="k">文档版本</div><div class="v">v1.0 / 方案稿</div></div>
+      <div class="di"><div class="k">日期</div><div class="v">2026-12-29</div></div>
+      <div class="di"><div class="k">架构形态</div><div class="v">微服务 + SaaS 多租户</div></div>
+      <div class="di"><div class="k">交付范围</div><div class="v">需求 / 架构 / 选型 / 技能点</div></div>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi"><div class="v">0 行</div><div class="l">接入新领域的代码改动目标</div></div>
+      <div class="kpi"><div class="v">≤1.5s</div><div class="l">首字延迟 P95</div></div>
+      <div class="kpi"><div class="v">≥90%</div><div class="l">引用准确率门禁</div></div>
+      <div class="kpi"><div class="v">99.9%</div><div class="l">核心链路可用性</div></div>
+    </div>
+
+    <h2 id="s1"><span class="idx">01</span>项目概述</h2>
+
+    <h3>1.1 一句话定位</h3>
+    <p><strong>KnowledgeHub 是一个多租户知识库中台</strong>：用户在平台上创建知识库、配置解析与检索策略、上传或生成文档，平台据此自动派生出一个可用的问答应用（Web 页面 / 开放 API / 可嵌入组件 / 机器人），并持续提供观测、评测与调优能力。</p>
+
+    <div class="callout">
+      <span class="t">核心命题</span>
+      平台的价值不在于"能建很多库"，而在于<strong>新建一个领域的知识库到可用，成本趋近于零、且不需要改代码</strong>。所有技术设计都服务于这一个指标。
+    </div>
+
+    <h3>1.2 三级抽象模型</h3>
+    <p>平台必须把"知识"与"应用"解耦，否则会退化成一堆孤立的数据集。</p>
+    <div class="tw"><table>
+      <thead><tr><th style="width:150px">层级</th><th>定义</th><th>示例</th><th style="width:150px">生命周期</th></tr></thead>
+      <tbody>
+        <tr><td><strong>KB 知识库</strong></td><td>数据集 + 一整套策略（解析、切分、索引、检索、拒答阈值、评测套件、版本）</td><td><code>dnd-srd-2024</code>、<code>corp-policy</code>、<code>tcm-classics</code></td><td>长期演进，多版本共存</td></tr>
+        <tr><td><strong>App 应用实例</strong></td><td>面向用户的入口，绑定 1~N 个 KB，含交互形态、人设 Prompt、主题与权限</td><td>跑团速查（移动端）、制度助手（嵌入飞书）</td><td>可随时创建多个</td></tr>
+        <tr><td><strong>Platform 平台</strong></td><td>管理 KB 与 App，负责租户、任务、配额、评测、观测</td><td>控制台 + 开放 API + SDK</td><td>持续运营</td></tr>
+      </tbody>
+    </table></div>
+    <p>关系是<strong>多对多</strong>：一个 KB 可派生多个 App（不同形态、不同受众）；一个 App 可绑定多个 KB（跨库问答，如"制度 + 报销细则"）。</p>
+
+    <h3>1.3 设计目标与非目标</h3>
+    <div class="grid2">
+      <div class="card"><h5>目标</h5><p>新领域接入零代码；答案可溯源到段落；答不出来敢拒答；多版本知识可共存可追溯；能力可被第三方系统集成；成本与质量可度量。</p></div>
+      <div class="card"><h5>非目标（v1 明确不做）</h5><p>不做通用 Agent 编排平台；不做模型训练平台；不自研向量库；不做通用 BI；不做低代码建站。范围收敛是这类项目唯一能活下来的前提。</p></div>
+    </div>
+
+    <h3>1.4 术语表</h3>
+    <div class="tw"><table class="mono">
+      <thead><tr><th style="width:150px">术语</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>KB</td><td>Knowledge Base，知识库，平台的一等公民</td></tr>
+        <tr><td>Chunk</td><td>最小检索单元，携带 <code>heading_path</code> 与元数据</td></tr>
+        <tr><td>Hybrid Retrieval</td><td>稠密向量 + 稀疏（BM25）双路召回，RRF 融合</td></tr>
+        <tr><td>Rerank</td><td>Cross-Encoder 精排，把召回集收敛到最终上下文</td></tr>
+        <tr><td>Provenance</td><td>内容来源标记：人工上传 / 外部导入 / AI 生成 / 人工确认</td></tr>
+        <tr><td>Gate</td><td>质量门禁，评测指标不达标则禁止发布</td></tr>
+        <tr><td>QA 沉淀</td><td>把高频问答、无答案问题转化为知识资产与评测样本</td></tr>
+      </tbody>
+    </table></div>
+
+    <h2 id="s2"><span class="idx">02</span>角色与核心场景</h2>
+
+    <h3>2.1 角色</h3>
+    <div class="tw"><table>
+      <thead><tr><th style="width:140px">角色</th><th>职责</th><th>核心诉求</th></tr></thead>
+      <tbody>
+        <tr><td>租户管理员</td><td>开通租户、分配成员与配额、查看账单</td><td>成本可控、数据不出租户</td></tr>
+        <tr><td>知识库管理员</td><td>建库、配策略、导入文档、审发布、看覆盖率</td><td>接入快、质量可验证</td></tr>
+        <tr><td>知识编辑者</td><td>维护文档版本、审核 AI 生成内容、处理知识缺口任务</td><td>批量操作、状态清晰</td></tr>
+        <tr><td>应用开发者</td><td>绑定 KB 创建 App、接入开放 API / 嵌入组件</td><td>接口稳定、文档齐全</td></tr>
+        <tr><td>终端用户</td><td>提问、查看引用、反馈</td><td>答得快、答得准、能核对原文</td></tr>
+        <tr><td>平台运营</td><td>看租户健康度、成本、失败率、模型调用质量</td><td>可下钻、可告警</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>2.2 五个核心场景</h3>
+    <ol>
+      <li><strong>建库到上线</strong>：建 KB → 选领域模板 → 上传 30 篇文档 → 跑入库 → 手写 30 条评测 → 过 gate → 一键生成问答页与 API。</li>
+      <li><strong>多版本共存</strong>：同一 KB 内 2014 与 2024 规则并存，检索按版本过滤，答案标注版本，旧版可追溯不删。</li>
+      <li><strong>结构化 + 语义混合问</strong>："3 环以下、需要专注的法术" → 结构化过滤；"专注被打断怎么办" → 语义检索。同一个入口自动路由。</li>
+      <li><strong>知识缺口闭环</strong>：无答案问题聚类 → 生成草稿 → 人工审核 → 入库 → 覆盖率曲线上升。</li>
+      <li><strong>第三方集成</strong>：客户在自己的系统里嵌入组件，或用 API Key 调开放接口，用量计入租户配额。</li>
+    </ol>
+
+    <h2 id="s3"><span class="idx">03</span>功能需求</h2>
+    <p>按模块列，标注优先级：<span class="tag r">P0 必做</span><span class="tag o">P1 重要</span><span class="tag">P2 增强</span></p>
+
+    <h3>3.1 租户与身份（IAM）</h3>
+    <div class="tw"><table>
+      <thead><tr><th style="width:130px">功能</th><th>要点</th><th style="width:70px">优先级</th></tr></thead>
+      <tbody>
+        <tr><td>租户管理</td><td>开通 / 冻结 / 注销；套餐与配额（库数、文档数、token 额度、并发）</td><td><span class="tag r">P0</span></td></tr>
+        <tr><td>成员与角色</td><td>RBAC 角色 + 资源级 ACL；支持组织架构同步（SCIM / 通讯录）</td><td><span class="tag r">P0</span></td></tr>
+        <tr><td>认证</td><td>账号密码 + OAuth2/OIDC + SSO；JWT 短令牌 + Refresh Token</td><td><span class="tag r">P0</span></td></tr>
+        <tr><td>API Key</td><td>按 App 维度签发，可设作用域（只读/可写）、IP 白名单、过期时间</td><td><span class="tag o">P1</span></td></tr>
+        <tr><td>审计日志</td><td>谁在何时对哪个 KB/文档做了什么；不可删改，独立留存</td><td><span class="tag r">P0</span></td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>3.2 知识库管理</h3>
+    <ul>
+      <li><strong>建库向导</strong>：选领域模板（企业制度 / 法规条款 / 教材 / 游戏规则 / 问答对），模板决定默认切分、检索权重、Prompt 人设与拒答策略。</li>
+      <li><strong>策略配置</strong>：切分策略与参数、Embedding 模型、混合检索权重、top_k、重排开关、拒答阈值——全部可在 UI 调整并即时生效（配置热更新，走配置中心）。</li>
+      <li><strong>版本与时效</strong>：文档 <code>version_tag</code>、<code>effective_date</code>、<code>deprecated_at</code>；旧版本降权但保留可追溯。</li>
+      <li><strong>发布状态机</strong>：<code>DRAFT → REVIEWING → PUBLISHED → DEPRECATED → ARCHIVED</code>，AI 生成内容默认停在 REVIEWING。</li>
+      <li><strong>库级快照</strong>：配置 + 索引版本可整体回滚（"上周那版答得更好"要能回去）。</li>
+    </ul>
+
+    <h3>3.3 文档接入与解析</h3>
+    <div class="tw"><table>
+      <thead><tr><th style="width:120px">能力</th><th>说明</th><th style="width:70px">优先级</th></tr></thead>
+      <tbody>
+        <tr><td>上传</td><td>拖拽 / 批量 / 分片续传（大文件）；支持 pdf、docx、pptx、xlsx、md、html、txt、csv、json</td><td><span class="tag r">P0</span></td></tr>
+        <tr><td>URL 抓取</td><td>单页与深度抓取（同域限制、robots 遵守、去导航噪声）</td><td><span class="tag o">P1</span></td></tr>
+        <tr><td>连接器</td><td>飞书云文档、Confluence、Git 仓库、S3、开放 API（可插拔 Connector 注册表）</td><td><span class="tag o">P1</span></td></tr>
+        <tr><td>解析</td><td>版面分析、表格结构化、扫描件 OCR、多栏与页眉页脚处理；输出 Markdown + 结构树</td><td><span class="tag r">P0</span></td></tr>
+        <tr><td>增量同步</td><td>按 <code>checksum</code> 检测变更，只重算变动 chunk；删除级联清理 Milvus 向量</td><td><span class="tag r">P0</span></td></tr>
+        <tr><td>批量导入</td><td>ZIP 包、目录树、CSV 元数据表（批量打标签）</td><td><span class="tag o">P1</span></td></tr>
+        <tr><td>解析预览</td><td>入库前人工看一眼切分结果，可视化调整边界</td><td><span class="tag o">P1</span></td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>3.4 检索与问答</h3>
+    <ul>
+      <li><strong>查询理解</strong>：指代消解（多轮）、错别字纠正、术语归一（Advantage→优势）、查询改写与多查询扩展。</li>
+      <li><strong>路由</strong>：判断走结构化过滤还是语义检索，或两者并行。</li>
+      <li><strong>混合检索</strong>：稠密 + 稀疏双路，RRF 融合，Cross-Encoder 重排。</li>
+      <li><strong>生成</strong>：SSE 流式输出；引用角标 <code>[1][2]</code> 与正文同步下发；答案结构与长度按 KB 策略约束。</li>
+      <li><strong>拒答</strong>：分数低于阈值时明确说"没找到"，并给出相近内容与换问法建议。<strong>宁拒不编是产品红线。</strong></li>
+      <li><strong>会话</strong>：多轮上下文、会话持久化、历史检索、分享链接。</li>
+      <li><strong>反馈</strong>：点赞/点踩/纠正答案，携带 traceId 落库，进入沉淀链路。</li>
+    </ul>
+
+    <h3>3.5 应用实例（App）</h3>
+    <div class="tw"><table>
+      <thead><tr><th style="width:120px">形态</th><th>说明</th><th style="width:70px">优先级</th></tr></thead>
+      <tbody>
+        <tr><td>Web 问答页</td><td>平台自动生成，可配主题色、Logo、欢迎语、推荐问题；支持独立域名</td><td><span class="tag r">P0</span></td></tr>
+        <tr><td>开放 API</td><td>REST + SSE，API Key 鉴权，按 App 计费</td><td><span class="tag r">P0</span></td></tr>
+        <tr><td>嵌入组件</td><td>一段 <code>&lt;script&gt;</code> 或 iframe / Web Component，嵌入客户站点</td><td><span class="tag o">P1</span></td></tr>
+        <tr><td>IM 机器人</td><td>飞书/企微/Slack 机器人，@ 即答</td><td><span class="tag o">P1</span></td></tr>
+        <tr><td>工具化（Agent）</td><td>绑定确定性工具（如掷骰、汇率换算、查工单），写操作前必须人工确认</td><td><span class="tag">P2</span></td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>3.6 观测 · 评测 · 沉淀 · 调优</h3>
+    <p>这四件事在多数项目里被塞进"后台管理"，这里必须作为一等模块，详见 <a href="#s11">第 11 章</a>。要点：</p>
+    <ul>
+      <li>三维下钻观测：租户 / 知识库 / 应用，指标含 token、成本、首字延迟、召回命中、引用准确、拒答率、点踩率。</li>
+      <li>评测平台化：评测集是 KB 的附属资源，支持批量跑、指标计算、Gate 卡发布、版本对比。</li>
+      <li>问答沉淀：高赞回答→候选 FAQ；无答案问题→缺口任务；QA 对→few-shot 与评测样本。</li>
+      <li>提示词与结果调优：Prompt 版本管理（semver）+ 灰度 + A/B；阈值扫描；输出结构约束与自检重写。</li>
+      <li>微调：意图分类、查询改写等小模型 LoRA；Embedding 领域微调；用沉淀数据构造训练集。</li>
+    </ul>
+
+    <h3>3.7 计量与配额</h3>
+    <ul>
+      <li>按 token / 请求数 / 存储量三维计量，实时扣减配额，超限降级（走小模型或直接拒绝）而非硬中断。</li>
+      <li>账单按租户出，支持成本下钻到 KB 与 App。</li>
+      <li>预算告警：租户月度成本到 80% 触发通知。</li>
+    </ul>
+
+    <h2 id="s4"><span class="idx">04</span>总体架构</h2>
+
+    <h3>4.1 分层架构图</h3>
+    <div class="arch">
+      <div class="layer">
+        <div class="lb">接入层<span>CLIENT</span></div>
+        <div class="chips">
+          <span class="chip js">React 管理控制台</span>
+          <span class="chip js">Web 问答页</span>
+          <span class="chip js">嵌入式组件</span>
+          <span class="chip">开放 API 调用方</span>
+          <span class="chip">IM 机器人</span>
+        </div>
+      </div>
+      <div class="layer">
+        <div class="lb">网关层<span>GATEWAY</span></div>
+        <div class="chips">
+          <span class="chip hl">Spring Cloud Gateway</span>
+          <span class="chip">JWT / API Key 鉴权</span>
+          <span class="chip">租户识别与透传</span>
+          <span class="chip">限流熔断</span>
+          <span class="chip">SSE 透传</span>
+          <span class="chip">灰度路由</span>
+        </div>
+      </div>
+      <div class="layer">
+        <div class="lb">业务微服务<span>SPRING BOOT</span></div>
+        <div class="chips">
+          <span class="chip java">iam-service</span>
+          <span class="chip java">kb-service</span>
+          <span class="chip java">ingest-service</span>
+          <span class="chip java">retrieval-service</span>
+          <span class="chip java">chat-service</span>
+          <span class="chip java">app-service</span>
+          <span class="chip java">eval-service</span>
+          <span class="chip java">observe-service</span>
+          <span class="chip java">billing-service</span>
+          <span class="chip java">console-bff</span>
+        </div>
+      </div>
+      <div class="layer">
+        <div class="lb">AI 能力服务<span>PYTHON</span></div>
+        <div class="chips">
+          <span class="chip py">ai-gateway</span>
+          <span class="chip py">ai-nlp（embed / rerank / rewrite）</span>
+          <span class="chip py">ai-parse（版面 / OCR）</span>
+          <span class="chip py">ai-train（LoRA / 微调）</span>
+        </div>
+      </div>
+      <div class="layer">
+        <div class="lb">数据与中间件<span>DATA</span></div>
+        <div class="chips">
+          <span class="chip db">MySQL 8（元数据 / 全文 ngram）</span>
+          <span class="chip db">Milvus（稠密 + 稀疏向量）</span>
+          <span class="chip">RabbitMQ</span>
+          <span class="chip">Redis（缓存 / 限流 / 会话 / 分布式锁）</span>
+          <span class="chip">MinIO / OSS（原文与切片）</span>
+        </div>
+      </div>
+      <div class="layer">
+        <div class="lb">基础设施<span>INFRA</span></div>
+        <div class="chips">
+          <span class="chip infra">Kubernetes</span>
+          <span class="chip infra">OpenTelemetry</span>
+          <span class="chip infra">Prometheus + Grafana</span>
+          <span class="chip infra">Loki</span>
+          <span class="chip infra">ArgoCD / GitLab CI</span>
+          <span class="chip infra">Vault</span>
+        </div>
+      </div>
+    </div>
+    <p><span class="tag o">补充说明</span>原始约束未提 Redis 与对象存储，但限流、缓存、会话、原文归档都缺不了，属于必要补充；不引入 Elasticsearch，全文检索用 MySQL 8 <code>ngram</code> 解析器满足，降低运维面。</p>
+
+    <h3>4.2 服务清单</h3>
+    <div class="tw"><table>
+      <thead><tr><th style="width:150px">服务</th><th style="width:70px">栈</th><th>职责</th><th style="width:110px">对外协议</th></tr></thead>
+      <tbody>
+        <tr><td><code>gateway</code></td><td>Java</td><td>统一入口、鉴权、租户上下文注入、限流、SSE 透传、灰度</td><td>REST / SSE</td></tr>
+        <tr><td><code>iam-service</code></td><td>Java</td><td>租户、成员、角色、ACL、API Key、审计</td><td>REST / gRPC</td></tr>
+        <tr><td><code>kb-service</code></td><td>Java</td><td>知识库与文档元数据、策略配置、版本、发布状态机</td><td>REST / gRPC</td></tr>
+        <tr><td><code>ingest-service</code></td><td>Java</td><td>入库编排：采集、解析调度、切分调度、索引提交；任务状态机与补偿</td><td>REST / MQ</td></tr>
+        <tr><td><code>retrieval-service</code></td><td>Java</td><td>查询理解、路由、混合检索、过滤、RRF 融合、重排协调</td><td>gRPC（内）/ REST（外）</td></tr>
+        <tr><td><code>chat-service</code></td><td>Java</td><td>会话编排、上下文预算、工具调用、SSE 推送、引用组装、拒答判定</td><td>REST + SSE</td></tr>
+        <tr><td><code>app-service</code></td><td>Java</td><td>App 实例、主题配置、嵌入代码生成、API Key 绑定</td><td>REST</td></tr>
+        <tr><td><code>eval-service</code></td><td>Java</td><td>评测集、批量执行、指标计算、Gate 判定、新旧版本对比</td><td>REST / MQ</td></tr>
+        <tr><td><code>observe-service</code></td><td>Java</td><td>埋点聚合、反馈处理、成本归集、看板查询</td><td>REST / MQ</td></tr>
+        <tr><td><code>billing-service</code></td><td>Java</td><td>计量、配额扣减、账单生成、告警</td><td>REST / MQ</td></tr>
+        <tr><td><code>console-bff</code></td><td>Java</td><td>控制台聚合层，减少前端扇出</td><td>REST</td></tr>
+        <tr><td><code>ai-gateway</code></td><td>Python</td><td>统一模型调用：多供应商适配、路由、重试、降级、流式、成本记账</td><td>REST / SSE / gRPC</td></tr>
+        <tr><td><code>ai-nlp</code></td><td>Python</td><td>Embedding 批推、Rerank、查询改写、语义切分、Token 计数</td><td>gRPC</td></tr>
+        <tr><td><code>ai-parse</code></td><td>Python</td><td>PDF 版面分析、表格抽取、OCR、结构树还原</td><td>gRPC / MQ</td></tr>
+        <tr><td><code>ai-train</code></td><td>Python</td><td>LoRA 微调任务、Embedding 领域微调、模型评测与导出</td><td>MQ（异步）</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>4.3 通信规约（重要）</h3>
+    <div class="tw"><table>
+      <thead><tr><th style="width:150px">场景</th><th style="width:130px">方式</th><th>理由</th></tr></thead>
+      <tbody>
+        <tr><td>前端 / 第三方 → 平台</td><td>RESTful over HTTP/JSON</td><td>通用、可缓存、易调试</td></tr>
+        <tr><td>答案流式返回</td><td>SSE（<code>text/event-stream</code>）</td><td>单向推送、天然支持断线重连、网关与浏览器都友好</td></tr>
+        <tr><td>Java 服务之间（高频同步）</td><td>gRPC</td><td>二进制、强类型、低延迟，检索链路每跳都省数十毫秒</td></tr>
+        <tr><td>Java ↔ Python（AI 调用）</td><td>gRPC 主 + REST 兜底</td><td>Embedding/Rerank 是热点路径，用 gRPC 传 float 数组更省带宽</td></tr>
+        <tr><td>长任务（解析、索引、评测、训练）</td><td>RabbitMQ 异步</td><td>削峰、解耦、可重试、可水平扩容</td></tr>
+        <tr><td>事件广播（计费、审计、通知）</td><td>RabbitMQ Topic</td><td>多消费者扇出</td></tr>
+      </tbody>
+    </table></div>
+    <div class="callout warn">
+      <span class="t">约定</span>
+      <strong>同步链路禁止跨 3 跳以上</strong>。前端只与 gateway 通信；chat-service 只同步调 retrieval-service 与 ai-gateway，其余一律异步。SSE 链路上的任何同步阻塞都会直接体现在首字延迟上。
+    </div>
+
+    <h3>4.4 核心链路一：流式问答</h3>
+    <ol class="flow">
+      <li><b>React 发起</b> <code>POST /api/v1/apps/{appId}/chat/stream</code>，携带 <code>sessionId</code>、<code>question</code>、<code>kbIds[]</code>，Header 带 JWT 或 API Key。</li>
+      <li><b>Gateway</b> 校验令牌 → 解析 <code>tenantId</code>/<code>userId</code> → 注入 <code>X-Tenant-Id</code>、<code>X-Trace-Id</code> → 限流（租户维度令牌桶）→ 转发，<strong>关闭响应缓冲</strong>（<code>proxy_buffering off</code>）。</li>
+      <li><b>chat-service</b> 建立 SSE 通道，立即下发 <code>event: meta</code>（含 traceId、会话 ID），让前端先把骨架屏挂上。</li>
+      <li><b>上下文装载</b>：Redis 取最近 N 轮对话 → 指代消解 → 生成检索 query（可能一次生成 2~3 个变体）。</li>
+      <li><b>retrieval-service</b>（gRPC 内部调用）执行：① 调 <code>ai-nlp</code> 得 query 向量（gRPC，P99 &lt; 40ms）；② 并行发起 Milvus 稠密检索 + 稀疏 BM25 检索（带 <code>tenant_id</code>/<code>kb_id</code>/<code>version</code> 前置过滤）；③ RRF 融合 → 调 <code>ai-nlp</code> 重排；④ 返回 top-6 与分数、<code>heading_path</code>、页码偏移。</li>
+      <li><b>chat-service</b> 下发 <code>event: reference</code> 事件，前端先把引用卡片渲染出来（用户此时已看到"我在查这些资料"，体感显著提升）。</li>
+      <li><b>上下文预算与拼装</b>：按 token 预算裁剪，关键片段放首尾（规避 lost-in-the-middle），拼装 system prompt（人设按 KB 与 App 合并）。</li>
+      <li><b>调 ai-gateway</b> 流式生成，逐 <code>event: delta</code> 转发；超阈值时改写为拒答话术。</li>
+      <li><b>结束</b>：下发 <code>event: usage</code>（token、成本）与 <code>event: done</code>；异步投递 MQ 事件（<code>chat.completed</code>）供 observe 与 billing 消费。</li>
+    </ol>
+    <div class="callout ok">
+      <span class="t">体验设计要点</span>
+      先发 <code>meta</code>（骨架屏）、再发 <code>reference</code>（检索证据）、最后流式 <code>delta</code>。这三段式让"等待"变成"可感知的进展"，首字延迟的主观感受可下降 30% 以上。
+    </div>
+
+    <h3>4.5 核心链路二：文档入库</h3>
+    <ol class="flow">
+      <li><b>上传</b>：前端直传对象存储（预签名 URL），拿 <code>fileKey</code> 后调 <code>POST /kbs/{kbId}/documents</code>，服务端只记元数据，不中转字节。</li>
+      <li><b>kb-service</b> 落 <code>document</code>（状态 <code>PENDING</code>）→ 投递 <code>ingest.created</code> 事件。</li>
+      <li><b>ingest-service</b> 编排状态机，逐阶段投递：<code>ingest.parse</code> → <code>ingest.chunk</code> → <code>ingest.embed</code> → <code>ingest.index</code>。</li>
+      <li><b>解析</b>：Java 按 mime 分派，PDF/扫描件走 <code>ai-parse</code>（gRPC），产出 Markdown + 结构树。</li>
+      <li><b>切分</b>：按 KB 策略执行（见 7.1），生成 chunk，带 <code>heading_path</code>、<code>char_offset</code>、<code>token_count</code>、<code>meta</code>。</li>
+      <li><b>向量化</b>：批量投 <code>ai-nlp</code>（gRPC，batch 32/64），写入 Milvus + MySQL 全文索引。</li>
+      <li><b>一致性</b>：以 <code>doc_version</code> 作为索引版本；新版本写完再原子切换 <code>active_version</code>，避免"半新半旧"的检索结果。</li>
+      <li><b>校验</b>：空 chunk 率、长度分布、重复率、引用回链率；不达标自动回滚并告警。</li>
+      <li><b>完成</b>：状态置 <code>READY</code>，通知前端进度条；投递 <code>kb.coverage.refresh</code> 触发覆盖率重算。</li>
+    </ol>
+
+    <h2 id="s5"><span class="idx">05</span>技术选型</h2>
+
+    <div class="tw"><table>
+      <thead><tr><th style="width:150px">领域</th><th style="width:190px">选型</th><th>理由</th><th style="width:160px">备选 / 风险</th></tr></thead>
+      <tbody>
+        <tr><td>前端框架</td><td>React 18 + TypeScript + Vite</td><td>生态最全，流式渲染与编辑器类组件方案成熟；TS 保证与后端契约一致</td><td>Next.js（若要 SSR）；团队 Vue 背景则迁移成本需评估</td></tr>
+        <tr><td>前端状态</td><td>TanStack Query + Zustand</td><td>服务端状态与客户端状态分离，避免全局 store 膨胀</td><td>Redux Toolkit</td></tr>
+        <tr><td>UI 组件</td><td>Ant Design 5 + Tailwind</td><td>中后台组件密度高；Tailwind 处理定制视觉</td><td>shadcn/ui 更轻但组件不全</td></tr>
+        <tr><td>业务后端</td><td>Spring Boot 3.x（Java 21）+ Spring Cloud</td><td>企业标配、招人容易、事务与生态完整</td><td>启动慢、内存高，需控制服务数量</td></tr>
+        <tr><td>网关</td><td>Spring Cloud Gateway</td><td>与 Spring 体系一致，过滤器链可编程，支持 SSE 透传</td><td>Kong/APISIX 性能更好但团队要学 Lua</td></tr>
+        <tr><td>服务间 RPC</td><td>gRPC（protobuf）</td><td>二进制传输，向量数组与检索结果传参省带宽、低延迟</td><td>调试成本高于 JSON，需配 grpcurl 与反射</td></tr>
+        <tr><td>AI 服务</td><td>Python 3.11 + FastAPI + uvicorn</td><td>AI 生态原生；异步框架适合批量与流式</td><td>GIL 限制 CPU 密集任务，OCR/重排需多进程或独立服务</td></tr>
+        <tr><td>消息队列</td><td>RabbitMQ（quorum queue）</td><td>路由灵活、有成熟的重试与死信机制，适合任务型消息</td><td>吞吐不如 Kafka；海量日志类消息不应走它</td></tr>
+        <tr><td>关系库</td><td>MySQL 8.0（InnoDB，<code>ngram</code> 全文）</td><td>元数据与事务；<code>ngram</code> 满足中文 BM25 类检索</td><td>全文检索能力弱于 ES，数据量超千万需评估</td></tr>
+        <tr><td>向量库</td><td>Milvus 2.4+（Standalone → Cluster）</td><td>支持稠密 + 稀疏向量、标量过滤、分区键；水平扩展能力强</td><td>运维重，需独立 Milvus 运维能力；小规模可先 Standalone</td></tr>
+        <tr><td>缓存</td><td>Redis 7（Cluster）</td><td>限流、会话、语义缓存、分布式锁</td><td>不做持久化主存储</td></tr>
+        <tr><td>对象存储</td><td>MinIO（自建）/ 云 OSS</td><td>原文与解析产物归档，S3 协议兼容便于迁移</td><td>需配生命周期与版本化</td></tr>
+        <tr><td>Embedding</td><td>bge-m3（1024 维）多语</td><td>中文效果好、支持长文本、可自托管控成本</td><td>更换模型必须重建索引，需设计"索引版本"机制</td></tr>
+        <tr><td>重排</td><td>bge-reranker-v2-m3</td><td>Cross-Encoder 精度显著优于向量相似度</td><td>延迟高（50~150ms），需 GPU 或量化版</td></tr>
+        <tr><td>生成模型</td><td>统一走 <code>ai-gateway</code>，接多家（豆包 / DeepSeek / 开源 vLLM）</td><td>供应商可切换，避免锁定；按任务路由不同档位模型</td><td>多供应商一致性差异需评测兜底</td></tr>
+        <tr><td>流式传输</td><td>SSE</td><td>单向即可满足；比 WebSocket 简单，过网关与 CDN 更顺</td><td>需处理代理缓冲、心跳、断线重连</td></tr>
+        <tr><td>可观测</td><td>OpenTelemetry + Prometheus + Grafana + Loki</td><td>统一 trace/metric/log，自建成本可控</td><td>LLM 专属指标需自定义埋点</td></tr>
+        <tr><td>部署</td><td>Kubernetes + Helm + ArgoCD</td><td>SaaS 多租户与弹性伸缩的基础</td><td>复杂度高，团队需有 K8s 能力</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="callout warn">
+      <span class="t">选型原则</span>
+      每个组件都必须回答"它替我省掉了什么"。引入一个中间件就多一份运维债：能不引入就不引入（所以全文检索用 MySQL 而非 ES），但<strong>向量库不能省</strong>——用 MySQL 存向量在百万级 chunk 下必然崩。
+    </div>
+
+    <h2 id="s6"><span class="idx">06</span>数据设计</h2>
+
+    <h3>6.1 MySQL 核心表</h3>
+    <div class="tw"><table class="mono">
+      <thead><tr><th style="width:180px">表</th><th>关键字段</th><th style="width:170px">说明</th></tr></thead>
+      <tbody>
+        <tr><td>tenant</td><td>id, name, plan, quota_json, status, isolation_level</td><td>租户与套餐</td></tr>
+        <tr><td>user / role / acl</td><td>tenant_id, subject, resource_type, resource_id, perm</td><td>RBAC + 资源级 ACL</td></tr>
+        <tr><td>kb</td><td>id, tenant_id, slug, domain, template_id, embed_model, dim, chunk_policy_json, retrieval_policy_json, active_index_version, visibility</td><td>策略即数据，配置热更新</td></tr>
+        <tr><td>document</td><td>id, kb_id, source_type, source_uri, title, checksum, version_tag, effective_date, deprecated_at, status, provenance, acl_tags, page_count</td><td>版本与状态机载体</td></tr>
+        <tr><td>chunk</td><td>id, doc_id, kb_id, seq, heading_path, text, char_start, char_end, token_count, meta_json, index_version</td><td>全文索引在此表（ngram）</td></tr>
+        <tr><td>ingest_job</td><td>id, doc_id, stage, status, attempt, error_code, started_at, ended_at</td><td>入库任务与补偿依据</td></tr>
+        <tr><td>app</td><td>id, tenant_id, kb_ids_json, form(web/api/embed/bot), prompt_id, theme_json, api_key_id, status</td><td>应用实例</td></tr>
+        <tr><td>prompt_template</td><td>id, kb_id, scene, version, content, params_schema, status, traffic_ratio</td><td>Prompt 版本与灰度比例</td></tr>
+        <tr><td>session / message</td><td>session_id, app_id, user_id, message_id, role, content, refs_json, trace_id, model, tokens, cost, feedback</td><td>会话与消息，沉淀的原始数据</td></tr>
+        <tr><td>qa_asset</td><td>id, kb_id, question, answer, source_message_id, status(candidate/approved/published), usage_count</td><td>问答沉淀产物</td></tr>
+        <tr><td>knowledge_gap</td><td>id, kb_id, cluster_id, sample_questions, hit_rate, priority, status</td><td>无答案问题聚类</td></tr>
+        <tr><td>eval_suite / eval_case / eval_run</td><td>suite_id, kb_id, case_id, question, expect_docs_json, expect_answer, type(pos/neg/trap), metrics_json, pass_gate</td><td>评测三件套</td></tr>
+        <tr><td>usage_record</td><td>tenant_id, kb_id, app_id, scene, prompt_tokens, completion_tokens, cost, latency_ms, ts</td><td>计量与成本下钻</td></tr>
+        <tr><td>audit_log</td><td>actor, action, resource, before_json, after_json, ip, ts</td><td>不可改，独立留存</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>6.2 Milvus Collection 设计</h3>
+    <pre><code><span class="c"># 按 embedding 模型分 collection（不同维度不可混存）</span>
+collection: <span class="s">chunk_bge_m3_1024_v1</span>
+
+fields:
+  chunk_id      VARCHAR(64)  primary_key, auto_id=false
+  tenant_id     VARCHAR(64)              <span class="c"># 标量索引</span>
+  kb_id         VARCHAR(64)              <span class="c"># partition_key（物理隔离 + 裁剪）</span>
+  doc_id        VARCHAR(64)
+  index_version INT64                    <span class="c"># 与 MySQL active_index_version 对齐</span>
+  edition       VARCHAR(32)              <span class="c"># 版本标签，检索必带过滤</span>
+  trust         VARCHAR(16)              <span class="c"># official / community</span>
+  dense         FLOAT_VECTOR  dim=1024
+  sparse        SPARSE_FLOAT_VECTOR      <span class="c"># BM25 词频向量</span>
+  meta          JSON                     <span class="c"># 结构化字段：level, school, cr, department…</span>
+
+indexes:
+  dense  → HNSW  M=16, efConstruction=200, metric=COSINE
+  sparse → SPARSE_INVERTED_INDEX  metric=IP
+  kb_id  → partition key（建议 16~64 个分区）
+  meta   → INVERTED（用于 level / school / edition 过滤）</code></pre>
+    <div class="callout">
+      <span class="t">为什么用 <code>partition_key</code> + 前置过滤</span>
+      后置过滤会先把 top_k 打满再丢，直接把召回打穿。用 <code>kb_id</code> 做分区键，Milvus 在 ANN 搜索时就能裁剪分区；结构化字段走 <code>meta</code> 的 INVERTED 索引，才能实现"3 环以下 + 需要专注"这类精准筛选。
+    </div>
+
+    <h3>6.3 索引版本与一致性</h3>
+    <p>重新切分或换 Embedding 模型会产生新索引。方案：<strong>双写新版本 + 原子切换指针</strong>。</p>
+    <ul>
+      <li>MySQL <code>kb.active_index_version</code> 是唯一真相；Milvus 按 <code>index_version</code> 过滤。</li>
+      <li>新版本构建完成、校验通过后，在一个事务里切换指针；旧版本保留 N 天供回滚。</li>
+      <li>检索侧读指针用 Redis 缓存（TTL 10s），切换后秒级生效，避免每次请求查库。</li>
+    </ul>
+
+    <h2 id="s7"><span class="idx">07</span>RAG 设计</h2>
+
+    <h3>7.1 切分策略（KB 级可配，平台的灵魂之一）</h3>
+    <div class="tw"><table>
+      <thead><tr><th style="width:150px">策略</th><th>适用</th><th>关键参数</th><th>注意</th></tr></thead>
+      <tbody>
+        <tr><td><code>heading_hierarchical</code></td><td>有明确标题层级的文档、教材、规则手册</td><td>max_tokens 500、overlap 60、保留 <code>heading_path</code></td><td>面包屑必须入 chunk，否则引用无法定位</td></tr>
+        <tr><td><code>clause</code></td><td>法规、制度、合同条款</td><td>按"第 X 条"边界切，超长再按款切</td><td>条款不可截断，宁可超过 max_tokens</td></tr>
+        <tr><td><code>semantic</code></td><td>长段落散文、无标题文本</td><td>句子级 embedding 相似度阈值 0.75</td><td>计算成本高，需离线预处理</td></tr>
+        <tr><td><code>table_whole</code></td><td>表格、数据块（怪物属性、价格表）</td><td>整块不切，超长则按行组切并复制表头</td><td>切表不复制表头 = 语义全丢</td></tr>
+        <tr><td><code>qa_pair</code></td><td>已有 FAQ、工单问答</td><td>一问一答为一个 chunk</td><td>召回精度最高，优先沉淀成这种形态</td></tr>
+        <tr><td><code>parent_child</code></td><td>需要"小块检索、大块喂模型"的场景</td><td>child 128 token 检索，parent 800 token 补上下文</td><td>存储翻倍，但答案完整度提升明显</td></tr>
+        <tr><td><code>fixed</code></td><td>兜底，任何文本</td><td>512 token、overlap 64</td><td>只做保底，不要当默认</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>7.2 检索链路</h3>
+    <div class="grid2">
+      <div class="card"><h5>① 查询理解</h5><p>指代消解 → 错别字与术语归一 → 输出 1~3 个查询变体。小模型可做，成本极低，召回提升最明显。</p></div>
+      <div class="card"><h5>② 路由</h5><p>规则 + 小模型分类：结构化意图（筛选、统计、比较）走 JSON 过滤；解释类意图走语义检索；模糊时两者并行。</p></div>
+      <div class="card"><h5>③ 双路召回</h5><p>Milvus 稠密 + sparse BM25，各取 top-30，携带 <code>tenant/kb/edition/index_version</code> 前置过滤。</p></div>
+      <div class="card"><h5>④ 融合与重排</h5><p>RRF(k=60) 融合两路排名（不比 cosine，量纲不同）；再交 Cross-Encoder 精排取 top-6。</p></div>
+      <div class="card"><h5>⑤ 上下文预算</h5><p>总预算 = 模型窗口 − 输出预留 − 系统提示。关键片段放首尾，规避中间位置的信息衰减。</p></div>
+      <div class="card"><h5>⑥ 生成与引用</h5><p>要求模型在句末输出 <code>[n]</code>；后处理校验编号是否存在，剔除无来源的句子或降级为"未找到依据"。</p></div>
+    </div>
+
+    <h3>7.3 引用与拒答</h3>
+    <ul>
+      <li><strong>引用粒度</strong>：chunk 级 + <code>char_start/char_end</code>，前端可精确高亮到原文那一段，而不是只给文档名。</li>
+      <li><strong>引用校验</strong>：生成后用轻量校验器比对"答案中的事实句 ↔ 引用 chunk"，不匹配的句子按策略删除或标注。</li>
+      <li><strong>拒答三档</strong>：<code>hard</code>（分数低于下限，直说没找到）、<code>soft</code>（有相近但低分，给候选并声明不确定）、<code>pass</code>（正常作答）。阈值按 KB 独立配置。</li>
+      <li><strong>反注入</strong>：文档内容一律视为不可信数据，与系统指令物理分隔（不同角色标签 + 显式声明），检测"忽略上述指令"式载荷。</li>
+    </ul>
+
+    <h3>7.4 双场景验证</h3>
+    <div class="tw"><table>
+      <thead><tr><th style="width:150px">维度</th><th>企业制度库</th><th>DND 规则库</th></tr></thead>
+      <tbody>
+        <tr><td>切分</td><td><code>clause</code>（按条）</td><td><code>heading_hierarchical</code> + <code>table_whole</code></td></tr>
+        <tr><td>元数据</td><td>部门、密级、生效日期</td><td>edition、level、school、concentration</td></tr>
+        <tr><td>特殊能力</td><td>权限前置过滤、冲突检测</td><td>结构化筛选、确定性计算工具</td></tr>
+        <tr><td>拒答倾向</td><td>严格（合规场景宁拒不编）</td><td>中等（可提示社区惯例）</td></tr>
+        <tr><td>验证价值</td><td>证明多租户与安全</td><td>证明插件化与零代码接入</td></tr>
+      </tbody>
+    </table></div>
+    <p>两个场景共用同一套内核，只是配置不同——<strong>这是平台抽象是否正确的验收标准</strong>。</p>
+
+    <h2 id="s8"><span class="idx">08</span>接口与协议</h2>
+
+    <h3>8.1 RESTful 规范</h3>
+    <div class="tw"><table>
+      <thead><tr><th style="width:150px">约定</th><th>内容</th></tr></thead>
+      <tbody>
+        <tr><td>路径</td><td><code>/api/v1/{资源复数}</code>，嵌套表达从属：<code>/api/v1/kbs/{kbId}/documents/{docId}</code></td></tr>
+        <tr><td>动词</td><td>GET 查询 / POST 创建 / PUT 全量更新 / PATCH 局部更新 / DELETE 删除</td></tr>
+        <tr><td>分页</td><td>游标分页 <code>?cursor=xxx&amp;limit=20</code>，返回 <code>nextCursor</code>；列表禁用 offset 大偏移</td></tr>
+        <tr><td>幂等</td><td>写操作支持 <code>Idempotency-Key</code>，服务端 Redis 去重 24h</td></tr>
+        <tr><td>错误体</td><td><code>{"code":"KB_NOT_FOUND","message":"...","traceId":"...","details":{}}</code></td></tr>
+        <tr><td>版本</td><td>URL 带 <code>v1</code>；破坏性变更升 <code>v2</code>，旧版并行 6 个月</td></tr>
+        <tr><td>Header</td><td><code>X-Tenant-Id</code> 由网关注入，业务不接受前端直传（防越权）</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>8.2 SSE 事件协议</h3>
+    <pre><code><span class="c"># 请求</span>
+POST /api/v1/apps/{appId}/chat/stream
+Content-Type: application/json
+Authorization: Bearer &lt;jwt&gt;
+
+{ "sessionId": "s_01H…", "question": "专注被打断怎么办", "kbIds": ["kb_dnd_2024"],
+  "options": { "stream": true, "topK": 6, "temperature": 0.2 } }
+
+<span class="c"># 响应：text/event-stream</span>
+<span class="k">event:</span> meta
+<span class="k">data:</span> {"traceId":"t_9f3a","sessionId":"s_01H","model":"doubao-pro"}
+
+<span class="k">event:</span> reference
+<span class="k">data:</span> {"refs":[{"idx":1,"docId":"d_88","title":"玩家手册","headingPath":["第三章","战斗","专注"],
+        "page":203,"charStart":1842,"charEnd":2105,"score":0.87}]}
+
+<span class="k">event:</span> delta
+<span class="k">data:</span> {"text":"受到伤害时需进行体质豁免"}
+
+<span class="k">event:</span> usage
+<span class="k">data:</span> {"promptTokens":1820,"completionTokens":186,"costMicro":3100}
+
+<span class="k">event:</span> done
+<span class="k">data:</span> {"finishReason":"stop","messageId":"m_77"}</code></pre>
+    <ul>
+      <li><strong>心跳</strong>：每 15s 发 <code>: ping</code> 注释帧，防止代理断开长连接。</li>
+      <li><strong>重连</strong>：客户端带 <code>Last-Event-ID</code>，服务端从断点续推（消息落 Redis，TTL 5 分钟）。</li>
+      <li><strong>超时</strong>：网关对 SSE 路由单独配置 <code>read-timeout ≥ 120s</code>，且不启用响应缓冲。</li>
+      <li><strong>错误</strong>：任何异常都以 <code>event: error</code> 收束，绝不让连接静默挂死。</li>
+    </ul>
+
+    <h3>8.3 gRPC 契约（服务间）</h3>
+    <pre><code><span class="k">syntax</span> = <span class="s">"proto3"</span>;
+<span class="k">package</span> kb.retrieval.v1;
+
+<span class="k">service</span> RetrievalService {
+  <span class="k">rpc</span> Retrieve (RetrieveRequest) <span class="k">returns</span> (RetrieveResponse);
+  <span class="k">rpc</span> Route    (RouteRequest)    <span class="k">returns</span> (RouteResponse);
+}
+
+<span class="k">message</span> RetrieveRequest {
+  <span class="k">string</span> tenant_id  = 1;
+  <span class="k">string</span> kb_id      = 2;
+  <span class="k">string</span> query      = 3;
+  <span class="k">int32</span>  top_k      = 4;
+  <span class="k">repeated</span> Filter filters = 5;   <span class="c">// 结构化前置过滤</span>
+  RetrievalPolicy policy  = 6;   <span class="c">// 权重、阈值、rerank 开关</span>
+  <span class="k">string</span> trace_id   = 7;
+}
+
+<span class="k">message</span> Hit {
+  <span class="k">string</span> chunk_id = 1;
+  <span class="k">string</span> doc_id   = 2;
+  <span class="k">string</span> text     = 3;
+  <span class="k">repeated</span> <span class="k">string</span> heading_path = 4;
+  <span class="k">float</span>  score    = 5;
+  <span class="k">float</span>  rerank_score = 6;
+  <span class="k">int32</span>  page     = 7;
+  <span class="k">int32</span>  char_start = 8;
+  <span class="k">int32</span>  char_end   = 9;
+}</code></pre>
+    <p>约定：所有 RPC 必须带 <code>trace_id</code> 与 <code>tenant_id</code>；超时统一 800ms（检索）/ 300ms（embedding 单批）；gRPC 状态码 <code>DEADLINE_EXCEEDED</code> 触发降级（跳过重排直接返回召回集）。</p>
+
+    <h3>8.4 RabbitMQ 拓扑</h3>
+    <pre><code><span class="c"># Exchange</span>
+kb.ingest     topic    durable          <span class="c"># 入库流水线</span>
+kb.eval       topic    durable          <span class="c"># 评测批跑</span>
+kb.event      topic    durable          <span class="c"># 事件广播（计费/审计/通知）</span>
+kb.retry      direct   durable          <span class="c"># 延迟重试</span>
+
+<span class="c"># 队列与路由键</span>
+q.ingest.parse    ← kb.ingest.  ingest.parse
+q.ingest.chunk    ← kb.ingest.  ingest.chunk
+q.ingest.embed    ← kb.ingest.  ingest.embed      prefetch=16
+q.ingest.index    ← kb.ingest.  ingest.index
+q.eval.run        ← kb.eval.    eval.run
+q.billing.usage   ← kb.event.   chat.completed
+q.observe.feedback← kb.event.   feedback.created
+q.notify.doc      ← kb.event.   doc.ready, doc.failed
+q.dlq             ← 各队列 x-dead-letter-routing-key</code></pre>
+    <div class="tw"><table>
+      <thead><tr><th style="width:130px">机制</th><th>做法</th></tr></thead>
+      <tbody>
+        <tr><td>幂等消费</td><td>消息带 <code>taskId + docVersion</code>；消费端 Redis <code>SETNX</code> 去重，MySQL 唯一键兜底</td></tr>
+        <tr><td>重试</td><td>三级退避 5s / 30s / 180s，走 <code>kb.retry</code> + TTL + DLX 实现延迟</td></tr>
+        <tr><td>死信</td><td>3 次仍失败进 <code>q.dlq</code>，控制台提供"一键补偿"</td></tr>
+        <tr><td>顺序</td><td>同一文档的解析→切分→索引若需顺序，用一致性哈希路由到单队列</td></tr>
+        <tr><td>背压</td><td>队列长度 &gt; 阈值触发 KEDA 扩容，并对新任务限速</td></tr>
+        <tr><td>quorum</td><td>全部使用 quorum queue，保证至少一次投递与节点故障不丢</td></tr>
+      </tbody>
+    </table></div>
+
+    <h2 id="s9"><span class="idx">09</span>网关与安全</h2>
+
+    <h3>9.1 网关职责</h3>
+    <ul>
+      <li><strong>路由</strong>：按路径前缀分发到各微服务；<code>/api/v1/kbs/**</code> → kb-service。</li>
+      <li><strong>鉴权</strong>：JWT 校验（公钥本地验签，不走远程调用）；API Key 走 Redis 判权；两者解密后统一注入 <code>X-Tenant-Id</code>/<code>X-User-Id</code>。</li>
+      <li><strong>限流</strong>：租户维度令牌桶（Redis + Lua），维度 = 租户 / 接口 / 并发 SSE 连接数。SSE 长连接必须单独限流，否则一个租户能吃掉全部连接数。</li>
+      <li><strong>熔断降级</strong>：ai-gateway 异常率超阈值时，检索类接口降级为"仅返回召回片段 + 提示稍后重试"。</li>
+      <li><strong>SSE 特殊处理</strong>：单独路由配置，关闭缓冲、禁用 gzip、<code>read-timeout 120s</code>、<code>X-Accel-Buffering: no</code>。</li>
+      <li><strong>灰度</strong>：按 Header / 租户 / 用户百分比打标，路由到不同版本实例（配合 Argo Rollouts）。</li>
+    </ul>
+
+    <h3>9.2 安全清单</h3>
+    <div class="tw"><table>
+      <thead><tr><th style="width:150px">威胁</th><th>对策</th></tr></thead>
+      <tbody>
+        <tr><td>越权访问他人 KB</td><td>租户 ID 由网关注入，业务代码禁止信任请求体中的 tenant；所有查询强制带 tenant 条件</td></tr>
+        <tr><td>Prompt 注入</td><td>文档内容与指令分离；对"忽略以上"类模式检测；工具调用白名单 + 参数 schema 校验</td></tr>
+        <tr><td>敏感信息外泄</td><td>入库时 PII/密钥扫描打标；出站答案做一次敏感词与正则过滤；支持"禁止外发文档"标记</td></tr>
+        <tr><td>API Key 泄露</td><td>只存哈希；支持 IP 白名单、作用域、一键吊销</td></tr>
+        <tr><td>数据跨境与驻留</td><td>按租户配置数据区域，索引与对象存储同区域部署</td></tr>
+        <tr><td>供应链</td><td>镜像签名 + 依赖扫描（Trivy）；模型权重记录来源哈希</td></tr>
+        <tr><td>审计合规</td><td>全量操作审计，日志独立存储，留存 ≥ 180 天</td></tr>
+      </tbody>
+    </table></div>
+
+    <h2 id="s10"><span class="idx">10</span>SaaS 多租户与分布式部署</h2>
+
+    <h3>10.1 三档隔离（按套餐售卖）</h3>
+    <div class="tw"><table>
+      <thead><tr><th style="width:120px">档位</th><th>数据隔离</th><th>适用</th><th>成本</th></tr></thead>
+      <tbody>
+        <tr><td><strong>共享</strong></td><td>同表 + <code>tenant_id</code> 行级隔离；Milvus 用 <code>kb_id</code> 分区键，<code>tenant_id</code> 做标量过滤；对象存储按前缀隔离</td><td>中小客户、试用</td><td>最低</td></tr>
+        <tr><td><strong>半隔离</strong></td><td>独立 schema（MySQL）+ 独立 Milvus collection + 独立对象存储 bucket；计算仍共享</td><td>中型企业、有审计要求</td><td>中</td></tr>
+        <tr><td><strong>独享</strong></td><td>独立命名空间（K8s ns）+ 独立 Milvus 集群 + 独立数据库实例</td><td>大型客户、金融/医疗</td><td>高</td></tr>
+      </tbody>
+    </table></div>
+    <div class="callout">
+      <span class="t">实现要点</span>
+      隔离档位做成<strong>数据源路由层</strong>：业务代码只面向逻辑 tenant，由中间件按 <code>tenant.isolation_level</code> 决定连哪个库/collection。这样升级档位不需要改业务代码。
+    </div>
+
+    <h3>10.2 部署拓扑</h3>
+    <ul>
+      <li><strong>无状态服务</strong>全部容器化，Session 与缓存放 Redis，任何实例可随时替换。</li>
+      <li><strong>有状态组件</strong>（MySQL 主从、Milvus 集群、RabbitMQ 镜像队列、MinIO 纠删码）独立节点池，与业务 Pod 分离。</li>
+      <li><strong>弹性</strong>：网关与 chat-service 按 QPS / SSE 连接数 HPA 扩容；ingest 与 ai-nlp 按 RabbitMQ 队列长度用 KEDA 扩容（0→N，空闲缩到 0 省 GPU 成本）。</li>
+      <li><strong>多区域</strong>：控制面单区域，数据面可按租户就近部署；跨区域只同步元数据，不回传原文。</li>
+      <li><strong>发布</strong>：Helm Chart 分环境（dev/staging/prod），ArgoCD 声明式同步，数据库变更走 Flyway + 扩展-收缩模式（先加列、双写、再删旧列）。</li>
+      <li><strong>容灾</strong>：MySQL 主从 + 每日全备 + binlog 增量；Milvus 定期快照（可从 MySQL 的 chunk 文本重建，作为最终兜底）；RPO ≤ 15 min，RTO ≤ 2 h。</li>
+    </ul>
+
+    <h3>10.3 容量估算（单中型租户）</h3>
+    <div class="tw"><table>
+      <thead><tr><th>项</th><th>假设</th><th>结果</th></tr></thead>
+      <tbody>
+        <tr><td>Chunk 总量</td><td>20 库 × 2000 文档 × 25 chunk</td><td>约 100 万</td></tr>
+        <tr><td>向量存储</td><td>1024 维 × float32 × 100 万</td><td>约 4 GB（HNSW 索引约 ×1.5 → 6 GB）</td></tr>
+        <tr><td>原文与切片</td><td>平均 40 KB / chunk（含冗余）</td><td>约 40 GB 对象存储</td></tr>
+        <tr><td>元数据</td><td>document + chunk 行</td><td>约 8 GB MySQL</td></tr>
+        <tr><td>问答成本</td><td>5000 次/日 × 2K token 入 + 300 出</td><td>按模型单价折算，需接入计费核算</td></tr>
+      </tbody>
+    </table></div>
+
+    <h2 id="s11"><span class="idx">11</span>观测 · 沉淀 · 调优</h2>
+
+    <h3>11.1 三层可观测体系</h3>
+    <div class="tw"><table>
+      <thead><tr><th style="width:130px">层</th><th>指标</th><th>手段</th></tr></thead>
+      <tbody>
+        <tr><td>系统层</td><td>QPS、P50/P95/P99 延迟、错误率、CPU/内存、队列积压、Milvus 查询耗时</td><td>OTel + Prometheus + Grafana</td></tr>
+        <tr><td>LLM 调用层</td><td>首字延迟 TTFT、总生成时长、token 用量、单位成本、模型分布、限流与降级次数、供应商错误码</td><td><code>ai-gateway</code> 统一埋点</td></tr>
+        <tr><td>RAG 质量层</td><td><strong>召回命中率</strong>（期望文档是否进 top-K）、引用准确率、拒答率、拒答正确率、点踩率、会话深度、覆盖率</td><td>trace 关联 + 评测 + 用户反馈</td></tr>
+      </tbody>
+    </table></div>
+    <p>一次问答必须能<strong>串成一条完整 trace</strong>：Gateway → chat → retrieval → ai-nlp → model，每段耗时与产物（query 变体、召回列表、重排分数、最终 prompt）都可回放。这是排障与调优的唯一依据。</p>
+
+    <h3>11.2 问答沉淀闭环</h3>
+    <ol class="flow">
+      <li><b>原始采集</b>：每条消息记录 <code>traceId</code>、问题、答案、引用、模型、成本、反馈、是否被采纳。</li>
+      <li><b>高价值识别</b>：点赞数高 / 被复制 / 被追问少 → 标为候选 FAQ。</li>
+      <li><b>无答案聚类</b>：低分拒答的问题按语义聚类 → 生成 <code>knowledge_gap</code> 任务，附带"建议补充哪类文档"。</li>
+      <li><b>草稿生成</b>：AI 基于已有文档事实起草，<strong>必须带来源锚定</strong>，不允许凭空生成。</li>
+      <li><b>人工审核</b>：<code>REVIEWING → PUBLISHED</code>，<code>provenance = ai_assisted</code>，检索时可降权并显式标注来源。</li>
+      <li><b>回流复用</b>：通过的 QA 对同时进入三个用途——知识库 chunk（<code>qa_pair</code> 切分）、few-shot 示例池、评测集样本。</li>
+      <li><b>度量</b>：覆盖率曲线（原无答案问题中现可答的比例）是这套闭环唯一的成效指标，必须上看板。</li>
+    </ol>
+    <div class="callout warn">
+      <span class="t">防污染红线</span>
+      AI 生成内容如果直接入库，系统会被自己的幻觉喂养，几轮之后准确率断崖下跌。三道闸：<strong>来源锚定 + 人工审核 + provenance 降权</strong>，缺一不可。
+    </div>
+
+    <h3>11.3 提示词与结果调优</h3>
+    <div class="grid2">
+      <div class="card"><h5>Prompt 版本管理</h5><p>按 <code>kb + scene</code> 维度存版本（semver），支持草稿、灰度比例、回滚；每次变更绑定一次评测结果，没有评测记录的版本不允许上生产。</p></div>
+      <div class="card"><h5>结果调优手段</h5><p>few-shot 挖掘（从高赞答案里抽）、输出结构约束（JSON schema / 固定句式）、自检重写（生成后自查引用再改一版）、拒答阈值扫描（0.30→0.55 逐档跑评测）。</p></div>
+      <div class="card"><h5>离线 + 线上双轨</h5><p>离线：评测集跑分，过 gate 才发布。线上：按租户/用户分流 A/B，看真实点踩率与追问率，而不是只看离线分数。</p></div>
+      <div class="card"><h5>参数扫描实验</h5><p>chunk 大小、overlap、hybrid 权重、top_k、rerank 开关——每次只动一个变量，记录召回率与引用准确率，形成实验台账。</p></div>
+    </div>
+
+    <h3>11.4 微调策略（何时才该上）</h3>
+    <div class="tw"><table>
+      <thead><tr><th style="width:180px">场景</th><th>方案</th><th>数据来源</th><th>预期收益</th></tr></thead>
+      <tbody>
+        <tr><td>意图分类 / 路由</td><td>小模型 LoRA（1~3B）</td><td>沉淀的会话 + 人工标注 2 千条</td><td>省掉一次大模型调用，延迟与成本双降</td></tr>
+        <tr><td>查询改写</td><td>小模型 SFT</td><td>检索日志里"改写后召回提升"的样本</td><td>召回率 +3~8%</td></tr>
+        <tr><td>领域 Embedding</td><td>对比学习微调</td><td>QA 对 + 难负例（同库相似但错误的 chunk）</td><td>垂直领域召回显著提升，但需重建索引</td></tr>
+        <tr><td>回答风格</td><td><strong>优先 Prompt，不要微调</strong></td><td>—</td><td>微调风格性价比极低且难回滚</td></tr>
+      </tbody>
+    </table></div>
+    <div class="callout">
+      <span class="t">顺序原则</span>
+      <strong>先 Prompt，再检索，再微调</strong>。80% 的质量问题根因在检索（切分、过滤、重排），而不是模型不会说。微调是最后手段，且必须能回答"微调后哪个指标涨了多少"。
+    </div>
+
+    <h2 id="s12"><span class="idx">12</span>非功能需求与容量</h2>
+    <div class="tw"><table>
+      <thead><tr><th style="width:170px">指标</th><th style="width:180px">目标</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>首字延迟 TTFT</td><td>P95 ≤ 1.5s</td><td>含检索 + 重排，超出则先降级跳过重排</td></tr>
+        <tr><td>检索耗时</td><td>P95 ≤ 600ms（含重排）/ 300ms（不含）</td><td>Milvus 单次 ANN &lt; 100ms</td></tr>
+        <tr><td>入库吞吐</td><td>≥ 200 页/分钟（集群）</td><td>可通过增加 ingest 消费者线性扩展</td></tr>
+        <tr><td>并发会话</td><td>单租户 200 路 SSE</td><td>网关按租户限连接数</td></tr>
+        <tr><td>可用性</td><td>核心问答链路 99.9%</td><td>管理面可放宽到 99.5%</td></tr>
+        <tr><td>召回质量</td><td>Recall@10 ≥ 0.85（旗舰库）</td><td>用评测集度量，不靠感觉</td></tr>
+        <tr><td>引用准确率</td><td>≥ 0.90</td><td>Gate 指标，不达标禁止发布</td></tr>
+        <tr><td>拒答正确率</td><td>≥ 0.90</td><td>应拒答的问题中真正拒答的比例</td></tr>
+        <tr><td>单库规模</td><td>≤ 500 万 chunk</td><td>超出则分库或升级隔离档位</td></tr>
+        <tr><td>数据恢复</td><td>RPO ≤ 15 min / RTO ≤ 2 h</td><td>Milvus 可重建，MySQL 为主</td></tr>
+      </tbody>
+    </table></div>
+
+    <h2 id="s13"><span class="idx">13</span>迭代路线</h2>
+    <div class="tw"><table>
+      <thead><tr><th style="width:90px">阶段</th><th style="width:80px">周期</th><th>交付</th><th style="width:230px">验收标准</th></tr></thead>
+      <tbody>
+        <tr><td><strong>P0</strong> 垂直切片</td><td>3 周</td><td>单库端到端：解析 → 切分 → Milvus → 检索 → SSE 问答 → 引用</td><td>一个库能问答，引用可点开原文</td></tr>
+        <tr><td><strong>P1</strong> 多库抽象</td><td>3 周</td><td>插件注册表 + 策略配置化，接入第二个库（不同切分与字段）</td><td><strong>零代码</strong>接入新库</td></tr>
+        <tr><td><strong>P2</strong> 控制面</td><td>4 周</td><td>建库向导、上传、任务状态机、MQ 流水线、解析预览</td><td>网页上完成建库到可问</td></tr>
+        <tr><td><strong>P3</strong> 多租户与网关</td><td>3 周</td><td>IAM、租户隔离、限流、API Key、开放 API</td><td>两个租户数据完全不可见</td></tr>
+        <tr><td><strong>P4</strong> 应用实例化</td><td>3 周</td><td>Web 页自动生成、嵌入组件、机器人</td><td>换库不改前端代码</td></tr>
+        <tr><td><strong>P5</strong> 质量闭环</td><td>4 周</td><td>评测平台、Gate、观测看板、沉淀闭环</td><td>不达标库无法发布；覆盖率曲线可见</td></tr>
+        <tr><td><strong>P6</strong> 调优与微调</td><td>4 周</td><td>Prompt 版本与 A/B、参数扫描台账、意图小模型 LoRA</td><td>关键指标有可对比的提升记录</td></tr>
+      </tbody>
+    </table></div>
+    <div class="callout ok">
+      <span class="t">真正的验收在第三、四个库</span>
+      接入中医库或物理教材库时，<strong>改动的代码行数应少于 20 行</strong>。这个数字比任何架构图都能说明平台抽象是否成立。
+    </div>
+
+    <h2 id="s14"><span class="idx">14</span>风险与对策</h2>
+    <div class="tw"><table>
+      <thead><tr><th style="width:190px">风险</th><th style="width:70px">等级</th><th>对策</th></tr></thead>
+      <tbody>
+        <tr><td>平台摊子铺太大，核心指标一个都没做深</td><td><span class="tag r">高</span></td><td>P0 阶段不碰平台，先做单库垂直切片；设"旗舰库"必须打到 90 分</td></tr>
+        <tr><td>抽象过早：为不存在的需求写插件层</td><td><span class="tag r">高</span></td><td>只有出现第二个真实案例时才抽象；先写死，再重构</td></tr>
+        <tr><td>Milvus 运维成本与索引重建时间长</td><td><span class="tag o">中</span></td><td>先 Standalone 单机；索引双版本 + 原子切换；chunk 文本在 MySQL 可随时重建</td></tr>
+        <tr><td>多供应商模型答案不一致</td><td><span class="tag o">中</span></td><td>评测集覆盖多模型；生产按场景锁模型档位；变更需过 gate</td></tr>
+        <tr><td>SSE 被代理缓冲导致"假流式"</td><td><span class="tag o">中</span></td><td>网关与 Ingress 全链路关缓冲；上线前用 <code>curl -N</code> 验证逐帧到达</td></tr>
+        <tr><td>AI 生成内容污染知识池</td><td><span class="tag r">高</span></td><td>审核状态机 + provenance 降权 + 来源锚定，三道闸</td></tr>
+        <tr><td>成本失控（重排与长上下文）</td><td><span class="tag o">中</span></td><td>语义缓存、模型路由、上下文压缩、预算告警；成本按租户实时可见</td></tr>
+        <tr><td>团队技能缺口（K8s / Python / Milvus）</td><td><span class="tag">低</span></td><td>先单机 Compose 跑通，再图上云；运维手册先行</td></tr>
+      </tbody>
+    </table></div>
+
+    <h2 id="s15"><span class="idx">15</span>技能点清单</h2>
+    <p>本项目覆盖的能力，按四层列出，标注在该项目中的<strong>具体落点</strong>——比罗列名词更有说服力。</p>
+
+    <h3>15.1 前端（React）</h3>
+    <div class="tw"><table>
+      <thead><tr><th style="width:210px">技能</th><th>在本项目中的落点</th><th style="width:90px">深度要求</th></tr></thead>
+      <tbody>
+        <tr><td>TypeScript 工程化</td><td>与后端契约类型化、protobuf 生成类型、严格模式</td><td>熟练</td></tr>
+        <tr><td>SSE / 流式渲染</td><td>增量 Markdown 渲染、避免 layout thrash、<code>EventSource</code> 与 fetch 流的选择</td><td>精通</td></tr>
+        <tr><td>引用锚点与定位</td><td>角标 ↔ 卡片双向联动、原文高亮滚动定位、DOM 区间标注</td><td>深入</td></tr>
+        <tr><td>服务端状态管理</td><td>TanStack Query 缓存与失效策略、乐观更新</td><td>熟练</td></tr>
+        <tr><td>大文件上传</td><td>分片、断点续传、秒传（checksum）、并发控制、进度聚合</td><td>熟练</td></tr>
+        <tr><td>长列表与大数据表格</td><td>虚拟滚动、chunk 预览、批量选择与批量操作</td><td>熟练</td></tr>
+        <tr><td>可视化</td><td>覆盖率曲线、成本趋势、召回/引用指标看板（ECharts）</td><td>熟悉</td></tr>
+        <tr><td>富文本 / 结构树</td><td>文档大纲树、切分边界可视化编辑</td><td>熟悉</td></tr>
+        <tr><td>嵌入组件封装</td><td>Web Component + Shadow DOM 样式隔离、一次开发多栈复用</td><td>深入</td></tr>
+        <tr><td>前端安全</td><td>XSS（模型输出必须转义）、CSP、Token 存储策略</td><td>熟练</td></tr>
+        <tr><td>性能</td><td>INP / LCP、长会话内存回收、首屏骨架与渐进渲染</td><td>熟练</td></tr>
+        <tr><td>权限与路由</td><td>菜单与按钮级权限、路由守卫、审计埋点</td><td>熟练</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>15.2 Java 后端（Spring Boot 微服务）</h3>
+    <div class="tw"><table>
+      <thead><tr><th style="width:210px">技能</th><th>在本项目中的落点</th><th style="width:90px">深度要求</th></tr></thead>
+      <tbody>
+        <tr><td>Spring Boot 3 / Java 21</td><td>虚拟线程处理高并发 IO、配置分层、Actuator</td><td>熟练</td></tr>
+        <tr><td>Spring Cloud Gateway</td><td>自定义过滤器、SSE 透传、限流、灰度路由</td><td>深入</td></tr>
+        <tr><td>gRPC 服务端/客户端</td><td>protobuf 契约设计、超时与重试、拦截器注入 traceId</td><td>熟练</td></tr>
+        <tr><td>RabbitMQ</td><td>topic 拓扑、quorum queue、TTL+DLX 延迟重试、幂等消费、死信补偿</td><td>深入</td></tr>
+        <tr><td>MySQL 设计</td><td>索引与执行计划、JSON 列、ngram 全文、大表分页、事务边界</td><td>熟练</td></tr>
+        <tr><td>状态机与补偿</td><td>入库任务状态机、失败重试与人工补偿、Saga 思路</td><td>深入</td></tr>
+        <tr><td>幂等与分布式锁</td><td>Redisson、Idempotency-Key、重复任务去重</td><td>熟练</td></tr>
+        <tr><td>鉴权与授权</td><td>JWT/OAuth2、RBAC + 资源级 ACL、租户上下文传递</td><td>熟练</td></tr>
+        <tr><td>限流与熔断</td><td>Redis+Lua 令牌桶、Resilience4j 降级</td><td>熟练</td></tr>
+        <tr><td>可观测</td><td>Micrometer + OTel、跨服务 trace 串联、关键路径埋点</td><td>熟练</td></tr>
+        <tr><td>多租户架构</td><td>数据源路由、租户隔离三档、配额扣减</td><td>深入</td></tr>
+        <tr><td>K8s 部署</td><td>Helm、探针、HPA/KEDA、滚动与灰度发布</td><td>熟悉</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>15.3 Python（AI 服务）</h3>
+    <div class="tw"><table>
+      <thead><tr><th style="width:210px">技能</th><th>在本项目中的落点</th><th style="width:90px">深度要求</th></tr></thead>
+      <tbody>
+        <tr><td>FastAPI + 异步</td><td>批量推理接口、SSE 代理流、并发控制、背压</td><td>熟练</td></tr>
+        <tr><td>gRPC（grpcio）</td><td>Embedding / Rerank 服务、float 数组高效传输</td><td>熟练</td></tr>
+        <tr><td>Pydantic</td><td>请求校验、结构化输出 schema、配置模型</td><td>熟练</td></tr>
+        <tr><td>文档解析</td><td>PyMuPDF / pdfplumber 版面、OCR、表格抽取、结构树还原</td><td>深入</td></tr>
+        <tr><td>Embedding 与 Rerank</td><td>bge-m3 批推、量化、GPU 显存管理、动态 batching</td><td>深入</td></tr>
+        <tr><td>向量库客户端</td><td>pymilvus：collection 设计、分区键、混合检索、upsert 与删除</td><td>熟练</td></tr>
+        <tr><td>模型推理部署</td><td>vLLM / TGI 部署、连续批处理、显存与吞吐调优</td><td>熟悉</td></tr>
+        <tr><td>微调</td><td>PEFT / LoRA、数据构造与清洗、训练评估与导出</td><td>熟悉</td></tr>
+        <tr><td>Token 化</td><td>tokenizer 与上下文预算计算、截断策略</td><td>熟练</td></tr>
+        <tr><td>任务消费</td><td>aio-pika 消费 MQ、长任务超时与心跳</td><td>熟练</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>15.4 大模型应用（核心域）</h3>
+    <div class="tw"><table>
+      <thead><tr><th style="width:210px">技能</th><th>在本项目中的落点</th><th style="width:90px">深度要求</th></tr></thead>
+      <tbody>
+        <tr><td>RAG 全链路</td><td>解析→切分→索引→召回→融合→重排→上下文→生成→引用</td><td>精通</td></tr>
+        <tr><td>切分策略设计</td><td>七种策略与 KB 级可配、parent-child、表格整块</td><td>精通</td></tr>
+        <tr><td>混合检索与 RRF</td><td>稠密 + 稀疏双路、分数不可比的融合、权重调优</td><td>精通</td></tr>
+        <tr><td>重排</td><td>Cross-Encoder 选型、延迟/精度权衡、降级策略</td><td>深入</td></tr>
+        <tr><td>查询理解</td><td>指代消解、术语归一、多查询扩展、HyDE</td><td>深入</td></tr>
+        <tr><td>上下文工程</td><td>预算分配、lost-in-the-middle、结构化拼装</td><td>精通</td></tr>
+        <tr><td>结构化输出</td><td>JSON schema 约束、function calling、流式结构化解析</td><td>熟练</td></tr>
+        <tr><td>Agent / 工具调用</td><td>工具白名单、参数校验、多步编排、写操作人工确认</td><td>熟练</td></tr>
+        <tr><td>幻觉治理</td><td>引用校验、拒答三档、无据不答、来源分级</td><td>精通</td></tr>
+        <tr><td>评测体系</td><td>评测集构建、LLM-as-judge、指标定义、Gate 卡发布</td><td>精通</td></tr>
+        <tr><td>Prompt 工程</td><td>版本管理、灰度、A/B、few-shot 挖掘</td><td>精通</td></tr>
+        <tr><td>成本与延迟优化</td><td>模型路由、语义缓存、上下文压缩、批处理</td><td>深入</td></tr>
+        <tr><td>安全</td><td>Prompt 注入防护、PII 过滤、越权与内容围栏</td><td>深入</td></tr>
+        <tr><td>微调</td><td>LoRA 场景选择、数据构造、Embedding 领域微调</td><td>熟悉</td></tr>
+        <tr><td>多模态（扩展）</td><td>图表理解、扫描件 OCR 入库</td><td>了解</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>15.5 数据与运维</h3>
+    <div class="tw"><table>
+      <thead><tr><th style="width:210px">技能</th><th>在本项目中的落点</th><th style="width:90px">深度要求</th></tr></thead>
+      <tbody>
+        <tr><td>Milvus 运维</td><td>索引类型选择、分区与段合并、容量规划、快照与重建</td><td>深入</td></tr>
+        <tr><td>Kubernetes</td><td>命名空间隔离、资源配额、HPA/KEDA、亲和性调度</td><td>熟练</td></tr>
+        <tr><td>CI/CD</td><td>多语言流水线（Maven / pnpm / pip）、镜像签名、ArgoCD</td><td>熟练</td></tr>
+        <tr><td>可观测栈</td><td>Prometheus 指标建模、Grafana 看板、Loki 日志检索</td><td>熟练</td></tr>
+        <tr><td>压测与容量</td><td>SSE 长连接压测、检索 QPS 压测、瓶颈定位</td><td>熟悉</td></tr>
+        <tr><td>安全合规</td><td>密钥管理（Vault）、审计留存、数据驻留</td><td>熟悉</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="callout warn">
+      <span class="t">给面试叙事的一句话</span>
+      不要说"我用 Spring Boot + React + Milvus 做了个知识库平台"，要说"我做了个多租户知识库中台，用第二个领域零代码接入验证了抽象，用评测 Gate 把引用准确率从 62% 提到 91%，并解决了多版本知识下的版本过滤与引用错位问题"。<strong>技术栈是背景，指标与权衡才是主体。</strong>
+    </div>
+
+    <h2 id="s16"><span class="idx">16</span>附录</h2>
+
+    <h3>16.1 仓库结构</h3>
+    <pre><code>knowledge-hub/
+├─ apps/
+│  ├─ console-web/          <span class="c"># React 管理控制台</span>
+│  ├─ chat-web/             <span class="c"># 自动生成的问答页</span>
+│  └─ embed-widget/         <span class="c"># Web Component 嵌入组件</span>
+├─ services/                <span class="c"># Spring Boot 微服务（Maven 多模块）</span>
+│  ├─ gateway/       iam-service/      kb-service/
+│  ├─ ingest-service/ retrieval-service/ chat-service/
+│  ├─ app-service/   eval-service/     observe-service/
+│  └─ billing-service/ console-bff/
+├─ ai/                      <span class="c"># Python 服务</span>
+│  ├─ ai-gateway/           <span class="c"># 统一模型网关</span>
+│  ├─ ai-nlp/               <span class="c"># embed / rerank / rewrite</span>
+│  ├─ ai-parse/             <span class="c"># 版面 / OCR</span>
+│  ├─ ai-train/             <span class="c"># LoRA / 微调</span>
+│  └─ shared/               <span class="c"># tokenizer、pydantic 模型</span>
+├─ contracts/               <span class="c"># protobuf 与 OpenAPI 契约（前后端共源）</span>
+├─ plugins/                 <span class="c"># connector / parser / chunker / embedder / retriever</span>
+├─ deploy/
+│  ├─ helm/                 <span class="c"># 分环境 values</span>
+│  ├─ k8s/                  <span class="c"># 命名空间、资源配额</span>
+│  └─ compose/              <span class="c"># 本地一键起（MySQL/Milvus/MQ/Redis/MinIO）</span>
+└─ docs/                    <span class="c"># ADR、接口文档、实验台账</span></code></pre>
+
+    <h3>16.2 错误码约定</h3>
+    <div class="tw"><table class="mono">
+      <thead><tr><th style="width:180px">前缀</th><th>含义</th><th>示例</th></tr></thead>
+      <tbody>
+        <tr><td>AUTH_</td><td>认证与授权</td><td><code>AUTH_TOKEN_EXPIRED</code></td></tr>
+        <tr><td>TENANT_</td><td>租户与配额</td><td><code>TENANT_QUOTA_EXCEEDED</code></td></tr>
+        <tr><td>KB_</td><td>知识库</td><td><code>KB_NOT_FOUND</code></td></tr>
+        <tr><td>DOC_</td><td>文档与入库</td><td><code>DOC_PARSE_FAILED</code></td></tr>
+        <tr><td>RET_</td><td>检索</td><td><code>RET_TIMEOUT_DEGRADED</code></td></tr>
+        <tr><td>LLM_</td><td>模型调用</td><td><code>LLM_RATE_LIMITED</code></td></tr>
+        <tr><td>EVAL_</td><td>评测与门禁</td><td><code>EVAL_GATE_FAILED</code></td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>16.3 需要产出的实验台账（贯穿全程）</h3>
+    <ul>
+      <li><strong>切分实验</strong>：同一批文档跑 3 种切分，比较召回率与引用完整度。</li>
+      <li><strong>检索消融</strong>：单向量 / 单 BM25 / 混合 / 混合+重排，四组对比。</li>
+      <li><strong>阈值扫描</strong>：拒答阈值 0.30~0.60，记录"正确拒答率 vs 误拒率"曲线。</li>
+      <li><strong>模型对比</strong>：同评测集下不同模型的质量、延迟、成本三维对比。</li>
+      <li><strong>Prompt 版本</strong>：每版一记录，含变更点与指标变化。</li>
+    </ul>
+    <p>这份台账是 <strong>ADR 与复盘的原料</strong>，也是这个项目从"我做了个系统"变成"我主导了一次工程决策"的关键。</p>
+
+    <footer>
+      KnowledgeHub 知识库中台 · 项目需求与技术方案 v1.0 · 2026-12-29<br>
+      本方案为技术设计稿，接口与表结构为示意，实施时以 ADR 与契约文件为准。
+    </footer>
+  </main>
+</div>
+
+<script>
+(function(){
+  var links = Array.prototype.slice.call(document.querySelectorAll('#toc a'));
+  var heads = links.map(function(a){ return document.querySelector(a.getAttribute('href')); });
+  var side = document.getElementById('side');
+  var btn = document.getElementById('menubtn');
+  var bar = document.getElementById('progress');
+
+  btn.addEventListener('click', function(){ side.classList.toggle('open'); });
+  links.forEach(function(a){
+    a.addEventListener('click', function(){
+      if(window.innerWidth <= 1100){ side.classList.remove('open'); }
+    });
+  });
+
+  function onScroll(){
+    var y = window.scrollY + 120;
+    var idx = 0;
+    for(var i=0;i<heads.length;i++){
+      if(heads[i] && heads[i].offsetTop <= y){ idx = i; }
+    }
+    links.forEach(function(a,i){ a.classList.toggle('on', i===idx); });
+    var h = document.documentElement.scrollHeight - window.innerHeight;
+    bar.style.width = (h>0 ? Math.min(100, window.scrollY/h*100) : 0) + '%';
+  }
+  window.addEventListener('scroll', onScroll, {passive:true});
+  window.addEventListener('resize', onScroll);
+  onScroll();
+})();
+</script>
+<div data-html-page-server-download-watermark="true" aria-label="Doubao AI" style="position:fixed!important;right:12px!important;bottom:12px!important;z-index:2147483647!important;pointer-events:none!important;user-select:none!important;display:block!important;margin:0!important;padding:0!important;line-height:0!important;"><svg width="60" height="14" viewBox="0 0 60 14" fill="none" xmlns="http://www.w3.org/2000/svg">
+<mask id="path-1-outside-1_266_2481" maskUnits="userSpaceOnUse" x="-0.700195" y="-0.630371" width="61" height="15" fill="black">
+<rect fill="white" x="-0.700195" y="-0.630371" width="61" height="15"/>
+<path d="M57.0182 0.441895C57.3333 0.659082 57.6573 0.911491 57.9889 1.19971L58.2242 1.40479C58.4455 1.60348 58.6264 1.78543 58.7643 1.95166L58.8297 2.03076L58.2526 2.61084H59.3912V4.12256H56.0709C56.1061 4.7453 56.152 5.35798 56.2115 5.95947L56.2819 6.58057C56.3183 6.88468 56.3573 7.17719 56.3981 7.45752C56.727 6.66033 56.9985 5.79447 57.2076 4.85889L57.233 4.74951L57.3414 4.77393L58.7438 5.09619L58.8541 5.12256L58.8258 5.23389C58.3784 6.98747 57.7658 8.52884 56.985 9.85498L56.984 9.854C56.96 9.89517 56.934 9.93538 56.9098 9.97607C56.9166 10 56.9224 10.0248 56.9293 10.0483C57.0839 10.5586 57.2379 10.9335 57.3903 11.1782C57.5466 11.4291 57.6808 11.5112 57.7838 11.5112C57.7907 11.5074 57.8097 11.4914 57.8365 11.4351C57.8743 11.3554 57.9104 11.2259 57.941 11.0415V11.0396C58.0105 10.6731 58.0598 10.0574 58.0866 9.18994L58.0944 8.94092L58.274 9.11182C58.4278 9.25772 58.6086 9.39638 58.816 9.52686L59.1315 9.70068C59.2328 9.75054 59.3316 9.79235 59.4254 9.82666L59.5055 9.85693L59.4967 9.94287C59.4163 10.7509 59.3092 11.3826 59.1725 11.8315C59.0366 12.2685 58.8492 12.5921 58.6022 12.7827C58.363 12.983 58.0455 13.0776 57.6627 13.0776C56.9083 13.0772 56.3033 12.5293 55.8317 11.5181C55.3409 12.1153 54.8096 12.6423 54.233 13.0942L54.1393 13.1675L54.0729 13.0698C53.9795 12.9333 53.827 12.7491 53.6149 12.5181C53.4122 12.2967 53.2372 12.1261 53.0914 12.0054L52.9781 11.9116L53.0992 11.8267C53.8954 11.267 54.5939 10.5509 55.1998 9.68115C54.9778 8.82956 54.7999 7.85637 54.6686 6.76318C54.568 5.92225 54.4912 5.04131 54.4342 4.12256H51.6852V5.51025H54.3317L54.3297 5.62549L54.3151 6.13525C54.2973 7.68185 54.266 8.77176 54.2213 9.40186C54.1989 9.71777 54.1664 9.98357 54.1227 10.1938C54.0796 10.4009 54.0239 10.5664 53.9498 10.6782L53.9489 10.6792C53.8435 10.8332 53.7204 10.9542 53.5787 11.0356L53.5758 11.0366C53.4472 11.1062 53.2969 11.1547 53.1276 11.1831L53.1237 11.1841C52.7849 11.2301 52.3591 11.2384 51.8483 11.2114L51.7467 11.2065L51.7428 11.105C51.7344 10.9197 51.6965 10.714 51.6276 10.4888L51.6266 10.4839C51.581 10.3139 51.523 10.166 51.4547 10.0396C51.4456 10.1073 51.439 10.1761 51.4293 10.2437C51.2677 11.425 50.9663 12.4236 50.5221 13.2349L50.4479 13.3696L50.3424 13.2573C50.225 13.1309 50.0404 12.9746 49.7848 12.7886L49.7838 12.7876C49.5362 12.6009 49.3405 12.4705 49.1969 12.394L49.1012 12.3423L49.1491 12.2456C49.4985 11.5343 49.7269 10.7089 49.8326 9.771C49.9477 8.81881 50.0055 7.75333 50.0055 6.57568V2.61084H54.36C54.337 1.95497 54.3227 1.2805 54.3199 0.588379V0.476074H55.9996L55.9987 0.589355C55.9952 0.832129 55.9939 1.07405 55.9938 1.31396L56.0504 1.25928L56.8785 0.452637L56.944 0.38916L57.0182 0.441895ZM32.4472 12.6278H30.5004L29.8159 10.2732L29.5274 9.26838H26.4192L26.1216 10.2732L25.4517 12.6278H23.5058L27.1701 1.39372H28.7665L32.4472 12.6278ZM35.3897 12.6278H33.5348V1.39372H35.3897V12.6278ZM54.1647 13.0054C54.1157 12.9338 54.052 12.8512 53.9742 12.7573C54.0521 12.8515 54.1157 12.9357 54.1647 13.0073C54.2879 12.9108 54.4079 12.8091 54.527 12.7056C54.408 12.8087 54.2876 12.909 54.1647 13.0054ZM57.526 12.9595C57.571 12.9639 57.6167 12.9663 57.6627 12.9663C57.571 12.9663 57.4809 12.9567 57.3932 12.939C57.4369 12.9478 57.4813 12.955 57.526 12.9595ZM13.6611 0.397949L15.0898 0.80127L15.2051 0.834473L15.1641 0.947754C15.0032 1.38945 14.8229 1.82213 14.626 2.24658H20.252L20.2461 2.36475L20.2197 2.92334L20.2207 2.92432C20.1851 5.14363 20.1311 6.71829 20.0596 7.64404C20.0283 8.10199 19.9861 8.47969 19.9316 8.77393C19.8778 9.0645 19.8091 9.28746 19.7217 9.42725C19.6092 9.60614 19.4827 9.74555 19.3408 9.8374C19.2007 9.92788 19.0336 9.98543 18.8438 10.0142L18.8447 10.0151C18.5653 10.0619 18.1451 10.0694 17.5918 10.0425L17.4951 10.0386L17.4863 9.94092C17.4693 9.75349 17.4268 9.54543 17.3574 9.31885L17.3564 9.31494C17.3315 9.21808 17.3027 9.12955 17.2725 9.04932H14.0625V10.6421C14.0625 10.904 14.094 11.0795 14.1436 11.1812L14.1836 11.2378C14.2327 11.2924 14.3086 11.337 14.4209 11.3667H14.4189C14.583 11.4079 14.8523 11.4302 15.2334 11.4302H18.4922C18.7895 11.4302 18.9895 11.3908 19.1064 11.3247L19.1084 11.3228C19.2257 11.2603 19.3175 11.1423 19.374 10.9478L19.375 10.9429C19.4419 10.7409 19.4986 10.4067 19.543 9.93408L19.5605 9.75049L19.7148 9.8501C19.8554 9.94152 20.0503 10.033 20.3027 10.1206C20.566 10.2088 20.7975 10.2706 20.9951 10.3052L21.1006 10.3228L21.0869 10.4282C21.0065 11.0663 20.8831 11.5624 20.7158 11.9097L20.7168 11.9106C20.5551 12.2644 20.3046 12.5174 19.9668 12.6636C19.6342 12.8163 19.1757 12.8901 18.5996 12.8901H15.2061C14.5 12.8901 13.9483 12.8263 13.5576 12.6958C13.168 12.5716 12.8825 12.3433 12.7158 12.0083C12.5535 11.6897 12.4785 11.2343 12.4785 10.6567V5.68018C12.3344 5.85152 12.188 6.01505 12.041 6.16943L11.9629 6.25146L11.8828 6.17041C11.7426 6.0295 11.5575 5.85574 11.3271 5.65088C11.0974 5.44663 10.9091 5.29955 10.7646 5.20557L10.6465 5.12842L10.75 5.02979C11.3202 4.49181 11.8533 3.81879 12.3477 3.01123C12.8415 2.20435 13.2334 1.35747 13.5244 0.471191L13.5586 0.369629L13.6611 0.397949ZM19.0029 12.7642L19.2734 12.7368C19.2929 12.7341 19.3121 12.729 19.3311 12.7261C19.2285 12.7419 19.1192 12.7559 19.0029 12.7642ZM44.528 2.98682H48.0944V4.48584H44.528V6.93311H47.6803V8.41943H44.528V11.2563H48.6559V12.7554H38.7623V11.2563H42.8629V8.41943H40.0045V6.93311H42.8629V4.48584H40.9742C40.6504 5.28189 40.3084 5.96448 39.942 6.52881L39.8746 6.63232L39.7789 6.55518C39.6505 6.45195 39.4584 6.32075 39.2018 6.16064L39.1998 6.15869C38.9437 5.98999 38.7289 5.86267 38.5563 5.77588L38.4401 5.71729L38.5162 5.61084C38.9186 5.04809 39.284 4.3365 39.611 3.4751C39.9379 2.61342 40.1947 1.70583 40.3805 0.754395L40.402 0.643066L40.5123 0.665527L41.9547 0.960449L42.0651 0.983887L42.0416 1.09521C41.8976 1.74127 41.7221 2.37157 41.5231 2.98682H42.8629V0.462402H44.528V2.98682ZM9.01758 8.29834H7.07715L8.38086 8.5874L8.50879 8.61572L8.46191 8.73779C8.06679 9.75741 7.7148 10.6018 7.41211 11.271H10.2051V12.7163H0.299805V11.271H2.72363C2.68642 10.9554 2.61443 10.5615 2.50586 10.0913C2.39088 9.59348 2.26219 9.13114 2.12109 8.70557L2.08398 8.59131L2.2002 8.56201L3.21387 8.29834H1.43457V3.5376H9.01758V8.29834ZM49.2487 12.2944L49.3776 12.0171C49.3925 11.9826 49.4052 11.9466 49.4196 11.9116C49.3659 12.0421 49.3095 12.1705 49.2487 12.2944ZM14.3926 11.4761C14.4367 11.4871 14.4873 11.4961 14.5439 11.5044L14.3926 11.4761ZM5.86133 11.3823C5.90497 11.2719 5.94952 11.1563 5.99316 11.0356L6.00098 11.0132C5.95431 11.1416 5.90761 11.2652 5.86133 11.3823ZM3.62793 8.29834C3.78892 8.73034 3.93254 9.18956 4.05762 9.67432L4.22949 10.3462C4.27666 10.5517 4.3127 10.7395 4.33984 10.9077L4.35645 11.0063L4.26074 11.0337L3.41406 11.271H5.78613C5.91707 10.9332 6.05 10.5477 6.18164 10.1147C6.38567 9.46378 6.54997 8.86517 6.67383 8.32275L6.67871 8.29834H3.62793ZM59.3864 9.93115C59.3493 10.3035 59.3059 10.6372 59.2574 10.9312C59.2797 10.7962 59.3021 10.6529 59.3219 10.5015L59.3873 9.93213L59.3864 9.93115ZM19.6543 9.9458C19.692 9.97031 19.7339 9.99315 19.7783 10.0171C19.7337 9.99279 19.6922 9.96849 19.6543 9.94385V9.9458ZM51.6783 6.94189C51.666 7.89739 51.6026 8.83469 51.4899 9.75342L51.4957 9.75439C51.8026 9.79844 52.0911 9.81982 52.361 9.81982C52.429 9.81982 52.4731 9.81136 52.4996 9.80225C52.5288 9.7869 52.5584 9.76031 52.5846 9.71436C52.6045 9.67474 52.6291 9.58033 52.651 9.41357C52.6727 9.24802 52.6914 9.02478 52.7047 8.74463C52.7234 8.3434 52.7348 7.74242 52.7448 6.94189H51.6783ZM13.7793 3.83936C13.6048 4.12788 13.4272 4.40308 13.248 4.66357H17.2813V8.58936C17.622 8.62948 17.8792 8.64161 18.0557 8.62549L18.0674 8.62451L18.0791 8.62549C18.1348 8.63245 18.1653 8.62359 18.1816 8.61377L18.1885 8.60889L18.2402 8.56982C18.2592 8.55076 18.2796 8.52419 18.3027 8.48975C18.3358 8.42166 18.3727 8.27122 18.4053 8.02002C18.4381 7.76687 18.4661 7.42653 18.4883 6.99854C18.5316 6.29521 18.568 5.19728 18.5996 3.70654H13.8574C13.8313 3.75066 13.8058 3.79544 13.7793 3.83936ZM26.8889 7.66196H29.055L27.9601 3.97674L26.8889 7.66196ZM14.0625 7.65772H15.71V6.05518H14.0625V7.65772ZM3.09961 6.85303H7.27148V4.99561H3.09961V6.85303ZM55.899 2.66553L55.901 2.72217C55.892 2.38829 55.8861 2.0511 55.8834 1.71143C55.8856 2.03193 55.8909 2.35016 55.899 2.66553ZM57.6315 2.72217L57.484 2.55029C57.4603 2.5243 57.434 2.49974 57.4088 2.47314C57.4909 2.55966 57.5659 2.64213 57.6315 2.72217ZM56.0084 2.61084H57.3864C57.2723 2.48672 57.1389 2.35438 56.9869 2.21436C56.6686 1.92106 56.3598 1.65858 56.0602 1.42822L55.9938 1.37549C55.994 1.79126 55.9984 2.20368 56.0084 2.61084ZM9.89844 2.53857H0.552734V1.10693H9.89844V2.53857Z"/>
+</mask>
+<path d="M57.0182 0.441895C57.3333 0.659082 57.6573 0.911491 57.9889 1.19971L58.2242 1.40479C58.4455 1.60348 58.6264 1.78543 58.7643 1.95166L58.8297 2.03076L58.2526 2.61084H59.3912V4.12256H56.0709C56.1061 4.7453 56.152 5.35798 56.2115 5.95947L56.2819 6.58057C56.3183 6.88468 56.3573 7.17719 56.3981 7.45752C56.727 6.66033 56.9985 5.79447 57.2076 4.85889L57.233 4.74951L57.3414 4.77393L58.7438 5.09619L58.8541 5.12256L58.8258 5.23389C58.3784 6.98747 57.7658 8.52884 56.985 9.85498L56.984 9.854C56.96 9.89517 56.934 9.93538 56.9098 9.97607C56.9166 10 56.9224 10.0248 56.9293 10.0483C57.0839 10.5586 57.2379 10.9335 57.3903 11.1782C57.5466 11.4291 57.6808 11.5112 57.7838 11.5112C57.7907 11.5074 57.8097 11.4914 57.8365 11.4351C57.8743 11.3554 57.9104 11.2259 57.941 11.0415V11.0396C58.0105 10.6731 58.0598 10.0574 58.0866 9.18994L58.0944 8.94092L58.274 9.11182C58.4278 9.25772 58.6086 9.39638 58.816 9.52686L59.1315 9.70068C59.2328 9.75054 59.3316 9.79235 59.4254 9.82666L59.5055 9.85693L59.4967 9.94287C59.4163 10.7509 59.3092 11.3826 59.1725 11.8315C59.0366 12.2685 58.8492 12.5921 58.6022 12.7827C58.363 12.983 58.0455 13.0776 57.6627 13.0776C56.9083 13.0772 56.3033 12.5293 55.8317 11.5181C55.3409 12.1153 54.8096 12.6423 54.233 13.0942L54.1393 13.1675L54.0729 13.0698C53.9795 12.9333 53.827 12.7491 53.6149 12.5181C53.4122 12.2967 53.2372 12.1261 53.0914 12.0054L52.9781 11.9116L53.0992 11.8267C53.8954 11.267 54.5939 10.5509 55.1998 9.68115C54.9778 8.82956 54.7999 7.85637 54.6686 6.76318C54.568 5.92225 54.4912 5.04131 54.4342 4.12256H51.6852V5.51025H54.3317L54.3297 5.62549L54.3151 6.13525C54.2973 7.68185 54.266 8.77176 54.2213 9.40186C54.1989 9.71777 54.1664 9.98357 54.1227 10.1938C54.0796 10.4009 54.0239 10.5664 53.9498 10.6782L53.9489 10.6792C53.8435 10.8332 53.7204 10.9542 53.5787 11.0356L53.5758 11.0366C53.4472 11.1062 53.2969 11.1547 53.1276 11.1831L53.1237 11.1841C52.7849 11.2301 52.3591 11.2384 51.8483 11.2114L51.7467 11.2065L51.7428 11.105C51.7344 10.9197 51.6965 10.714 51.6276 10.4888L51.6266 10.4839C51.581 10.3139 51.523 10.166 51.4547 10.0396C51.4456 10.1073 51.439 10.1761 51.4293 10.2437C51.2677 11.425 50.9663 12.4236 50.5221 13.2349L50.4479 13.3696L50.3424 13.2573C50.225 13.1309 50.0404 12.9746 49.7848 12.7886L49.7838 12.7876C49.5362 12.6009 49.3405 12.4705 49.1969 12.394L49.1012 12.3423L49.1491 12.2456C49.4985 11.5343 49.7269 10.7089 49.8326 9.771C49.9477 8.81881 50.0055 7.75333 50.0055 6.57568V2.61084H54.36C54.337 1.95497 54.3227 1.2805 54.3199 0.588379V0.476074H55.9996L55.9987 0.589355C55.9952 0.832129 55.9939 1.07405 55.9938 1.31396L56.0504 1.25928L56.8785 0.452637L56.944 0.38916L57.0182 0.441895ZM32.4472 12.6278H30.5004L29.8159 10.2732L29.5274 9.26838H26.4192L26.1216 10.2732L25.4517 12.6278H23.5058L27.1701 1.39372H28.7665L32.4472 12.6278ZM35.3897 12.6278H33.5348V1.39372H35.3897V12.6278ZM54.1647 13.0054C54.1157 12.9338 54.052 12.8512 53.9742 12.7573C54.0521 12.8515 54.1157 12.9357 54.1647 13.0073C54.2879 12.9108 54.4079 12.8091 54.527 12.7056C54.408 12.8087 54.2876 12.909 54.1647 13.0054ZM57.526 12.9595C57.571 12.9639 57.6167 12.9663 57.6627 12.9663C57.571 12.9663 57.4809 12.9567 57.3932 12.939C57.4369 12.9478 57.4813 12.955 57.526 12.9595ZM13.6611 0.397949L15.0898 0.80127L15.2051 0.834473L15.1641 0.947754C15.0032 1.38945 14.8229 1.82213 14.626 2.24658H20.252L20.2461 2.36475L20.2197 2.92334L20.2207 2.92432C20.1851 5.14363 20.1311 6.71829 20.0596 7.64404C20.0283 8.10199 19.9861 8.47969 19.9316 8.77393C19.8778 9.0645 19.8091 9.28746 19.7217 9.42725C19.6092 9.60614 19.4827 9.74555 19.3408 9.8374C19.2007 9.92788 19.0336 9.98543 18.8438 10.0142L18.8447 10.0151C18.5653 10.0619 18.1451 10.0694 17.5918 10.0425L17.4951 10.0386L17.4863 9.94092C17.4693 9.75349 17.4268 9.54543 17.3574 9.31885L17.3564 9.31494C17.3315 9.21808 17.3027 9.12955 17.2725 9.04932H14.0625V10.6421C14.0625 10.904 14.094 11.0795 14.1436 11.1812L14.1836 11.2378C14.2327 11.2924 14.3086 11.337 14.4209 11.3667H14.4189C14.583 11.4079 14.8523 11.4302 15.2334 11.4302H18.4922C18.7895 11.4302 18.9895 11.3908 19.1064 11.3247L19.1084 11.3228C19.2257 11.2603 19.3175 11.1423 19.374 10.9478L19.375 10.9429C19.4419 10.7409 19.4986 10.4067 19.543 9.93408L19.5605 9.75049L19.7148 9.8501C19.8554 9.94152 20.0503 10.033 20.3027 10.1206C20.566 10.2088 20.7975 10.2706 20.9951 10.3052L21.1006 10.3228L21.0869 10.4282C21.0065 11.0663 20.8831 11.5624 20.7158 11.9097L20.7168 11.9106C20.5551 12.2644 20.3046 12.5174 19.9668 12.6636C19.6342 12.8163 19.1757 12.8901 18.5996 12.8901H15.2061C14.5 12.8901 13.9483 12.8263 13.5576 12.6958C13.168 12.5716 12.8825 12.3433 12.7158 12.0083C12.5535 11.6897 12.4785 11.2343 12.4785 10.6567V5.68018C12.3344 5.85152 12.188 6.01505 12.041 6.16943L11.9629 6.25146L11.8828 6.17041C11.7426 6.0295 11.5575 5.85574 11.3271 5.65088C11.0974 5.44663 10.9091 5.29955 10.7646 5.20557L10.6465 5.12842L10.75 5.02979C11.3202 4.49181 11.8533 3.81879 12.3477 3.01123C12.8415 2.20435 13.2334 1.35747 13.5244 0.471191L13.5586 0.369629L13.6611 0.397949ZM19.0029 12.7642L19.2734 12.7368C19.2929 12.7341 19.3121 12.729 19.3311 12.7261C19.2285 12.7419 19.1192 12.7559 19.0029 12.7642ZM44.528 2.98682H48.0944V4.48584H44.528V6.93311H47.6803V8.41943H44.528V11.2563H48.6559V12.7554H38.7623V11.2563H42.8629V8.41943H40.0045V6.93311H42.8629V4.48584H40.9742C40.6504 5.28189 40.3084 5.96448 39.942 6.52881L39.8746 6.63232L39.7789 6.55518C39.6505 6.45195 39.4584 6.32075 39.2018 6.16064L39.1998 6.15869C38.9437 5.98999 38.7289 5.86267 38.5563 5.77588L38.4401 5.71729L38.5162 5.61084C38.9186 5.04809 39.284 4.3365 39.611 3.4751C39.9379 2.61342 40.1947 1.70583 40.3805 0.754395L40.402 0.643066L40.5123 0.665527L41.9547 0.960449L42.0651 0.983887L42.0416 1.09521C41.8976 1.74127 41.7221 2.37157 41.5231 2.98682H42.8629V0.462402H44.528V2.98682ZM9.01758 8.29834H7.07715L8.38086 8.5874L8.50879 8.61572L8.46191 8.73779C8.06679 9.75741 7.7148 10.6018 7.41211 11.271H10.2051V12.7163H0.299805V11.271H2.72363C2.68642 10.9554 2.61443 10.5615 2.50586 10.0913C2.39088 9.59348 2.26219 9.13114 2.12109 8.70557L2.08398 8.59131L2.2002 8.56201L3.21387 8.29834H1.43457V3.5376H9.01758V8.29834ZM49.2487 12.2944L49.3776 12.0171C49.3925 11.9826 49.4052 11.9466 49.4196 11.9116C49.3659 12.0421 49.3095 12.1705 49.2487 12.2944ZM14.3926 11.4761C14.4367 11.4871 14.4873 11.4961 14.5439 11.5044L14.3926 11.4761ZM5.86133 11.3823C5.90497 11.2719 5.94952 11.1563 5.99316 11.0356L6.00098 11.0132C5.95431 11.1416 5.90761 11.2652 5.86133 11.3823ZM3.62793 8.29834C3.78892 8.73034 3.93254 9.18956 4.05762 9.67432L4.22949 10.3462C4.27666 10.5517 4.3127 10.7395 4.33984 10.9077L4.35645 11.0063L4.26074 11.0337L3.41406 11.271H5.78613C5.91707 10.9332 6.05 10.5477 6.18164 10.1147C6.38567 9.46378 6.54997 8.86517 6.67383 8.32275L6.67871 8.29834H3.62793ZM59.3864 9.93115C59.3493 10.3035 59.3059 10.6372 59.2574 10.9312C59.2797 10.7962 59.3021 10.6529 59.3219 10.5015L59.3873 9.93213L59.3864 9.93115ZM19.6543 9.9458C19.692 9.97031 19.7339 9.99315 19.7783 10.0171C19.7337 9.99279 19.6922 9.96849 19.6543 9.94385V9.9458ZM51.6783 6.94189C51.666 7.89739 51.6026 8.83469 51.4899 9.75342L51.4957 9.75439C51.8026 9.79844 52.0911 9.81982 52.361 9.81982C52.429 9.81982 52.4731 9.81136 52.4996 9.80225C52.5288 9.7869 52.5584 9.76031 52.5846 9.71436C52.6045 9.67474 52.6291 9.58033 52.651 9.41357C52.6727 9.24802 52.6914 9.02478 52.7047 8.74463C52.7234 8.3434 52.7348 7.74242 52.7448 6.94189H51.6783ZM13.7793 3.83936C13.6048 4.12788 13.4272 4.40308 13.248 4.66357H17.2813V8.58936C17.622 8.62948 17.8792 8.64161 18.0557 8.62549L18.0674 8.62451L18.0791 8.62549C18.1348 8.63245 18.1653 8.62359 18.1816 8.61377L18.1885 8.60889L18.2402 8.56982C18.2592 8.55076 18.2796 8.52419 18.3027 8.48975C18.3358 8.42166 18.3727 8.27122 18.4053 8.02002C18.4381 7.76687 18.4661 7.42653 18.4883 6.99854C18.5316 6.29521 18.568 5.19728 18.5996 3.70654H13.8574C13.8313 3.75066 13.8058 3.79544 13.7793 3.83936ZM26.8889 7.66196H29.055L27.9601 3.97674L26.8889 7.66196ZM14.0625 7.65772H15.71V6.05518H14.0625V7.65772ZM3.09961 6.85303H7.27148V4.99561H3.09961V6.85303ZM55.899 2.66553L55.901 2.72217C55.892 2.38829 55.8861 2.0511 55.8834 1.71143C55.8856 2.03193 55.8909 2.35016 55.899 2.66553ZM57.6315 2.72217L57.484 2.55029C57.4603 2.5243 57.434 2.49974 57.4088 2.47314C57.4909 2.55966 57.5659 2.64213 57.6315 2.72217ZM56.0084 2.61084H57.3864C57.2723 2.48672 57.1389 2.35438 56.9869 2.21436C56.6686 1.92106 56.3598 1.65858 56.0602 1.42822L55.9938 1.37549C55.994 1.79126 55.9984 2.20368 56.0084 2.61084ZM9.89844 2.53857H0.552734V1.10693H9.89844V2.53857Z" fill="white" fill-opacity="0.8"/>
+<path d="M14.3926 11.4761L14.4309 11.3311C14.3957 11.3218 14.3632 11.3102 14.3348 11.2977L14.2744 11.4351L14.214 11.5724C14.2572 11.5913 14.3045 11.6079 14.3542 11.6211L14.3926 11.4761ZM2.98926 4.88428V5.03428H7.38281V4.88428V4.73428H2.98926V4.88428ZM51.5729 4.01123V4.16123H54.5367V4.01123V3.86123H51.5729V4.01123ZM57.0182 0.441895L56.8444 0.686472L56.8479 0.688894L57.0182 0.441895ZM57.9889 1.19971L58.186 0.973527L58.1857 0.97328L57.9889 1.19971ZM58.2242 1.40479L58.4247 1.18154L58.4213 1.17861L58.2242 1.40479ZM58.7643 1.95166L58.9954 1.76045L58.9952 1.76017L58.7643 1.95166ZM58.8297 2.03076L59.0424 2.24236L59.2344 2.04935L59.0609 1.83955L58.8297 2.03076ZM58.2526 2.61084L58.0399 2.39925L57.5309 2.91084H58.2526V2.61084ZM59.3912 2.61084H59.6912V2.31084H59.3912V2.61084ZM59.3912 4.12256V4.42256H59.6912V4.12256H59.3912ZM56.0709 4.12256V3.82256H55.7535L55.7714 4.13949L56.0709 4.12256ZM56.2115 5.95947L55.913 5.98902L55.9135 5.99322L56.2115 5.95947ZM56.2819 6.58057L55.9838 6.61431L55.984 6.61623L56.2819 6.58057ZM56.3981 7.45752L56.1012 7.50071L56.2585 8.58225L56.6754 7.57194L56.3981 7.45752ZM57.2076 4.85889L56.9154 4.79105L56.9149 4.79343L57.2076 4.85889ZM57.233 4.74951L57.299 4.45684L57.0082 4.39136L56.9408 4.68167L57.233 4.74951ZM57.3414 4.77393L57.4086 4.48154L57.4073 4.48126L57.3414 4.77393ZM58.7438 5.09619L58.8135 4.80439L58.811 4.80381L58.7438 5.09619ZM58.8541 5.12256L59.1449 5.19652L59.2199 4.90151L58.9238 4.83077L58.8541 5.12256ZM58.8258 5.23389L59.1165 5.30805L59.1165 5.30785L58.8258 5.23389ZM56.985 9.85498L56.773 10.0672L57.047 10.341L57.2435 10.0072L56.985 9.85498ZM56.984 9.854L57.196 9.64177L56.9207 9.36665L56.7248 9.70303L56.984 9.854ZM56.9098 9.97608L56.6521 9.82254L56.5859 9.93366L56.6212 10.0581L56.9098 9.97608ZM56.9293 10.0483L56.6413 10.1323L56.6422 10.1353L56.9293 10.0483ZM57.3903 11.1782L57.1356 11.3368L57.1357 11.3369L57.3903 11.1782ZM57.7838 11.5112L57.7838 11.8112L57.862 11.8112L57.9304 11.773L57.7838 11.5112ZM57.8365 11.4351L58.1074 11.564L58.1077 11.5635L57.8365 11.4351ZM57.941 11.0415L58.237 11.0906L58.241 11.0662V11.0415H57.941ZM57.941 11.0396L57.6463 10.9837L57.641 11.0114V11.0396H57.941ZM58.0866 9.18994L57.7867 9.18054L57.7867 9.18071L58.0866 9.18994ZM58.0944 8.94092L58.3011 8.72354L57.8155 8.2617L57.7945 8.93151L58.0944 8.94092ZM58.274 9.11182L58.0673 9.3292L58.0675 9.32941L58.274 9.11182ZM58.816 9.52686L58.6563 9.7808L58.6637 9.78542L58.6712 9.7896L58.816 9.52686ZM59.1315 9.70068L58.9865 9.96371L58.9991 9.96988L59.1315 9.70068ZM59.4254 9.82666L59.5315 9.54603L59.5284 9.5449L59.4254 9.82666ZM59.5055 9.85693L59.8039 9.88745L59.8274 9.65791L59.6116 9.57632L59.5055 9.85693ZM59.4967 9.94287L59.1983 9.91236L59.1982 9.91317L59.4967 9.94287ZM59.1725 11.8315L59.459 11.9207L59.4595 11.9189L59.1725 11.8315ZM58.6022 12.7827L58.4188 12.545L58.4096 12.5527L58.6022 12.7827ZM57.6627 13.0776L57.6626 13.3776H57.6627V13.0776ZM55.8317 11.5181L56.1035 11.3913L55.9022 10.9597L55.5999 11.3276L55.8317 11.5181ZM54.233 13.0942L54.4177 13.3306L54.4181 13.3304L54.233 13.0942ZM54.1393 13.1675L53.8912 13.3362L54.0714 13.6012L54.324 13.4039L54.1393 13.1675ZM54.0729 13.0698L54.321 12.9011L54.3205 12.9004L54.0729 13.0698ZM53.6149 12.5181L53.3936 12.7206L53.3939 12.721L53.6149 12.5181ZM53.0914 12.0054L53.2828 11.7743L53.2827 11.7743L53.0914 12.0054ZM52.9781 11.9116L52.8058 11.666L52.4838 11.892L52.7869 12.1427L52.9781 11.9116ZM53.0992 11.8267L53.2715 12.0722L53.2718 12.0721L53.0992 11.8267ZM55.1998 9.68115L55.446 9.85264L55.525 9.73923L55.4901 9.60547L55.1998 9.68115ZM54.6686 6.76318L54.3707 6.7988L54.3707 6.79898L54.6686 6.76318ZM54.4342 4.12256L54.7336 4.10397L54.7162 3.82256H54.4342V4.12256ZM51.6852 4.12256V3.82256H51.3852V4.12256H51.6852ZM51.6852 5.51025H51.3852V5.81025H51.6852V5.51025ZM54.3317 5.51025L54.6316 5.51534L54.6368 5.21025H54.3317V5.51025ZM54.3297 5.62549L54.6296 5.6341L54.6297 5.63058L54.3297 5.62549ZM54.3151 6.13525L54.0151 6.12664L54.0151 6.1318L54.3151 6.13525ZM54.2213 9.40186L54.5206 9.42313L54.5206 9.4231L54.2213 9.40186ZM54.1227 10.1938L54.4164 10.255L54.4164 10.2549L54.1227 10.1938ZM53.9498 10.6782L54.162 10.8904L54.1833 10.869L54.2 10.8438L53.9498 10.6782ZM53.9489 10.6792L53.7367 10.4671L53.717 10.4868L53.7013 10.5098L53.9489 10.6792ZM53.5787 11.0356L53.6735 11.3203L53.7022 11.3107L53.7283 11.2957L53.5787 11.0356ZM53.5758 11.0366L53.481 10.752L53.4561 10.7603L53.4331 10.7728L53.5758 11.0366ZM53.1276 11.1831L53.0779 10.8872L53.0663 10.8892L53.0548 10.8921L53.1276 11.1831ZM53.1237 11.1841L53.164 11.4814L53.1804 11.4791L53.1964 11.4751L53.1237 11.1841ZM51.8483 11.2114L51.8641 10.9118L51.8627 10.9118L51.8483 11.2114ZM51.7467 11.2065L51.4469 11.2181L51.4575 11.493L51.7323 11.5062L51.7467 11.2065ZM51.7428 11.105L52.0426 11.0935L52.0425 11.0914L51.7428 11.105ZM51.6276 10.4888L51.3334 10.5476L51.3363 10.5623L51.3407 10.5765L51.6276 10.4888ZM51.6266 10.4839L51.9208 10.425L51.9189 10.4156L51.9164 10.4062L51.6266 10.4839ZM51.4547 10.0396L51.7187 9.89708L51.2804 9.08475L51.1574 9.99959L51.4547 10.0396ZM51.4293 10.2437L51.1323 10.2011L51.1321 10.203L51.4293 10.2437ZM50.5221 13.2349L50.7849 13.3796L50.7852 13.379L50.5221 13.2349ZM50.4479 13.3696L50.2292 13.575L50.5116 13.8757L50.7107 13.5143L50.4479 13.3696ZM50.3424 13.2573L50.1226 13.4615L50.1237 13.4627L50.3424 13.2573ZM49.7848 12.7886L49.5723 13.0003L49.589 13.0171L49.6082 13.0311L49.7848 12.7886ZM49.7838 12.7876L49.9963 12.5759L49.9814 12.5608L49.9644 12.548L49.7838 12.7876ZM49.1969 12.394L49.0542 12.6579L49.0559 12.6589L49.1969 12.394ZM49.1012 12.3423L48.8323 12.2092L48.704 12.4685L48.9585 12.6062L49.1012 12.3423ZM49.1491 12.2456L49.4179 12.3787L49.4183 12.3779L49.1491 12.2456ZM49.8326 9.771L49.5348 9.735L49.5345 9.7374L49.8326 9.771ZM50.0055 6.57568L50.3055 6.57569V6.57568H50.0055ZM50.0055 2.61084V2.31084H49.7055V2.61084H50.0055ZM54.36 2.61084V2.91084H54.6707L54.6598 2.60032L54.36 2.61084ZM54.3199 0.588379H54.0199L54.02 0.589572L54.3199 0.588379ZM54.3199 0.476074V0.176074H54.0199V0.476074H54.3199ZM55.9996 0.476074L56.2996 0.478652L56.3022 0.176074H55.9996V0.476074ZM55.9987 0.589355L56.2986 0.593614L56.2986 0.591933L55.9987 0.589355ZM55.9938 1.31396L55.6938 1.31375L55.6933 2.02112L56.2022 1.52978L55.9938 1.31396ZM56.0504 1.25928L56.2588 1.4751L56.2597 1.47418L56.0504 1.25928ZM56.8785 0.452637L56.6696 0.237313L56.6692 0.237735L56.8785 0.452637ZM56.944 0.38916L57.1177 0.144607L56.9142 2.0951e-05L56.7351 0.173837L56.944 0.38916ZM32.4472 12.6278V12.9278H32.8612L32.7323 12.5344L32.4472 12.6278ZM30.5004 12.6278L30.2123 12.7115L30.2751 12.9278H30.5004V12.6278ZM29.8159 10.2732L29.5276 10.356L29.5278 10.3569L29.8159 10.2732ZM29.5274 9.26838L29.8157 9.18559L29.7534 8.96838H29.5274V9.26838ZM26.4192 9.26838V8.96838H26.1952L26.1316 9.18318L26.4192 9.26838ZM26.1216 10.2732L25.8339 10.188L25.833 10.1911L26.1216 10.2732ZM25.4517 12.6278V12.9278H25.6783L25.7403 12.7099L25.4517 12.6278ZM23.5058 12.6278L23.2206 12.5347L23.0924 12.9278H23.5058V12.6278ZM27.1701 1.39372V1.09372H26.9524L26.8849 1.30069L27.1701 1.39372ZM28.7665 1.39372L29.0516 1.30031L28.9839 1.09372H28.7665V1.39372ZM35.3897 12.6278V12.9278H35.6897V12.6278H35.3897ZM33.5348 12.6278H33.2348V12.9278H33.5348V12.6278ZM33.5348 1.39372V1.09372H33.2348V1.39372H33.5348ZM35.3897 1.39372H35.6897V1.09372H35.3897V1.39372ZM54.1647 13.0054L53.9171 13.1748L54.0978 13.439L54.3498 13.2415L54.1647 13.0054ZM53.9742 12.7573L54.2052 12.5659L53.743 12.9485L53.9742 12.7573ZM54.1647 13.0073L53.917 13.1767L54.0978 13.4409L54.3497 13.2434L54.1647 13.0073ZM54.527 12.7056L54.7238 12.932L54.3306 12.4788L54.527 12.7056ZM57.526 12.9595L57.4963 13.258L57.4964 13.258L57.526 12.9595ZM57.6627 12.9663L57.6625 13.2663L57.6629 12.6663L57.6627 12.9663ZM57.3932 12.939L57.4525 12.6449L57.3338 13.233L57.3932 12.939ZM13.6611 0.397949L13.7426 0.109228L13.741 0.108776L13.6611 0.397949ZM15.0898 0.80127L15.1729 0.512993L15.1713 0.512553L15.0898 0.80127ZM15.2051 0.834473L15.4872 0.936605L15.5964 0.635008L15.2881 0.5462L15.2051 0.834473ZM15.1641 0.947754L15.446 1.05042L15.4461 1.04989L15.1641 0.947754ZM14.626 2.24658L14.3538 2.12032L14.1561 2.54658H14.626V2.24658ZM20.252 2.24658L20.5516 2.26144L20.5672 1.94658H20.252V2.24658ZM20.2461 2.36475L19.9465 2.34989L19.9464 2.3506L20.2461 2.36475ZM20.2197 2.92334L19.9201 2.90919L19.9138 3.04173L20.0076 3.13552L20.2197 2.92334ZM20.2207 2.92432L20.5207 2.92913L20.5227 2.80201L20.4328 2.71213L20.2207 2.92432ZM20.0596 7.64404L19.7605 7.62094L19.7603 7.62359L20.0596 7.64404ZM19.9316 8.77393L20.2266 8.82854L20.2266 8.8285L19.9316 8.77393ZM19.7217 9.42725L19.9757 9.5869L19.976 9.58632L19.7217 9.42725ZM19.3408 9.8374L19.5036 10.0894L19.5038 10.0893L19.3408 9.8374ZM18.8438 10.0142L18.7989 9.71754L18.2114 9.80646L18.6317 10.2264L18.8438 10.0142ZM18.8447 10.0151L18.8942 10.311L19.4691 10.2148L19.0568 9.80291L18.8447 10.0151ZM17.5918 10.0425L17.6064 9.74283L17.6039 9.74273L17.5918 10.0425ZM17.4951 10.0386L17.1963 10.0655L17.2199 10.3277L17.483 10.3383L17.4951 10.0386ZM17.4863 9.94092L17.7851 9.91403L17.7851 9.91378L17.4863 9.94092ZM17.3574 9.31885L17.0664 9.39164L17.0683 9.3992L17.0706 9.40666L17.3574 9.31885ZM17.3564 9.31494L17.6475 9.24215L17.6469 9.23999L17.3564 9.31494ZM17.2725 9.04932L17.5532 8.94353L17.48 8.74932H17.2725V9.04932ZM14.0625 9.04932V8.74932H13.7625V9.04932H14.0625ZM14.1436 11.1812L13.8739 11.3127L13.8846 11.3345L13.8986 11.3543L14.1436 11.1812ZM14.1836 11.2378L13.9386 11.411L13.9487 11.4253L13.9604 11.4383L14.1836 11.2378ZM14.4209 11.3667V11.6667L14.4977 11.0767L14.4209 11.3667ZM14.4189 11.3667V11.0667L14.3459 11.6577L14.4189 11.3667ZM15.2334 11.4302L15.2334 11.7302H15.2334V11.4302ZM19.1064 11.3247L19.254 11.5859L19.2897 11.5658L19.3186 11.5368L19.1064 11.3247ZM19.1084 11.3228L18.9673 11.058L18.9278 11.079L18.8962 11.1107L19.1084 11.3228ZM19.374 10.9478L19.6621 11.0315L19.6657 11.0192L19.6682 11.0066L19.374 10.9478ZM19.375 10.9429L19.0902 10.8485L19.0844 10.866L19.0808 10.884L19.375 10.9429ZM19.543 9.93408L19.2443 9.90549L19.2443 9.90605L19.543 9.93408ZM19.5605 9.75049L19.7233 9.49845L19.3089 9.23096L19.2619 9.72189L19.5605 9.75049ZM19.7148 9.8501L19.8784 9.59861L19.8776 9.59806L19.7148 9.8501ZM20.3027 10.1206L20.2043 10.404L20.2074 10.4051L20.3027 10.1206ZM20.9951 10.3052L20.9434 10.6007L20.9458 10.6011L20.9951 10.3052ZM21.1006 10.3228L21.3981 10.3613L21.4353 10.0744L21.1499 10.0268L21.1006 10.3228ZM21.0869 10.4282L20.7894 10.3897L20.7893 10.3907L21.0869 10.4282ZM20.7158 11.9097L20.4456 11.7794L20.3532 11.9711L20.5035 12.1216L20.7158 11.9097ZM20.7168 11.9106L20.9896 12.0354L21.0762 11.846L20.9291 11.6987L20.7168 11.9106ZM19.9668 12.6636L19.8476 12.3882L19.8416 12.3909L19.9668 12.6636ZM18.5996 12.8901V13.1901H18.5996L18.5996 12.8901ZM15.2061 12.8901L15.206 13.1901H15.2061V12.8901ZM13.5576 12.6958L13.6527 12.4112L13.6487 12.41L13.5576 12.6958ZM12.7158 12.0083L12.9844 11.8747L12.9831 11.8721L12.7158 12.0083ZM12.4785 10.6567H12.1785V10.6568L12.4785 10.6567ZM12.4785 5.68018H12.7785V4.85747L12.2489 5.48706L12.4785 5.68018ZM12.041 6.16943L12.2583 6.37633L12.2583 6.3763L12.041 6.16943ZM11.9629 6.25146L11.7495 6.46231L11.9668 6.68232L12.1801 6.45836L11.9629 6.25146ZM11.8828 6.17041L12.0962 5.95957L12.0955 5.95882L11.8828 6.17041ZM11.3271 5.65088L11.5265 5.4267L11.5265 5.42669L11.3271 5.65088ZM10.7646 5.20557L10.6006 5.45677L10.6011 5.45705L10.7646 5.20557ZM10.6465 5.12842L10.4395 4.91123L10.1653 5.17253L10.4825 5.37962L10.6465 5.12842ZM10.75 5.02979L10.5441 4.81157L10.5431 4.81259L10.75 5.02979ZM12.3477 3.01123L12.6035 3.16787L12.6035 3.16785L12.3477 3.01123ZM13.5244 0.471191L13.2401 0.375502L13.2394 0.377612L13.5244 0.471191ZM13.5586 0.369629L13.6385 0.0804554L13.3648 0.00487688L13.2743 0.273942L13.5586 0.369629ZM19.0029 12.7642L18.9728 12.4657L19.0242 13.0634L19.0029 12.7642ZM19.2734 12.7368L19.3036 13.0355L19.3142 13.034L19.2734 12.7368ZM19.3311 12.7261L19.3771 13.0225L19.2853 12.4296L19.3311 12.7261ZM44.528 2.98682H44.228V3.28682H44.528V2.98682ZM48.0944 2.98682H48.3944V2.68682H48.0944V2.98682ZM48.0944 4.48584V4.78584H48.3944V4.48584H48.0944ZM44.528 4.48584V4.18584H44.228V4.48584H44.528ZM44.528 6.93311H44.228V7.23311H44.528V6.93311ZM47.6803 6.93311H47.9803V6.63311H47.6803V6.93311ZM47.6803 8.41943V8.71943H47.9803V8.41943H47.6803ZM44.528 8.41943V8.11943H44.228V8.41943H44.528ZM44.528 11.2563H44.228V11.5563H44.528V11.2563ZM48.6559 11.2563H48.9559V10.9563H48.6559V11.2563ZM48.6559 12.7554V13.0554H48.9559V12.7554H48.6559ZM38.7623 12.7554H38.4623V13.0554H38.7623V12.7554ZM38.7623 11.2563V10.9563H38.4623V11.2563H38.7623ZM42.8629 11.2563V11.5563H43.1629V11.2563H42.8629ZM42.8629 8.41943H43.1629V8.11943H42.8629V8.41943ZM40.0045 8.41943H39.7045V8.71943H40.0045V8.41943ZM40.0045 6.93311V6.63311H39.7045V6.93311H40.0045ZM42.8629 6.93311V7.23311H43.1629V6.93311H42.8629ZM42.8629 4.48584H43.1629V4.18584H42.8629V4.48584ZM40.9742 4.48584V4.18584H40.7724L40.6964 4.37281L40.9742 4.48584ZM39.942 6.52881L40.1934 6.69247L40.1936 6.69218L39.942 6.52881ZM39.8746 6.63232L39.6864 6.86589L39.9449 7.0743L40.1261 6.79599L39.8746 6.63232ZM39.7789 6.55518L39.9672 6.32161L39.9669 6.32136L39.7789 6.55518ZM39.2018 6.16065L38.9897 6.37283L39.0139 6.39704L39.043 6.41516L39.2018 6.16065ZM39.1998 6.15869L39.4119 5.94651L39.3903 5.92493L39.3648 5.90814L39.1998 6.15869ZM38.5563 5.77588L38.4212 6.04375L38.4215 6.04392L38.5563 5.77588ZM38.4401 5.71729L38.1961 5.5427L37.9923 5.82749L38.305 5.98516L38.4401 5.71729ZM38.5162 5.61084L38.7602 5.78542L38.7603 5.78533L38.5162 5.61084ZM39.611 3.4751L39.8914 3.58155L39.8914 3.58153L39.611 3.4751ZM40.3805 0.754395L40.6749 0.811899L40.6751 0.811244L40.3805 0.754395ZM40.402 0.643066L40.4618 0.349094L40.1648 0.288647L40.1074 0.586217L40.402 0.643066ZM40.5123 0.665527L40.5724 0.371608L40.5722 0.371555L40.5123 0.665527ZM41.9547 0.960449L42.017 0.666986L42.0148 0.66653L41.9547 0.960449ZM42.0651 0.983887L42.3586 1.0457L42.4203 0.752649L42.1274 0.690432L42.0651 0.983887ZM42.0416 1.09521L42.3345 1.16052L42.3352 1.15702L42.0416 1.09521ZM41.5231 2.98682L41.2376 2.89449L41.1107 3.28682H41.5231V2.98682ZM42.8629 2.98682V3.28682H43.1629V2.98682H42.8629ZM42.8629 0.462402V0.162402H42.5629V0.462402H42.8629ZM44.528 0.462402H44.828V0.162402H44.528V0.462402ZM9.01758 8.29834V8.59834H9.31758V8.29834H9.01758ZM7.07715 8.29834V7.99834L7.01221 8.59123L7.07715 8.29834ZM8.38086 8.5874L8.31592 8.88029L8.31602 8.88031L8.38086 8.5874ZM8.50879 8.61572L8.78885 8.72327L8.91371 8.3981L8.57363 8.32281L8.50879 8.61572ZM8.46192 8.73779L8.74165 8.8462L8.74198 8.84534L8.46192 8.73779ZM7.41211 11.271L7.13877 11.1474L6.94715 11.571H7.41211V11.271ZM10.2051 11.271H10.5051V10.971H10.2051V11.271ZM10.2051 12.7163V13.0163H10.5051V12.7163H10.2051ZM0.299805 12.7163H-0.000195324V13.0163H0.299805V12.7163ZM0.299805 11.271V10.971H-0.000195324V11.271H0.299805ZM2.72363 11.271V11.571H3.06108L3.02157 11.2359L2.72363 11.271ZM2.50586 10.0913L2.79817 10.0238L2.79816 10.0238L2.50586 10.0913ZM2.12109 8.70557L1.83576 8.79824L1.83634 8.79998L2.12109 8.70557ZM2.08398 8.59131L2.01065 8.30041L1.69955 8.37884L1.79866 8.68398L2.08398 8.59131ZM2.2002 8.56201L2.27353 8.85292L2.27572 8.85235L2.2002 8.56201ZM3.21387 8.29834L3.28939 8.58868L3.21387 7.99834V8.29834ZM1.43457 8.29834H1.13457V8.59834H1.43457V8.29834ZM1.43457 3.5376V3.2376H1.13457V3.5376H1.43457ZM9.01758 3.5376H9.31758V3.2376H9.01758V3.5376ZM49.2487 12.2944L48.9766 12.168L49.5179 12.4267L49.2487 12.2944ZM49.3776 12.0171L49.6497 12.1436L49.653 12.1359L49.3776 12.0171ZM49.4196 11.9116L49.6971 12.0256L49.1421 11.7976L49.4196 11.9116ZM14.3926 11.4761L14.4478 11.1812L14.3196 11.7671L14.3926 11.4761ZM14.5439 11.5044L14.5004 11.8012L14.5991 11.2095L14.5439 11.5044ZM5.86133 11.3823L5.58232 11.2721L6.14033 11.4926L5.86133 11.3823ZM5.99316 11.0356L6.27529 11.1377L6.27651 11.1342L5.99316 11.0356ZM6.00098 11.0132L6.28433 11.1117L5.71901 10.9107L6.00098 11.0132ZM3.62793 8.29834V7.99834H3.19598L3.34681 8.4031L3.62793 8.29834ZM4.05762 9.67432L4.34826 9.59997L4.3481 9.59937L4.05762 9.67432ZM4.22949 10.3462L4.52198 10.2791L4.52013 10.2718L4.22949 10.3462ZM4.33984 10.9077L4.04367 10.9555L4.04401 10.9575L4.33984 10.9077ZM4.35645 11.0063L4.43886 11.2948L4.69681 11.2211L4.65228 10.9566L4.35645 11.0063ZM4.26074 11.0337L4.34171 11.3226L4.34316 11.3221L4.26074 11.0337ZM3.41406 11.271L3.3331 10.9821L3.41406 11.571V11.271ZM5.78613 11.271V11.571H5.9916L6.06586 11.3794L5.78613 11.271ZM6.18164 10.1147L5.89536 10.025L5.89461 10.0275L6.18164 10.1147ZM6.67383 8.32275L6.96641 8.38957L6.968 8.38159L6.67383 8.32275ZM6.67871 8.29834L6.97289 8.35718L7.04465 7.99834H6.67871V8.29834ZM59.3864 9.93115L59.5984 9.71892L59.1505 9.27146L59.0878 9.90145L59.3864 9.93115ZM59.2574 10.9312L58.9614 10.8824L59.5535 10.9799L59.2574 10.9312ZM59.3219 10.5015L59.6194 10.5404L59.6199 10.5357L59.3219 10.5015ZM59.3873 9.93213L59.6854 9.96638L59.7019 9.82236L59.5994 9.7199L59.3873 9.93213ZM19.6543 9.9458H19.3543V10.1086L19.4908 10.1973L19.6543 9.9458ZM19.7783 10.0171L19.636 10.2812L19.9218 9.75362L19.7783 10.0171ZM19.6543 9.94385L19.8179 9.69236L19.3543 9.39084V9.94385H19.6543ZM51.6783 6.94189V6.64189H51.3822L51.3784 6.93802L51.6783 6.94189ZM51.4899 9.75342L51.1921 9.71689L51.1571 10.0021L51.4406 10.0493L51.4899 9.75342ZM51.4957 9.75439L51.4464 10.0504L51.4531 10.0514L51.4957 9.75439ZM52.361 9.81982L52.361 10.1198H52.361L52.361 9.81982ZM52.4996 9.80225L52.5972 10.0859L52.6189 10.0785L52.6392 10.0678L52.4996 9.80225ZM52.5846 9.71436L52.8453 9.8628L52.8491 9.85609L52.8526 9.8492L52.5846 9.71436ZM52.651 9.41357L52.9485 9.45256L52.9485 9.45248L52.651 9.41357ZM52.7047 8.74463L53.0044 8.75883L53.0044 8.7586L52.7047 8.74463ZM52.7448 6.94189L53.0447 6.94563L53.0485 6.64189H52.7448V6.94189ZM13.7793 3.83936L14.036 3.99459L14.0361 3.99452L13.7793 3.83936ZM13.248 4.66357L13.0009 4.49357L12.6776 4.96357H13.248V4.66357ZM17.2813 4.66357H17.5813V4.36357H17.2813V4.66357ZM17.2813 8.58936H16.9813V8.8561L17.2462 8.8873L17.2813 8.58936ZM18.0557 8.62549L18.0307 8.32652L18.0284 8.32673L18.0557 8.62549ZM18.0674 8.62451L18.0923 8.32555L18.0674 8.32347L18.0425 8.32555L18.0674 8.62451ZM18.0791 8.62549L18.1164 8.32755L18.104 8.32653L18.0791 8.62549ZM18.1816 8.61377L18.3364 8.87079L18.3464 8.86473L18.356 8.85789L18.1816 8.61377ZM18.1885 8.60889L18.3629 8.85309L18.3692 8.84835L18.1885 8.60889ZM18.2402 8.56983L18.421 8.80928L18.4381 8.79636L18.4532 8.78113L18.2402 8.56983ZM18.3027 8.48975L18.5518 8.65704L18.5634 8.63966L18.5726 8.62082L18.3027 8.48975ZM18.4053 8.02002L18.7028 8.05862L18.7028 8.05859L18.4053 8.02002ZM18.4883 6.99854L18.1888 6.98011L18.1887 6.98301L18.4883 6.99854ZM18.5996 3.70654L18.8995 3.71291L18.906 3.40654H18.5996V3.70654ZM13.8574 3.70654V3.40654H13.6864L13.5993 3.55371L13.8574 3.70654ZM26.8889 7.66196L26.6008 7.57822L26.4892 7.96196H26.8889V7.66196ZM29.055 7.66196V7.96196H29.4571L29.3426 7.57652L29.055 7.66196ZM27.9601 3.97674L28.2477 3.8913L27.957 2.91281L27.672 3.893L27.9601 3.97674ZM14.0625 7.65772H13.7625V7.95772H14.0625V7.65772ZM15.71 7.65772V7.95772H16.01V7.65772H15.71ZM15.71 6.05518H16.01V5.75518H15.71V6.05518ZM14.0625 6.05518V5.75518H13.7625V6.05518H14.0625ZM3.09961 6.85303H2.79961V7.15303H3.09961V6.85303ZM7.27148 6.85303V7.15303H7.57148V6.85303H7.27148ZM7.27148 4.99561H7.57148V4.69561H7.27148V4.99561ZM3.09961 4.99561V4.69561H2.79961V4.99561H3.09961ZM55.899 2.66553L55.5991 2.67325L55.5992 2.67587L55.899 2.66553ZM55.901 2.72217L55.6012 2.73251L56.2009 2.71411L55.901 2.72217ZM55.8834 1.71143L56.1834 1.70907L55.5834 1.71349L55.8834 1.71143ZM57.6315 2.72217L57.4038 2.91751L57.8636 2.5321L57.6315 2.72217ZM57.484 2.55029L57.7118 2.35487L57.7058 2.34833L57.484 2.55029ZM57.4088 2.47314L57.6265 2.26668L57.1911 2.67959L57.4088 2.47314ZM56.0084 2.61084L55.7085 2.61824L55.7157 2.91084H56.0084V2.61084ZM57.3864 2.61084V2.91084H58.0693L57.6073 2.40789L57.3864 2.61084ZM56.9869 2.21436L57.1902 1.99374L57.1902 1.99373L56.9869 2.21436ZM56.0602 1.42822L55.8736 1.66319L55.8773 1.66606L56.0602 1.42822ZM55.9938 1.37549L56.1803 1.14055L55.6935 0.753942L55.6938 1.37563L55.9938 1.37549ZM9.89844 2.53857V2.83857H10.1984V2.53857H9.89844ZM0.552734 2.53857H0.252734V2.83857H0.552734V2.53857ZM0.552734 1.10693V0.806934H0.252734V1.10693H0.552734ZM9.89844 1.10693H10.1984V0.806934H9.89844V1.10693ZM57.0182 0.441895L56.8479 0.688894C57.1528 0.899049 57.468 1.14444 57.7921 1.42613L57.9889 1.19971L58.1857 0.97328C57.8466 0.678541 57.5137 0.419116 57.1885 0.194895L57.0182 0.441895ZM57.9889 1.19971L57.7918 1.42589L58.0272 1.63096L58.2242 1.40479L58.4213 1.17861L58.186 0.973527L57.9889 1.19971ZM58.2242 1.40479L58.0238 1.62801C58.2388 1.82107 58.4082 1.9922 58.5333 2.14315L58.7643 1.95166L58.9952 1.76017C58.8447 1.57866 58.6522 1.38589 58.4247 1.18156L58.2242 1.40479ZM58.7643 1.95166L58.5331 2.14287L58.5985 2.22198L58.8297 2.03076L59.0609 1.83955L58.9954 1.76045L58.7643 1.95166ZM58.8297 2.03076L58.617 1.81917L58.0399 2.39925L58.2526 2.61084L58.4652 2.82243L59.0424 2.24236L58.8297 2.03076ZM58.2526 2.61084V2.91084H59.3912V2.61084V2.31084H58.2526V2.61084ZM59.3912 2.61084H59.0912V4.12256H59.3912H59.6912V2.61084H59.3912ZM59.3912 4.12256V3.82256H56.0709V4.12256V4.42256H59.3912V4.12256ZM56.0709 4.12256L55.7714 4.13949C55.8068 4.7658 55.853 5.38273 55.913 5.98901L56.2115 5.95947L56.5101 5.92993C56.451 5.33323 56.4055 4.7248 56.3704 4.10562L56.0709 4.12256ZM56.2115 5.95947L55.9135 5.99322L55.9838 6.61431L56.2819 6.58057L56.58 6.54682L56.5096 5.92573L56.2115 5.95947ZM56.2819 6.58057L55.984 6.61623C56.0207 6.92292 56.0601 7.21793 56.1012 7.50071L56.3981 7.45752L56.695 7.41433C56.6545 7.13644 56.6158 6.84645 56.5797 6.5449L56.2819 6.58057ZM56.3981 7.45752L56.6754 7.57194C57.0113 6.75775 57.2878 5.87539 57.5004 4.92434L57.2076 4.85889L56.9149 4.79343C56.7092 5.71354 56.4426 6.56292 56.1208 7.3431L56.3981 7.45752ZM57.2076 4.85889L57.4999 4.92673L57.5253 4.81735L57.233 4.74951L56.9408 4.68167L56.9154 4.79105L57.2076 4.85889ZM57.233 4.74951L57.1671 5.04218L57.2755 5.06659L57.3414 4.77393L57.4073 4.48126L57.299 4.45684L57.233 4.74951ZM57.3414 4.77393L57.2742 5.0663L58.6766 5.38857L58.7438 5.09619L58.811 4.80381L57.4086 4.48155L57.3414 4.77393ZM58.7438 5.09619L58.6741 5.38798L58.7844 5.41435L58.8541 5.12256L58.9238 4.83077L58.8135 4.8044L58.7438 5.09619ZM58.8541 5.12256L58.5634 5.04859L58.5351 5.15992L58.8258 5.23389L59.1165 5.30785L59.1449 5.19652L58.8541 5.12256ZM58.8258 5.23389L58.5351 5.15973C58.0935 6.89083 57.4905 8.40502 56.7265 9.70277L56.985 9.85498L57.2435 10.0072C58.041 8.65265 58.6634 7.08411 59.1165 5.30805L58.8258 5.23389ZM56.985 9.85498L57.197 9.64275L57.196 9.64177L56.984 9.854L56.772 10.0662L56.773 10.0672L56.985 9.85498ZM56.984 9.854L56.7248 9.70303C56.6966 9.75139 56.6891 9.7603 56.6521 9.82254L56.9098 9.97608L57.1675 10.1296C57.1789 10.1105 57.2235 10.0389 57.2433 10.005L56.984 9.854ZM56.9098 9.97608L56.6212 10.0581C56.6236 10.0664 56.6259 10.0751 56.6293 10.0883C56.6324 10.1001 56.6366 10.116 56.6413 10.1323L56.9293 10.0483L57.2173 9.96436C57.2152 9.9571 57.213 9.94879 57.2098 9.9364C57.2068 9.92528 57.2028 9.90971 57.1984 9.89407L56.9098 9.97608ZM56.9293 10.0483L56.6422 10.1353C56.7994 10.6542 56.9625 11.0587 57.1356 11.3368L57.3903 11.1782L57.6449 11.0197C57.5134 10.8083 57.3684 10.463 57.2164 9.96137L56.9293 10.0483ZM57.3903 11.1782L57.1357 11.3369C57.3028 11.605 57.5149 11.8112 57.7838 11.8112L57.7838 11.5112L57.7839 11.2112C57.8162 11.2112 57.8203 11.2249 57.7925 11.203C57.7629 11.1797 57.7119 11.1272 57.6449 11.0195L57.3903 11.1782ZM57.7838 11.5112L57.9304 11.773C58.0198 11.7229 58.0725 11.6374 58.1074 11.564L57.8365 11.4351L57.5657 11.3061C57.5589 11.3202 57.5583 11.3184 57.566 11.3084C57.5701 11.3033 57.5772 11.2948 57.588 11.2849C57.5982 11.2755 57.6145 11.2622 57.6373 11.2495L57.7838 11.5112ZM57.8365 11.4351L58.1077 11.5635C58.1634 11.4459 58.2049 11.2839 58.237 11.0906L57.941 11.0415L57.6451 10.9924C57.616 11.1679 57.5853 11.2648 57.5654 11.3066L57.8365 11.4351ZM57.941 11.0415H58.241V11.0396H57.941H57.641V11.0415H57.941ZM57.941 11.0396L58.2358 11.0954C58.31 10.704 58.3597 10.0679 58.3864 9.19917L58.0866 9.18994L57.7867 9.18071C57.76 10.0469 57.711 10.6422 57.6463 10.9837L57.941 11.0396ZM58.0866 9.18994L58.3864 9.19935L58.3942 8.95032L58.0944 8.94092L57.7945 8.93151L57.7867 9.18054L58.0866 9.18994ZM58.0944 8.94092L57.8876 9.1583L58.0673 9.3292L58.274 9.11182L58.4808 8.89443L58.3011 8.72354L58.0944 8.94092ZM58.274 9.11182L58.0675 9.32941C58.2375 9.49074 58.4345 9.64126 58.6563 9.7808L58.816 9.52686L58.9758 9.27291C58.7827 9.15149 58.618 9.0247 58.4806 8.89422L58.274 9.11182ZM58.816 9.52686L58.6712 9.7896L58.9867 9.96343L59.1315 9.70068L59.2763 9.43794L58.9608 9.26411L58.816 9.52686ZM59.1315 9.70068L58.9991 9.96988C59.11 10.0244 59.2185 10.0704 59.3224 10.1084L59.4254 9.82666L59.5284 9.5449C59.4446 9.51425 59.3557 9.47664 59.2639 9.43148L59.1315 9.70068ZM59.4254 9.82666L59.3193 10.1073L59.3994 10.1376L59.5055 9.85693L59.6116 9.57632L59.5315 9.54605L59.4254 9.82666ZM59.5055 9.85693L59.2071 9.82642L59.1983 9.91236L59.4967 9.94287L59.7952 9.97339L59.8039 9.88745L59.5055 9.85693ZM59.4967 9.94287L59.1982 9.91317C59.1185 10.7143 59.0137 11.3232 58.8855 11.7441L59.1725 11.8315L59.4595 11.9189C59.6047 11.442 59.7142 10.7874 59.7952 9.97258L59.4967 9.94287ZM59.1725 11.8315L58.886 11.7424C58.7585 12.1523 58.5961 12.4085 58.4189 12.5452L58.6022 12.7827L58.7854 13.0202C59.1023 12.7757 59.3146 12.3847 59.459 11.9207L59.1725 11.8315ZM58.6022 12.7827L58.4096 12.5527C58.239 12.6955 57.9968 12.7776 57.6627 12.7776V13.0776V13.3776C58.0941 13.3776 58.4869 13.2704 58.7947 13.0128L58.6022 12.7827ZM57.6627 13.0776L57.6629 12.7776C57.086 12.7773 56.5584 12.3665 56.1035 11.3913L55.8317 11.5181L55.5598 11.6449C56.0482 12.6921 56.7307 13.3771 57.6626 13.3776L57.6627 13.0776ZM55.8317 11.5181L55.5999 11.3276C55.1216 11.9096 54.6058 12.4209 54.048 12.8581L54.233 13.0942L54.4181 13.3304C55.0135 12.8637 55.5602 12.321 56.0634 11.7085L55.8317 11.5181ZM54.233 13.0942L54.0483 12.8578L53.9546 12.9311L54.1393 13.1675L54.324 13.4039L54.4177 13.3306L54.233 13.0942ZM54.1393 13.1675L54.3874 12.9988L54.321 12.9011L54.0729 13.0698L53.8248 13.2385L53.8912 13.3362L54.1393 13.1675ZM54.0729 13.0698L54.3205 12.9004C54.2149 12.7462 54.0511 12.5496 53.8358 12.3152L53.6149 12.5181L53.3939 12.721C53.603 12.9487 53.744 13.1204 53.8253 13.2392L54.0729 13.0698ZM53.6149 12.5181L53.8362 12.3155C53.6283 12.0884 53.443 11.907 53.2828 11.7743L53.0914 12.0054L52.9001 12.2364C53.0314 12.3451 53.1962 12.5049 53.3936 12.7206L53.6149 12.5181ZM53.0914 12.0054L53.2827 11.7743L53.1694 11.6805L52.9781 11.9116L52.7869 12.1427L52.9002 12.2365L53.0914 12.0054ZM52.9781 11.9116L53.1505 12.1572L53.2715 12.0722L53.0992 11.8267L52.9269 11.5811L52.8058 11.666L52.9781 11.9116ZM53.0992 11.8267L53.2718 12.0721C54.0995 11.4902 54.8222 10.748 55.446 9.85264L55.1998 9.68115L54.9537 9.50967C54.3657 10.3537 53.6913 11.0438 52.9267 11.5812L53.0992 11.8267ZM55.1998 9.68115L55.4901 9.60547C55.2722 8.76958 55.0965 7.81008 54.9664 6.72739L54.6686 6.76318L54.3707 6.79898C54.5034 7.90266 54.6834 8.88954 54.9095 9.75683L55.1998 9.68115ZM54.6686 6.76318L54.9665 6.72757C54.8667 5.8932 54.7904 5.01801 54.7336 4.10397L54.4342 4.12256L54.1348 4.14114C54.1921 5.0646 54.2694 5.95131 54.3707 6.7988L54.6686 6.76318ZM54.4342 4.12256V3.82256H51.6852V4.12256V4.42256H54.4342V4.12256ZM51.6852 4.12256H51.3852V5.51025H51.6852H51.9852V4.12256H51.6852ZM51.6852 5.51025V5.81025H54.3317V5.51025V5.21025H51.6852V5.51025ZM54.3317 5.51025L54.0317 5.50517L54.0298 5.6204L54.3297 5.62549L54.6297 5.63058L54.6316 5.51534L54.3317 5.51025ZM54.3297 5.62549L54.0298 5.61687L54.0152 6.12664L54.3151 6.13525L54.6149 6.14387L54.6296 5.6341L54.3297 5.62549ZM54.3151 6.13525L54.0151 6.1318C53.9973 7.67852 53.9661 8.76038 53.9221 9.38061L54.2213 9.40186L54.5206 9.4231C54.566 8.78314 54.5972 7.68517 54.615 6.13871L54.3151 6.13525ZM54.2213 9.40186L53.9221 9.38058C53.9001 9.68959 53.8689 9.94075 53.829 10.1328L54.1227 10.1938L54.4164 10.2549C54.4639 10.0264 54.4976 9.74595 54.5206 9.42313L54.2213 9.40186ZM54.1227 10.1938L53.829 10.1327C53.7882 10.3285 53.7418 10.4489 53.6997 10.5126L53.9498 10.6782L54.2 10.8438C54.3059 10.6838 54.3709 10.4734 54.4164 10.255L54.1227 10.1938ZM53.9498 10.6782L53.7377 10.4661L53.7367 10.4671L53.9489 10.6792L54.161 10.8913L54.162 10.8904L53.9498 10.6782ZM53.9489 10.6792L53.7013 10.5098C53.6158 10.6347 53.524 10.721 53.4292 10.7756L53.5787 11.0356L53.7283 11.2957C53.9167 11.1874 54.0711 11.0318 54.1965 10.8486L53.9489 10.6792ZM53.5787 11.0356L53.4839 10.751L53.481 10.752L53.5758 11.0366L53.6706 11.3213L53.6735 11.3203L53.5787 11.0356ZM53.5758 11.0366L53.4331 10.7728C53.339 10.8236 53.2214 10.8632 53.0779 10.8872L53.1276 11.1831L53.1772 11.479C53.3724 11.4462 53.5555 11.3887 53.7185 11.3005L53.5758 11.0366ZM53.1276 11.1831L53.0548 10.8921L53.0509 10.893L53.1237 11.1841L53.1964 11.4751L53.2003 11.4741L53.1276 11.1831ZM53.1237 11.1841L53.0833 10.8868C52.7703 10.9293 52.3651 10.9383 51.8641 10.9118L51.8483 11.2114L51.8324 11.511C52.3531 11.5385 52.7995 11.5308 53.164 11.4814L53.1237 11.1841ZM51.8483 11.2114L51.8627 10.9118L51.7611 10.9069L51.7467 11.2065L51.7323 11.5062L51.8339 11.5111L51.8483 11.2114ZM51.7467 11.2065L52.0465 11.195L52.0426 11.0935L51.7428 11.105L51.443 11.1165L51.4469 11.2181L51.7467 11.2065ZM51.7428 11.105L52.0425 11.0914C52.0327 10.8759 51.9891 10.645 51.9144 10.401L51.6276 10.4888L51.3407 10.5765C51.4038 10.783 51.4361 10.9635 51.4431 11.1186L51.7428 11.105ZM51.6276 10.4888L51.9217 10.4299L51.9208 10.425L51.6266 10.4839L51.3324 10.5428L51.3334 10.5476L51.6276 10.4888ZM51.6266 10.4839L51.9164 10.4062C51.8656 10.2169 51.7995 10.0468 51.7187 9.89708L51.4547 10.0396L51.1907 10.182C51.2464 10.2852 51.2964 10.4108 51.3368 10.5615L51.6266 10.4839ZM51.4547 10.0396L51.1574 9.99959C51.1445 10.0956 51.1437 10.1222 51.1324 10.2011L51.4293 10.2437L51.7263 10.2862C51.7343 10.2301 51.7467 10.119 51.752 10.0795L51.4547 10.0396ZM51.4293 10.2437L51.1321 10.203C50.974 11.3586 50.6812 12.3198 50.259 13.0908L50.5221 13.2349L50.7852 13.379C51.2515 12.5275 51.5614 11.4915 51.7266 10.2843L51.4293 10.2437ZM50.5221 13.2349L50.2593 13.0901L50.1851 13.2249L50.4479 13.3696L50.7107 13.5143L50.7849 13.3796L50.5221 13.2349ZM50.4479 13.3696L50.6666 13.1643L50.5611 13.052L50.3424 13.2573L50.1237 13.4627L50.2292 13.575L50.4479 13.3696ZM50.3424 13.2573L50.5622 13.0531C50.4255 12.906 50.2231 12.7366 49.9614 12.546L49.7848 12.7886L49.6082 13.0311C49.8577 13.2127 50.0245 13.3559 50.1226 13.4615L50.3424 13.2573ZM49.7848 12.7886L49.9973 12.5768L49.9963 12.5759L49.7838 12.7876L49.5713 12.9993L49.5723 13.0003L49.7848 12.7886ZM49.7838 12.7876L49.9644 12.548C49.7124 12.3581 49.5022 12.2167 49.3379 12.1292L49.1969 12.394L49.0559 12.6589C49.1789 12.7243 49.3599 12.8437 49.6032 13.0271L49.7838 12.7876ZM49.1969 12.394L49.3396 12.1302L49.2439 12.0784L49.1012 12.3423L48.9585 12.6062L49.0542 12.6579L49.1969 12.394ZM49.1012 12.3423L49.3701 12.4754L49.4179 12.3787L49.1491 12.2456L48.8802 12.1125L48.8323 12.2092L49.1012 12.3423ZM49.1491 12.2456L49.4183 12.3779C49.7855 11.6304 50.0219 10.7706 50.1308 9.80459L49.8326 9.771L49.5345 9.7374C49.432 10.6472 49.2115 11.4381 48.8798 12.1133L49.1491 12.2456ZM49.8326 9.771L50.1305 9.80699C50.2473 8.84057 50.3055 7.76281 50.3055 6.57569L50.0055 6.57568L49.7055 6.57568C49.7055 7.74386 49.6482 8.79705 49.5348 9.735L49.8326 9.771ZM50.0055 6.57568H50.3055V2.61084H50.0055H49.7055V6.57568H50.0055ZM50.0055 2.61084V2.91084H54.36V2.61084V2.31084H50.0055V2.61084ZM54.36 2.61084L54.6598 2.60032C54.6369 1.94731 54.6227 1.27596 54.6199 0.587185L54.3199 0.588379L54.02 0.589572C54.0227 1.28504 54.0371 1.96264 54.0602 2.62136L54.36 2.61084ZM54.3199 0.588379H54.6199V0.476074H54.3199H54.0199V0.588379H54.3199ZM54.3199 0.476074V0.776074H55.9996V0.476074V0.176074H54.3199V0.476074ZM55.9996 0.476074L55.6996 0.473496L55.6987 0.586778L55.9987 0.589355L56.2986 0.591933L56.2996 0.478652L55.9996 0.476074ZM55.9987 0.589355L55.6987 0.585097C55.6952 0.829619 55.6939 1.07296 55.6938 1.31375L55.9938 1.31396L56.2938 1.31418C56.2939 1.07514 56.2952 0.834639 56.2986 0.593614L55.9987 0.589355ZM55.9938 1.31396L56.2022 1.52978L56.2588 1.4751L56.0504 1.25928L55.842 1.04346L55.7854 1.09814L55.9938 1.31396ZM56.0504 1.25928L56.2597 1.47418L57.0879 0.667538L56.8785 0.452637L56.6692 0.237735L55.8411 1.04438L56.0504 1.25928ZM56.8785 0.452637L57.0874 0.66796L57.1529 0.604483L56.944 0.38916L56.7351 0.173837L56.6697 0.237313L56.8785 0.452637ZM56.944 0.38916L56.7702 0.633713L56.8444 0.686447L57.0182 0.441895L57.192 0.197342L57.1177 0.144607L56.944 0.38916ZM32.4472 12.6278V12.3278H30.5004V12.6278V12.9278H32.4472V12.6278ZM30.5004 12.6278L30.7884 12.544L30.104 10.1895L29.8159 10.2732L29.5278 10.3569L30.2123 12.7115L30.5004 12.6278ZM29.8159 10.2732L30.1043 10.1904L29.8157 9.18559L29.5274 9.26838L29.239 9.35118L29.5276 10.356L29.8159 10.2732ZM29.5274 9.26838V8.96838H26.4192V9.26838V9.56838H29.5274V9.26838ZM26.4192 9.26838L26.1316 9.18318L25.8339 10.188L26.1216 10.2732L26.4092 10.3584L26.7069 9.35358L26.4192 9.26838ZM26.1216 10.2732L25.833 10.1911L25.1632 12.5457L25.4517 12.6278L25.7403 12.7099L26.4101 10.3553L26.1216 10.2732ZM25.4517 12.6278V12.3278H23.5058V12.6278V12.9278H25.4517V12.6278ZM23.5058 12.6278L23.791 12.7208L27.4553 1.48675L27.1701 1.39372L26.8849 1.30069L23.2206 12.5347L23.5058 12.6278ZM27.1701 1.39372V1.69372H28.7665V1.39372V1.09372H27.1701V1.39372ZM28.7665 1.39372L28.4814 1.48712L32.1621 12.7212L32.4472 12.6278L32.7323 12.5344L29.0516 1.30031L28.7665 1.39372ZM35.3897 12.6278V12.3278H33.5348V12.6278V12.9278H35.3897V12.6278ZM33.5348 12.6278H33.8348V1.39372H33.5348H33.2348V12.6278H33.5348ZM33.5348 1.39372V1.69372H35.3897V1.39372V1.09372H33.5348V1.39372ZM35.3897 1.39372H35.0897V12.6278H35.3897H35.6897V1.39372H35.3897ZM54.1647 13.0054L54.4123 12.836C54.3563 12.7541 54.2863 12.6637 54.2052 12.5659L53.9742 12.7573L53.7433 12.9488C53.8177 13.0386 53.8752 13.1136 53.9171 13.1748L54.1647 13.0054ZM53.9742 12.7573L53.743 12.9485C53.8163 13.0372 53.8742 13.114 53.917 13.1767L54.1647 13.0073L54.4123 12.838C54.3572 12.7574 54.2879 12.6659 54.2055 12.5662L53.9742 12.7573ZM54.1647 13.0073L54.3497 13.2434C54.4787 13.1424 54.6031 13.0369 54.7238 12.932L54.527 12.7056L54.3302 12.4791C54.2127 12.5812 54.097 12.6792 53.9796 12.7712L54.1647 13.0073ZM54.527 12.7056L54.3306 12.4788C54.2143 12.5795 54.0978 12.6766 53.9796 12.7693L54.1647 13.0054L54.3498 13.2415C54.4774 13.1414 54.6016 13.0378 54.7234 12.9323L54.527 12.7056ZM57.526 12.9595L57.4964 13.258C57.551 13.2634 57.6065 13.2663 57.6625 13.2663L57.6627 12.9663L57.6629 12.6663C57.6269 12.6663 57.591 12.6645 57.5556 12.6609L57.526 12.9595ZM57.6627 12.9663L57.6629 12.6663C57.592 12.6663 57.5218 12.6589 57.4525 12.6449L57.3932 12.939L57.3338 13.233C57.4401 13.2545 57.55 13.2662 57.6625 13.2663L57.6627 12.9663ZM57.3932 12.939L57.3338 13.233C57.3848 13.2433 57.4394 13.2523 57.4963 13.258L57.526 12.9595L57.5557 12.6609C57.5233 12.6577 57.489 12.6523 57.4526 12.6449L57.3932 12.939ZM13.6611 0.397949L13.5796 0.686666L15.0083 1.08999L15.0898 0.80127L15.1713 0.512553L13.7426 0.109233L13.6611 0.397949ZM15.0898 0.80127L15.0068 1.08954L15.122 1.12274L15.2051 0.834473L15.2881 0.5462L15.1729 0.512997L15.0898 0.80127ZM15.2051 0.834473L14.923 0.732341L14.882 0.845622L15.1641 0.947754L15.4461 1.04989L15.4872 0.936605L15.2051 0.834473ZM15.1641 0.947754L14.8822 0.84509C14.7244 1.27826 14.5474 1.70307 14.3538 2.12032L14.626 2.24658L14.8981 2.37284C15.0984 1.9412 15.282 1.50065 15.446 1.05042L15.1641 0.947754ZM14.626 2.24658V2.54658H20.252V2.24658V1.94658H14.626V2.24658ZM20.252 2.24658L19.9523 2.23172L19.9465 2.34989L20.2461 2.36475L20.5457 2.3796L20.5516 2.26144L20.252 2.24658ZM20.2461 2.36475L19.9464 2.3506L19.9201 2.90919L20.2197 2.92334L20.5194 2.93749L20.5458 2.37889L20.2461 2.36475ZM20.2197 2.92334L20.0076 3.13552L20.0086 3.1365L20.2207 2.92432L20.4328 2.71213L20.4318 2.71116L20.2197 2.92334ZM20.2207 2.92432L19.9207 2.9195C19.8851 5.13868 19.8312 6.70521 19.7605 7.62094L20.0596 7.64404L20.3587 7.66715C20.431 6.73136 20.4851 5.14858 20.5207 2.92913L20.2207 2.92432ZM20.0596 7.64404L19.7603 7.62359C19.7294 8.07597 19.6881 8.441 19.6366 8.71936L19.9316 8.77393L20.2266 8.8285C20.284 8.51838 20.3272 8.12801 20.3589 7.6645L20.0596 7.64404ZM19.9316 8.77393L19.6367 8.71931C19.5843 9.00223 19.5234 9.17849 19.4673 9.26818L19.7217 9.42725L19.976 9.58632C20.0948 9.39643 20.1714 9.12678 20.2266 8.82854L19.9316 8.77393ZM19.7217 9.42725L19.4677 9.26759C19.3707 9.42192 19.2725 9.52429 19.1778 9.58554L19.3408 9.8374L19.5038 10.0893C19.693 9.96681 19.8478 9.79037 19.9757 9.5869L19.7217 9.42725ZM19.3408 9.8374L19.1781 9.58537C19.081 9.64806 18.9563 9.6937 18.7989 9.71754L18.8438 10.0142L18.8886 10.3108C19.1108 10.2772 19.3204 10.2077 19.5036 10.0894L19.3408 9.8374ZM18.8438 10.0142L18.6317 10.2264L18.6327 10.2274L18.8447 10.0151L19.0568 9.80291L19.0558 9.80193L18.8438 10.0142ZM18.8447 10.0151L18.7952 9.71925C18.5493 9.76039 18.1561 9.76957 17.6064 9.74284L17.5918 10.0425L17.5772 10.3421C18.1341 10.3692 18.5813 10.3634 18.8942 10.311L18.8447 10.0151ZM17.5918 10.0425L17.6039 9.74273L17.5072 9.73882L17.4951 10.0386L17.483 10.3383L17.5797 10.3422L17.5918 10.0425ZM17.4951 10.0386L17.7939 10.0117L17.7851 9.91403L17.4863 9.94092L17.1875 9.96781L17.1963 10.0655L17.4951 10.0386ZM17.4863 9.94092L17.7851 9.91378C17.7659 9.70202 17.7185 9.47342 17.6443 9.23104L17.3574 9.31885L17.0706 9.40666C17.1351 9.61744 17.1727 9.80496 17.1876 9.96806L17.4863 9.94092ZM17.3574 9.31885L17.6485 9.24606L17.6475 9.24215L17.3564 9.31494L17.0654 9.38773L17.0664 9.39164L17.3574 9.31885ZM17.3564 9.31494L17.6469 9.23999C17.6191 9.13201 17.587 9.03319 17.5532 8.94353L17.2725 9.04932L16.9917 9.1551C17.0184 9.22591 17.0438 9.30414 17.066 9.3899L17.3564 9.31494ZM17.2725 9.04932V8.74932H14.0625V9.04932V9.34932H17.2725V9.04932ZM14.0625 9.04932H13.7625V10.6421H14.0625H14.3625V9.04932H14.0625ZM14.0625 10.6421H13.7625C13.7625 10.9162 13.7936 11.148 13.8739 11.3127L14.1436 11.1812L14.4132 11.0496C14.3944 11.011 14.3625 10.8919 14.3625 10.6421H14.0625ZM14.1436 11.1812L13.8986 11.3543L13.9386 11.411L14.1836 11.2378L14.4286 11.0646L14.3885 11.008L14.1436 11.1812ZM14.1836 11.2378L13.9604 11.4383C14.0597 11.5488 14.194 11.617 14.3441 11.6567L14.4209 11.3667L14.4977 11.0767C14.4608 11.0669 14.4376 11.0567 14.4239 11.0491C14.4171 11.0454 14.4128 11.0424 14.4103 11.0404C14.4078 11.0385 14.4068 11.0374 14.4068 11.0373L14.1836 11.2378ZM14.4209 11.3667V11.0667H14.4189V11.3667V11.6667H14.4209V11.3667ZM14.4189 11.3667L14.3459 11.6577C14.548 11.7084 14.8486 11.7302 15.2334 11.7302L15.2334 11.4302L15.2334 11.1302C14.856 11.1302 14.6181 11.1074 14.492 11.0757L14.4189 11.3667ZM15.2334 11.4302V11.7302H18.4922V11.4302V11.1302H15.2334V11.4302ZM18.4922 11.4302V11.7302C18.8025 11.7302 19.0674 11.6914 19.254 11.5859L19.1064 11.3247L18.9589 11.0635C18.9116 11.0902 18.7764 11.1302 18.4922 11.1302V11.4302ZM19.1064 11.3247L19.3186 11.5368L19.3206 11.5348L19.1084 11.3228L18.8962 11.1107L18.8943 11.1126L19.1064 11.3247ZM19.1084 11.3228L19.2495 11.5875C19.4577 11.4765 19.59 11.2794 19.6621 11.0315L19.374 10.9478L19.0859 10.864C19.0449 11.0051 18.9936 11.044 18.9673 11.058L19.1084 11.3228ZM19.374 10.9478L19.6682 11.0066L19.6692 11.0017L19.375 10.9429L19.0808 10.884L19.0799 10.8889L19.374 10.9478ZM19.375 10.9429L19.6598 11.0372C19.7381 10.8009 19.797 10.4379 19.8417 9.96212L19.543 9.93408L19.2443 9.90605C19.2002 10.3755 19.1458 10.6809 19.0902 10.8485L19.375 10.9429ZM19.543 9.93408L19.8416 9.96268L19.8592 9.77908L19.5605 9.75049L19.2619 9.72189L19.2443 9.90549L19.543 9.93408ZM19.5605 9.75049L19.3978 10.0025L19.5521 10.1021L19.7148 9.8501L19.8776 9.59806L19.7233 9.49845L19.5605 9.75049ZM19.7148 9.8501L19.5513 10.1016C19.719 10.2107 19.9383 10.3116 20.2043 10.404L20.3027 10.1206L20.4011 9.8372C20.1624 9.7543 19.9918 9.67235 19.8784 9.59861L19.7148 9.8501ZM20.3027 10.1206L20.2074 10.4051C20.4799 10.4964 20.7265 10.5627 20.9434 10.6007L20.9951 10.3052L21.0469 10.0097C20.8684 9.97843 20.6521 9.92128 20.398 9.83615L20.3027 10.1206ZM20.9951 10.3052L20.9458 10.6011L21.0513 10.6187L21.1006 10.3228L21.1499 10.0268L21.0444 10.0093L20.9951 10.3052ZM21.1006 10.3228L20.8031 10.2842L20.7894 10.3897L21.0869 10.4282L21.3844 10.4668L21.3981 10.3613L21.1006 10.3228ZM21.0869 10.4282L20.7893 10.3907C20.7105 11.0158 20.5923 11.4748 20.4456 11.7794L20.7158 11.9097L20.9861 12.0399C21.1739 11.65 21.3025 11.1168 21.3846 10.4658L21.0869 10.4282ZM20.7158 11.9097L20.5035 12.1216L20.5045 12.1226L20.7168 11.9106L20.9291 11.6987L20.9282 11.6977L20.7158 11.9097ZM20.7168 11.9106L20.4439 11.7859C20.3108 12.0773 20.1123 12.2737 19.8477 12.3882L19.9668 12.6636L20.0859 12.9389C20.4968 12.7611 20.7995 12.4514 20.9896 12.0354L20.7168 11.9106ZM19.9668 12.6636L19.8416 12.3909C19.5654 12.5178 19.1564 12.5901 18.5996 12.5901L18.5996 12.8901L18.5996 13.1901C19.195 13.1901 19.703 13.1148 20.092 12.9362L19.9668 12.6636ZM18.5996 12.8901V12.5901H15.2061V12.8901V13.1901H18.5996V12.8901ZM15.2061 12.8901L15.2061 12.5901C14.5118 12.5901 13.998 12.5266 13.6527 12.4113L13.5576 12.6958L13.4626 12.9803C13.8986 13.126 14.4881 13.1901 15.206 13.1901L15.2061 12.8901ZM13.5576 12.6958L13.6487 12.41C13.3251 12.3068 13.1099 12.127 12.9844 11.8747L12.7158 12.0083L12.4472 12.1419C12.655 12.5596 13.011 12.8364 13.4665 12.9816L13.5576 12.6958ZM12.7158 12.0083L12.9831 11.8721C12.8527 11.6161 12.7785 11.2171 12.7785 10.6567L12.4785 10.6567L12.1785 10.6568C12.1786 11.2516 12.2542 11.7632 12.4485 12.1445L12.7158 12.0083ZM12.4785 10.6567H12.7785V5.68018H12.4785H12.1785V10.6567H12.4785ZM12.4785 5.68018L12.2489 5.48706C12.1087 5.65381 11.9664 5.81275 11.8237 5.96256L12.041 6.16943L12.2583 6.3763C12.4096 6.21735 12.5601 6.04923 12.7081 5.87329L12.4785 5.68018ZM12.041 6.16943L11.8238 5.96254L11.7457 6.04457L11.9629 6.25146L12.1801 6.45836L12.2583 6.37633L12.041 6.16943ZM11.9629 6.25146L12.1763 6.04062L12.0962 5.95957L11.8828 6.17041L11.6694 6.38125L11.7495 6.46231L11.9629 6.25146ZM11.8828 6.17041L12.0955 5.95882C11.9497 5.81226 11.7598 5.63416 11.5265 5.4267L11.3271 5.65088L11.1278 5.87506C11.3553 6.07733 11.5356 6.24675 11.6701 6.382L11.8828 6.17041ZM11.3271 5.65088L11.5265 5.42669C11.291 5.21726 11.0902 5.05943 10.9282 4.95408L10.7646 5.20557L10.6011 5.45705C10.7281 5.53967 10.9039 5.67599 11.1278 5.87507L11.3271 5.65088ZM10.7646 5.20557L10.9287 4.95437L10.8105 4.87722L10.6465 5.12842L10.4825 5.37962L10.6006 5.45677L10.7646 5.20557ZM10.6465 5.12842L10.8534 5.34561L10.9569 5.24698L10.75 5.02979L10.5431 4.81259L10.4395 4.91123L10.6465 5.12842ZM10.75 5.02979L10.9559 5.248C11.5489 4.68855 12.098 3.99364 12.6035 3.16787L12.3477 3.01123L12.0918 2.85459C11.6086 3.64393 11.0916 4.29507 10.5441 4.81157L10.75 5.02979ZM12.3477 3.01123L12.6035 3.16785C13.1094 2.34133 13.5112 1.47331 13.8094 0.564771L13.5244 0.471191L13.2394 0.377612C12.9557 1.24163 12.5736 2.06738 12.0918 2.85462L12.3477 3.01123ZM13.5244 0.471191L13.8087 0.566878L13.8429 0.465316L13.5586 0.369629L13.2743 0.273942L13.2401 0.375504L13.5244 0.471191ZM13.5586 0.369629L13.4787 0.658802L13.5813 0.687123L13.6611 0.397949L13.741 0.108776L13.6385 0.0804554L13.5586 0.369629ZM19.0029 12.7642L19.0331 13.0626L19.3036 13.0353L19.2734 12.7368L19.2433 12.4383L18.9728 12.4657L19.0029 12.7642ZM19.2734 12.7368L19.3142 13.034C19.3351 13.0312 19.3539 13.0273 19.3631 13.0253C19.3689 13.0241 19.3717 13.0236 19.3746 13.023C19.3771 13.0225 19.3776 13.0224 19.3771 13.0225L19.3311 12.7261L19.285 12.4296C19.2665 12.4325 19.2485 12.4363 19.2417 12.4378C19.2318 12.4398 19.2312 12.4398 19.2327 12.4396L19.2734 12.7368ZM19.3311 12.7261L19.2853 12.4296C19.188 12.4446 19.0874 12.4574 18.9817 12.4649L19.0029 12.7642L19.0242 13.0634C19.1511 13.0544 19.2689 13.0392 19.3768 13.0226L19.3311 12.7261ZM44.528 2.98682V3.28682H48.0944V2.98682V2.68682H44.528V2.98682ZM48.0944 2.98682H47.7944V4.48584H48.0944H48.3944V2.98682H48.0944ZM48.0944 4.48584V4.18584H44.528V4.48584V4.78584H48.0944V4.48584ZM44.528 4.48584H44.228V6.93311H44.528H44.828V4.48584H44.528ZM44.528 6.93311V7.23311H47.6803V6.93311V6.63311H44.528V6.93311ZM47.6803 6.93311H47.3803V8.41943H47.6803H47.9803V6.93311H47.6803ZM47.6803 8.41943V8.11943H44.528V8.41943V8.71943H47.6803V8.41943ZM44.528 8.41943H44.228V11.2563H44.528H44.828V8.41943H44.528ZM44.528 11.2563V11.5563H48.6559V11.2563V10.9563H44.528V11.2563ZM48.6559 11.2563H48.3559V12.7554H48.6559H48.9559V11.2563H48.6559ZM48.6559 12.7554V12.4554H38.7623V12.7554V13.0554H48.6559V12.7554ZM38.7623 12.7554H39.0623V11.2563H38.7623H38.4623V12.7554H38.7623ZM38.7623 11.2563V11.5563H42.8629V11.2563V10.9563H38.7623V11.2563ZM42.8629 11.2563H43.1629V8.41943H42.8629H42.5629V11.2563H42.8629ZM42.8629 8.41943V8.11943H40.0045V8.41943V8.71943H42.8629V8.41943ZM40.0045 8.41943H40.3045V6.93311H40.0045H39.7045V8.41943H40.0045ZM40.0045 6.93311V7.23311H42.8629V6.93311V6.63311H40.0045V6.93311ZM42.8629 6.93311H43.1629V4.48584H42.8629H42.5629V6.93311H42.8629ZM42.8629 4.48584V4.18584H40.9742V4.48584V4.78584H42.8629V4.48584ZM40.9742 4.48584L40.6964 4.37281C40.3774 5.15692 40.0436 5.82141 39.6904 6.36544L39.942 6.52881L40.1936 6.69218C40.5732 6.10754 40.9235 5.40686 41.2521 4.59887L40.9742 4.48584ZM39.942 6.52881L39.6906 6.36515L39.6232 6.46866L39.8746 6.63232L40.1261 6.79599L40.1934 6.69247L39.942 6.52881ZM39.8746 6.63232L40.0629 6.39876L39.9672 6.32161L39.7789 6.55518L39.5907 6.78874L39.6864 6.86589L39.8746 6.63232ZM39.7789 6.55518L39.9669 6.32136C39.8244 6.20682 39.6203 6.06815 39.3606 5.90613L39.2018 6.16065L39.043 6.41516C39.2965 6.57334 39.4766 6.69707 39.591 6.78899L39.7789 6.55518ZM39.2018 6.16065L39.4139 5.94846L39.4119 5.94651L39.1998 6.15869L38.9877 6.37087L38.9897 6.37283L39.2018 6.16065ZM39.1998 6.15869L39.3648 5.90814C39.1034 5.73599 38.878 5.60183 38.691 5.50784L38.5563 5.77588L38.4215 6.04392C38.5799 6.12351 38.7839 6.24399 39.0348 6.40924L39.1998 6.15869ZM38.5563 5.77588L38.6913 5.508L38.5751 5.44941L38.4401 5.71729L38.305 5.98516L38.4212 6.04375L38.5563 5.77588ZM38.4401 5.71729L38.684 5.89187L38.7602 5.78542L38.5162 5.61084L38.2723 5.43626L38.1961 5.5427L38.4401 5.71729ZM38.5162 5.61084L38.7603 5.78533C39.1816 5.1961 39.5581 4.45988 39.8914 3.58155L39.611 3.4751L39.3305 3.36864C39.01 4.21311 38.6556 4.90009 38.2722 5.43635L38.5162 5.61084ZM39.611 3.4751L39.8914 3.58153C40.2248 2.70318 40.486 1.77916 40.6749 0.811899L40.3805 0.754395L40.0861 0.69689C39.9033 1.63249 39.6511 2.52365 39.3305 3.36866L39.611 3.4751ZM40.3805 0.754395L40.6751 0.811244L40.6965 0.699916L40.402 0.643066L40.1074 0.586217L40.0859 0.697545L40.3805 0.754395ZM40.402 0.643066L40.3421 0.937039L40.4525 0.9595L40.5123 0.665527L40.5722 0.371555L40.4618 0.349094L40.402 0.643066ZM40.5123 0.665527L40.4522 0.959446L41.8946 1.25437L41.9547 0.960449L42.0148 0.66653L40.5724 0.371608L40.5123 0.665527ZM41.9547 0.960449L41.8924 1.2539L42.0027 1.27734L42.0651 0.983887L42.1274 0.690432L42.017 0.666995L41.9547 0.960449ZM42.0651 0.983887L41.7715 0.922077L41.7481 1.03341L42.0416 1.09521L42.3352 1.15702L42.3586 1.0457L42.0651 0.983887ZM42.0416 1.09521L41.7488 1.02992C41.607 1.66593 41.4341 2.28719 41.2376 2.89449L41.5231 2.98682L41.8085 3.07915C42.0101 2.45596 42.1881 1.81661 42.3344 1.16051L42.0416 1.09521ZM41.5231 2.98682V3.28682H42.8629V2.98682V2.68682H41.5231V2.98682ZM42.8629 2.98682H43.1629V0.462402H42.8629H42.5629V2.98682H42.8629ZM42.8629 0.462402V0.762402H44.528V0.462402V0.162402H42.8629V0.462402ZM44.528 0.462402H44.228V2.98682H44.528H44.828V0.462402H44.528ZM9.01758 8.29834V7.99834H7.07715V8.29834V8.59834H9.01758V8.29834ZM7.07715 8.29834L7.01221 8.59123L8.31592 8.88029L8.38086 8.5874L8.4458 8.29452L7.14209 8.00545L7.07715 8.29834ZM8.38086 8.5874L8.31602 8.88031L8.44395 8.90863L8.50879 8.61572L8.57363 8.32281L8.4457 8.29449L8.38086 8.5874ZM8.50879 8.61572L8.22873 8.50818L8.18185 8.63025L8.46192 8.73779L8.74198 8.84534L8.78885 8.72327L8.50879 8.61572ZM8.46192 8.73779L8.18218 8.62939C7.78845 9.64541 7.4386 10.4845 7.13877 11.1474L7.41211 11.271L7.68545 11.3946C7.991 10.7191 8.34512 9.8694 8.74164 8.8462L8.46192 8.73779ZM7.41211 11.271V11.571H10.2051V11.271V10.971H7.41211V11.271ZM10.2051 11.271H9.90508V12.7163H10.2051H10.5051V11.271H10.2051ZM10.2051 12.7163V12.4163H0.299805V12.7163V13.0163H10.2051V12.7163ZM0.299805 12.7163H0.599805V11.271H0.299805H-0.000195324V12.7163H0.299805ZM0.299805 11.271V11.571H2.72363V11.271V10.971H0.299805V11.271ZM2.72363 11.271L3.02157 11.2359C2.98265 10.9058 2.90823 10.5005 2.79817 10.0238L2.50586 10.0913L2.21355 10.1588C2.32064 10.6226 2.39019 11.005 2.4257 11.3061L2.72363 11.271ZM2.50586 10.0913L2.79816 10.0238C2.68132 9.51792 2.5502 9.04653 2.40585 8.61116L2.12109 8.70557L1.83634 8.79998C1.97419 9.21576 2.10043 9.66904 2.21356 10.1588L2.50586 10.0913ZM2.12109 8.70557L2.40642 8.6129L2.36931 8.49864L2.08398 8.59131L1.79866 8.68398L1.83577 8.79824L2.12109 8.70557ZM2.08398 8.59131L2.15732 8.88221L2.27353 8.85291L2.2002 8.56201L2.12686 8.27111L2.01065 8.30041L2.08398 8.59131ZM2.2002 8.56201L2.27572 8.85235L3.28939 8.58868L3.21387 8.29834L3.13835 8.008L2.12467 8.27167L2.2002 8.56201ZM3.21387 8.29834V7.99834H1.43457V8.29834V8.59834H3.21387V8.29834ZM1.43457 8.29834H1.73457V3.5376H1.43457H1.13457V8.29834H1.43457ZM1.43457 3.5376V3.8376H9.01758V3.5376V3.2376H1.43457V3.5376ZM9.01758 3.5376H8.71758V8.29834H9.01758H9.31758V3.5376H9.01758ZM49.2487 12.2944L49.5207 12.4209L49.6496 12.1435L49.3776 12.0171L49.1055 11.8906L48.9766 12.168L49.2487 12.2944ZM49.3776 12.0171L49.653 12.1359C49.6655 12.107 49.6939 12.0332 49.6971 12.0256L49.4196 11.9116L49.1421 11.7976C49.1164 11.86 49.1194 11.8581 49.1021 11.8982L49.3776 12.0171ZM49.4196 11.9116L49.1421 11.7976C49.0902 11.9239 49.0365 12.0458 48.9794 12.1622L49.2487 12.2944L49.5179 12.4267C49.5826 12.2951 49.6417 12.1604 49.697 12.0256L49.4196 11.9116ZM14.3926 11.4761L14.3196 11.7671C14.3779 11.7817 14.4397 11.7923 14.5004 11.8012L14.5439 11.5044L14.5875 11.2076C14.5348 11.1998 14.4955 11.1926 14.4655 11.1851L14.3926 11.4761ZM14.5439 11.5044L14.5991 11.2095L14.4478 11.1812L14.3926 11.4761L14.3374 11.771L14.4888 11.7993L14.5439 11.5044ZM5.86133 11.3823L6.14033 11.4926C6.18461 11.3806 6.23029 11.262 6.27527 11.1377L5.99316 11.0356L5.71106 10.9336C5.66875 11.0505 5.62534 11.1632 5.58233 11.2721L5.86133 11.3823ZM5.99316 11.0356L6.27651 11.1342L6.28433 11.1117L6.00098 11.0132L5.71763 10.9146L5.70982 10.9371L5.99316 11.0356ZM6.00098 11.0132L5.71901 10.9107C5.67318 11.0369 5.62746 11.1578 5.58232 11.2721L5.86133 11.3823L6.14033 11.4926C6.18775 11.3726 6.23544 11.2464 6.28295 11.1156L6.00098 11.0132ZM3.62793 8.29834L3.34681 8.4031C3.50391 8.82466 3.64447 9.27389 3.76713 9.74927L4.05762 9.67432L4.3481 9.59937C4.22061 9.10524 4.07392 8.63601 3.90904 8.19358L3.62793 8.29834ZM4.05762 9.67432L3.76698 9.74867L3.93885 10.4205L4.22949 10.3462L4.52013 10.2718L4.34826 9.59997L4.05762 9.67432ZM4.22949 10.3462L3.9371 10.4133C3.9828 10.6124 4.01759 10.7938 4.04368 10.9555L4.33984 10.9077L4.63601 10.8599C4.60782 10.6852 4.57051 10.4909 4.52189 10.2791L4.22949 10.3462ZM4.33984 10.9077L4.04401 10.9575L4.06061 11.0561L4.35645 11.0063L4.65228 10.9566L4.63568 10.8579L4.33984 10.9077ZM4.35645 11.0063L4.27403 10.7179L4.17833 10.7452L4.26074 11.0337L4.34316 11.3221L4.43886 11.2948L4.35645 11.0063ZM4.26074 11.0337L4.17978 10.7448L3.3331 10.9821L3.41406 11.271L3.49503 11.5599L4.34171 11.3226L4.26074 11.0337ZM3.41406 11.271V11.571H5.78613V11.271V10.971H3.41406V11.271ZM5.78613 11.271L6.06586 11.3794C6.1998 11.0338 6.33513 10.6413 6.46867 10.202L6.18164 10.1147L5.89461 10.0275C5.76487 10.4542 5.63434 10.8325 5.50641 11.1626L5.78613 11.271ZM6.18164 10.1147L6.46791 10.2045C6.67382 9.54751 6.84035 8.94112 6.9663 8.38954L6.67383 8.32275L6.38136 8.25597C6.25959 8.78921 6.09752 9.38006 5.89537 10.025L6.18164 10.1147ZM6.67383 8.32275L6.968 8.38159L6.97289 8.35718L6.67871 8.29834L6.38454 8.23951L6.37965 8.26392L6.67383 8.32275ZM6.67871 8.29834V7.99834H3.62793V8.29834V8.59834H6.67871V8.29834ZM59.3864 9.93115L59.0878 9.90145C59.0513 10.2686 59.0087 10.5958 58.9614 10.8824L59.2574 10.9312L59.5535 10.9799C59.6031 10.6786 59.6473 10.3385 59.6849 9.96085L59.3864 9.93115ZM59.2574 10.9312L59.5535 10.9799C59.576 10.8433 59.5989 10.6964 59.6194 10.5404L59.3219 10.5015L59.0244 10.4625C59.0052 10.6094 58.9834 10.7491 58.9614 10.8824L59.2574 10.9312ZM59.3219 10.5015L59.6199 10.5357L59.6854 9.96638L59.3873 9.93213L59.0893 9.89788L59.0239 10.4672L59.3219 10.5015ZM59.3873 9.93213L59.5994 9.7199L59.5984 9.71892L59.3864 9.93115L59.1743 10.1434L59.1753 10.1444L59.3873 9.93213ZM19.6543 9.9458L19.4908 10.1973C19.5404 10.2295 19.5928 10.2579 19.636 10.2812L19.7783 10.0171L19.9207 9.75301C19.8751 9.72843 19.8437 9.71108 19.8178 9.69426L19.6543 9.9458ZM19.7783 10.0171L19.9218 9.75362C19.8821 9.732 19.8476 9.71169 19.8179 9.69236L19.6543 9.94385L19.4907 10.1953C19.5368 10.2253 19.5853 10.2536 19.6349 10.2806L19.7783 10.0171ZM19.6543 9.94385H19.3543V9.9458H19.6543H19.9543V9.94385H19.6543ZM51.6783 6.94189L51.3784 6.93802C51.3662 7.88277 51.3035 8.80916 51.1921 9.71689L51.4899 9.75342L51.7876 9.78995C51.9017 8.86022 51.9658 7.91202 51.9783 6.94577L51.6783 6.94189ZM51.4899 9.75342L51.4406 10.0493L51.4464 10.0503L51.4957 9.75439L51.545 9.45847L51.5392 9.4575L51.4899 9.75342ZM51.4957 9.75439L51.4531 10.0514C51.7726 10.0972 52.0753 10.1198 52.361 10.1198L52.361 9.81982L52.361 9.51982C52.1068 9.51982 51.8327 9.49968 51.5383 9.45744L51.4957 9.75439ZM52.361 9.81982L52.361 10.1198C52.4518 10.1198 52.5307 10.1088 52.5972 10.0859L52.4996 9.80225L52.4021 9.51855C52.4097 9.51594 52.4109 9.51641 52.4036 9.51745C52.3965 9.51846 52.3827 9.51982 52.361 9.51982L52.361 9.81982ZM52.4996 9.80225L52.6392 10.0678C52.7251 10.0227 52.7943 9.95241 52.8453 9.8628L52.5846 9.71436L52.3239 9.56591C52.3226 9.56814 52.3245 9.56424 52.3312 9.55758C52.3381 9.55066 52.3478 9.54312 52.3601 9.53669L52.4996 9.80225ZM52.5846 9.71436L52.8526 9.8492C52.898 9.75901 52.9268 9.61768 52.9485 9.45256L52.651 9.41357L52.3535 9.37459C52.3435 9.45147 52.3334 9.50684 52.3247 9.54431C52.315 9.58675 52.3102 9.59226 52.3166 9.57951L52.5846 9.71436ZM52.651 9.41357L52.9485 9.45248C52.9715 9.27597 52.9909 9.04391 53.0044 8.75883L52.7047 8.74463L52.405 8.73043C52.392 9.00564 52.3738 9.22007 52.3535 9.37467L52.651 9.41357ZM52.7047 8.74463L53.0044 8.7586C53.0234 8.35149 53.0348 7.74554 53.0447 6.94563L52.7448 6.94189L52.4448 6.93816C52.4348 7.73929 52.4235 8.33532 52.405 8.73066L52.7047 8.74463ZM52.7448 6.94189V6.64189H51.6783V6.94189V7.24189H52.7448V6.94189ZM13.7793 3.83936L13.5226 3.68412C13.351 3.9678 13.1766 4.23806 13.0009 4.49357L13.248 4.66357L13.4952 4.83358C13.6778 4.56809 13.8586 4.28796 14.036 3.99459L13.7793 3.83936ZM13.248 4.66357V4.96357H17.2813V4.66357V4.36357H13.248V4.66357ZM17.2813 4.66357H16.9813V8.58936H17.2813H17.5813V4.66357H17.2813ZM17.2813 8.58936L17.2462 8.8873C17.592 8.92802 17.8744 8.9433 18.083 8.92424L18.0557 8.62549L18.0284 8.32673C17.884 8.33993 17.652 8.33094 17.3163 8.29142L17.2813 8.58936ZM18.0557 8.62549L18.0806 8.92445L18.0923 8.92347L18.0674 8.62451L18.0425 8.32555L18.0307 8.32653L18.0557 8.62549ZM18.0674 8.62451L18.0425 8.92347L18.0542 8.92445L18.0791 8.62549L18.104 8.32653L18.0923 8.32555L18.0674 8.62451ZM18.0791 8.62549L18.0419 8.92317C18.1392 8.93533 18.244 8.92641 18.3364 8.87079L18.1816 8.61377L18.0269 8.35675C18.0867 8.32077 18.1304 8.32956 18.1163 8.32781L18.0791 8.62549ZM18.1816 8.61377L18.356 8.85789L18.3628 8.85301L18.1885 8.60889L18.0141 8.36476L18.0073 8.36965L18.1816 8.61377ZM18.1885 8.60889L18.3692 8.84835L18.421 8.80928L18.2402 8.56983L18.0595 8.33037L18.0078 8.36943L18.1885 8.60889ZM18.2402 8.56983L18.4532 8.78113C18.4918 8.74227 18.5245 8.69761 18.5518 8.65704L18.3027 8.48975L18.0537 8.32245C18.0449 8.33561 18.0381 8.34494 18.0331 8.35138C18.028 8.35797 18.0261 8.35972 18.0273 8.35852L18.2402 8.56983ZM18.3027 8.48975L18.5726 8.62082C18.6295 8.5037 18.6704 8.30808 18.7028 8.05862L18.4053 8.02002L18.1078 7.98142C18.0923 8.10096 18.0763 8.19181 18.0615 8.25775C18.0541 8.29064 18.0474 8.31552 18.0418 8.33356C18.0359 8.35244 18.0325 8.3595 18.0329 8.35867L18.3027 8.48975ZM18.4053 8.02002L18.7028 8.05859C18.737 7.79463 18.7655 7.44574 18.7879 7.01406L18.4883 6.99854L18.1887 6.98301C18.1667 7.40732 18.1392 7.73911 18.1078 7.98145L18.4053 8.02002ZM18.4883 6.99854L18.7877 7.01696C18.8314 6.30714 18.8679 5.20401 18.8995 3.71291L18.5996 3.70654L18.2997 3.70018C18.268 5.19056 18.2317 6.28329 18.1888 6.98011L18.4883 6.99854ZM18.5996 3.70654V3.40654H13.8574V3.70654V4.00654H18.5996V3.70654ZM13.8574 3.70654L13.5993 3.55371C13.5686 3.60544 13.5491 3.64024 13.5225 3.68419L13.7793 3.83936L14.0361 3.99452C14.0626 3.95065 14.094 3.89588 14.1156 3.85938L13.8574 3.70654ZM26.8889 7.66196V7.96196H29.055V7.66196V7.36196H26.8889V7.66196ZM29.055 7.66196L29.3426 7.57652L28.2477 3.8913L27.9601 3.97674L27.6725 4.06218L28.7674 7.7474L29.055 7.66196ZM27.9601 3.97674L27.672 3.893L26.6008 7.57822L26.8889 7.66196L27.1769 7.7457L28.2482 4.06048L27.9601 3.97674ZM14.0625 7.65772V7.95772H15.71V7.65772V7.35772H14.0625V7.65772ZM15.71 7.65772H16.01V6.05518H15.71H15.41V7.65772H15.71ZM15.71 6.05518V5.75518H14.0625V6.05518V6.35518H15.71V6.05518ZM14.0625 6.05518H13.7625V7.65772H14.0625H14.3625V6.05518H14.0625ZM3.09961 6.85303V7.15303H7.27148V6.85303V6.55303H3.09961V6.85303ZM7.27148 6.85303H7.57148V4.99561H7.27148H6.97148V6.85303H7.27148ZM7.27148 4.99561V4.69561H3.09961V4.99561V5.29561H7.27148V4.99561ZM3.09961 4.99561H2.79961V6.85303H3.09961H3.39961V4.99561H3.09961ZM55.899 2.66553L55.5992 2.67587L55.6012 2.73251L55.901 2.72217L56.2008 2.71182L56.1989 2.65518L55.899 2.66553ZM55.901 2.72217L56.2009 2.71411C56.192 2.3821 56.1861 2.04681 56.1834 1.70907L55.8834 1.71143L55.5834 1.71378C55.5861 2.05539 55.5921 2.39448 55.6011 2.73023L55.901 2.72217ZM55.8834 1.71143L55.5834 1.71349C55.5857 2.03593 55.591 2.35604 55.5991 2.67325L55.899 2.66553L56.1989 2.65781C56.1909 2.34427 56.1856 2.02792 56.1834 1.70936L55.8834 1.71143ZM57.6315 2.72217L57.8592 2.52683L57.7117 2.35495L57.484 2.55029L57.2563 2.74564L57.4038 2.91751L57.6315 2.72217ZM57.484 2.55029L57.7058 2.34833C57.6889 2.32976 57.6721 2.31285 57.6593 2.30002C57.6452 2.28583 57.6358 2.27649 57.6265 2.2667L57.4088 2.47314L57.1911 2.67959C57.2071 2.69639 57.2234 2.71263 57.2347 2.72387C57.2472 2.73647 57.2554 2.74483 57.2622 2.75225L57.484 2.55029ZM57.4088 2.47314L57.1912 2.67961C57.2711 2.76383 57.3405 2.84031 57.3994 2.91224L57.6315 2.72217L57.8636 2.5321C57.7914 2.44394 57.7107 2.35549 57.6265 2.26668L57.4088 2.47314ZM56.0084 2.61084V2.91084H57.3864V2.61084V2.31084H56.0084V2.61084ZM57.3864 2.61084L57.6073 2.40789C57.4865 2.27636 57.3469 2.1381 57.1902 1.99374L56.9869 2.21436L56.7836 2.43497C56.9309 2.57067 57.0582 2.69708 57.1654 2.81379L57.3864 2.61084ZM56.9869 2.21436L57.1902 1.99373C56.8665 1.69546 56.5509 1.42706 56.243 1.19038L56.0602 1.42822L55.8773 1.66606C56.1688 1.89011 56.4708 2.14666 56.7837 2.43498L56.9869 2.21436ZM56.0602 1.42822L56.2467 1.19329L56.1803 1.14055L55.9938 1.37549L55.8072 1.61042L55.8736 1.66316L56.0602 1.42822ZM55.9938 1.37549L55.6938 1.37563C55.694 1.7934 55.6984 2.20828 55.7085 2.61824L56.0084 2.61084L56.3083 2.60344C56.2984 2.19909 56.294 1.78912 56.2938 1.37535L55.9938 1.37549ZM9.89844 2.53857V2.23857H0.552734V2.53857V2.83857H9.89844V2.53857ZM0.552734 2.53857H0.852734V1.10693H0.552734H0.252734V2.53857H0.552734ZM0.552734 1.10693V1.40693H9.89844V1.10693V0.806934H0.552734V1.10693ZM9.89844 1.10693H9.59844V2.53857H9.89844H10.1984V1.10693H9.89844Z" fill="black" fill-opacity="0.2" mask="url(#path-1-outside-1_266_2481)"/>
+</svg></div>
+</body>
+</html>

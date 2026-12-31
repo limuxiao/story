@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kh-config
+  namespace: knowledge-hub
+data:
+  KH_MYSQL_HOST: mysql
+  KH_MYSQL_PORT: "3306"
+  KH_MYSQL_DB: knowledge_hub
+  KH_MILVUS_URI: http://milvus:19530
+  KH_REDIS_URL: redis://redis:6379/0
+  KH_S3_ENDPOINT: http://minio:9000
+  KH_S3_BUCKET: knowledge-hub
+  KH_AGENT_URL: http://ai-agent:8001
+  KH_AGENT_GRPC_TARGET: ai-agent:50051
+  KH_GATEWAY_REQUIRE_API_KEY: "true"
+  KH_OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+  KH_OTEL_ENABLED: "true"

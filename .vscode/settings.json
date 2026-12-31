@@ -1,0 +1,19 @@
+{
+    "java.compile.nullAnalysis.mode": "automatic",
+    "python.defaultInterpreterPath": "${workspaceFolder}/knowledge-hub/ai/.venv/bin/python",
+    "python.pythonPath": "${workspaceFolder}/knowledge-hub/ai/.venv/bin/python",
+    "python.analysis.venvPath": "${workspaceFolder}/knowledge-hub/ai",
+    "python.analysis.venv": ".venv",
+    "python.analysis.extraPaths": [
+        "${workspaceFolder}/knowledge-hub/ai",
+        "${workspaceFolder}/knowledge-hub/ai/.venv/lib/python3.12/site-packages"
+    ],
+    "python.analysis.typeCheckingMode": "basic",
+    "basedpyright.analysis.venvPath": "${workspaceFolder}/knowledge-hub/ai",
+    "basedpyright.analysis.venv": ".venv",
+    "basedpyright.analysis.extraPaths": [
+        "${workspaceFolder}/knowledge-hub/ai",
+        "${workspaceFolder}/knowledge-hub/ai/.venv/lib/python3.12/site-packages"
+    ],
+    "basedpyright.analysis.typeCheckingMode": "standard"
+}

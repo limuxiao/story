@@ -1,0 +1,33 @@
+{
+  "appId": "app_chem_process",
+  "appSlug": "chem-process",
+  "name": "化工工艺问答助手",
+  "status": "PUBLISHED",
+  "profileVersion": 1,
+  "kbIds": ["kb_chem_process_v1"],
+  "brand": {
+    "primaryColor": "#1E5AA8",
+    "logoUrl": "/assets/chem-logo.svg",
+    "title": "化工工艺资料查询",
+    "welcome": "请输入设备位号或工艺问题，例如「P-101A 的设计压力是多少？」",
+    "suggestedQuestions": [
+      "P-101A 的设计压力是多少？",
+      "FV-101 附近有哪些联锁？",
+      "2026年3月产值是多少？",
+      "装置明年计划产量是多少？"
+    ],
+    "disclaimer": "本资料为演示构造，不代表真实装置参数，不得用于实际生产操作。"
+  },
+  "interaction": {
+    "multiTurn": true,
+    "stream": true,
+    "citationStyle": "[n]",
+    "emptyHint": "试试输入设备位号，如 T-101、P-101A、FV-101",
+    "language": "zh-CN"
+  },
+  "widgets": ["citation", "kv", "table", "relation"],
+  "access": {
+    "mode": "public",
+    "allowedAcl": ["process-team", "operator"]
+  }
+}

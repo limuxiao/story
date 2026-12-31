@@ -1,0 +1,25 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: platform-service
+  namespace: knowledge-hub
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: platform-service } }
+  template:
+    metadata:
+      labels: { app: platform-service, kh.role: service }
+    spec:
+      containers:
+        - name: platform-service
+          image: knowledge-hub/platform-service:2.0.0
+          envFrom:
+            - configMapRef: { name: kh-config }
+            - secretRef: { name: kh-secrets }
+          ports: [{ containerPort: 8081 }]
+          readinessProbe:
+            httpGet: { path: /api/v1/health, port: 8081 }
+            initialDelaySeconds: 20
+          resources:
+            requests: { cpu: "200m", memory: 512Mi }
+            limits: { cpu: "1", memory: 1Gi }

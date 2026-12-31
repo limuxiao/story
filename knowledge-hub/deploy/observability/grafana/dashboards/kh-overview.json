@@ -1,0 +1,76 @@
+{
+  "uid": "kh-overview",
+  "title": "KnowledgeHub Overview",
+  "description": "系统层 + LLM 调用层 + RAG 质量层核心指标（v1.0 11.1）",
+  "tags": ["knowledge-hub", "rag", "observability"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "templating": { "list": [] },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "QPS (requests/s)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "kh-prometheus" },
+      "targets": [
+        {
+          "expr": "sum by (service) (rate(kh_requests_total[5m]))",
+          "legendFormat": "{{service}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "TTFT P95 (s)",
+      "description": "首字延迟 P95 ≤ 1.5s 目标",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "kh-prometheus" },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(kh_ttft_seconds_bucket[5m])))",
+          "legendFormat": "TTFT P95",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Error Rate (%)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "kh-prometheus" },
+      "targets": [
+        {
+          "expr": "100 * sum(rate(kh_requests_total{status=~\"5..\"}[5m])) / clamp_min(sum(rate(kh_requests_total[5m])), 0.001)",
+          "legendFormat": "5xx %",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percent" }, "overrides": [] }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Gate Pass Rate",
+      "description": "评测门禁通过率（引用准确率/拒答准确率/Recall@10 达标）",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "kh-prometheus" },
+      "targets": [
+        {
+          "expr": "sum(rate(kh_gate_passed_total[1h])) / clamp_min(sum(rate(kh_gate_total[1h])), 0.0001)",
+          "legendFormat": "Gate pass rate",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 }, "overrides": [] }
+    }
+  ]
+}

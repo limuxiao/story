@@ -1,0 +1,106 @@
+// KnowledgeHub 服务间 gRPC 契约（v1.0 8.3 / v2.0 07）
+// 所有 RPC 必须携带 trace_id 与 tenant_id；超时：检索 800ms、embedding 单批 300ms。
+syntax = "proto3";
+
+package kh.agent.v1;
+
+option java_package = "io.knowledgehub.agent.grpc";
+option java_outer_classname = "AgentRpcProto";
+option java_multiple_files = true;
+option go_package = "knowledge-hub/contracts/proto;agentv1";
+
+service AgentInternal {
+  rpc Embed (EmbedRequest) returns (EmbedResponse);
+  rpc Rerank (RerankRequest) returns (RerankResponse);
+  rpc Retrieve (RetrieveRequest) returns (RetrieveResponse);
+  rpc Health (HealthRequest) returns (HealthResponse);
+}
+
+message EmbedRequest {
+  string trace_id = 1;
+  string tenant_id = 2;
+  repeated string texts = 3;
+  string model = 4;
+}
+
+message EmbedResponse {
+  repeated FloatVector vectors = 1;
+  int32 dim = 2;
+}
+
+message FloatVector {
+  repeated float values = 1;
+}
+
+message RerankRequest {
+  string trace_id = 1;
+  string tenant_id = 2;
+  string query = 3;
+  repeated string documents = 4;
+  int32 top_n = 5;
+  string model = 6;
+}
+
+message RerankResult {
+  int32 index = 1;
+  double relevance_score = 2;
+}
+
+message RerankResponse {
+  repeated RerankResult results = 1;
+}
+
+message Filter {
+  string field = 1;
+  string op = 2;      // eq / in / gt / ge / lt / le
+  string value = 3;
+}
+
+message RetrievalPolicy {
+  repeated string channels = 1;
+  int32 top_k = 2;
+  bool rerank = 3;
+  double refusal_min_score = 4;
+  repeated string acl = 5;
+}
+
+message RetrieveRequest {
+  string trace_id = 1;
+  string tenant_id = 2;
+  string kb_id = 3;
+  string query = 4;
+  int32 top_k = 5;
+  repeated Filter filters = 6;
+  RetrievalPolicy policy = 7;
+  string index_version = 8;
+}
+
+message Hit {
+  string chunk_id = 1;
+  string doc_id = 2;
+  string doc_name = 3;
+  string text = 4;
+  repeated string heading_path = 5;
+  float score = 6;
+  float rerank_score = 7;
+  int32 page = 8;
+  int32 char_start = 9;
+  int32 char_end = 10;
+  string source = 11;
+  string index_version = 12;
+}
+
+message RetrieveResponse {
+  repeated Hit hits = 1;
+  int64 latency_ms = 2;
+  string index_version = 3;
+}
+
+message HealthRequest {
+  string trace_id = 1;
+}
+
+message HealthResponse {
+  bool models_ready = 1;
+  string version = 2;
+}

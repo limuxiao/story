@@ -1,0 +1,11 @@
+{
+  "kbId": "kb_tcm_classics_v1",
+  "appId": "app_tcm_classics",
+  "appSlug": "tcm-classics",
+  "templateId": "tpl_tcm_classics",
+  "name": "中医经典知识库",
+  "storePath": "apps/tcm_classics/store.json",
+  "profilePath": "apps/tcm_classics/profile.json",
+  "denseDim": 1024,
+  "embedModel": "bge-m3"
+}

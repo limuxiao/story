@@ -1,0 +1,17 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kh-allow-ingress-controller
+  namespace: knowledge-hub
+spec:
+  podSelector:
+    matchExpressions:
+      - key: kh.role
+        operator: In
+        values: [gateway, web-platform, web-app-runtime, observability]
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx

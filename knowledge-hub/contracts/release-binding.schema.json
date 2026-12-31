@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knowledge-hub.local/contracts/release-binding.schema.json",
+  "title": "AppReleaseBinding",
+  "version": "1.0.0",
+  "description": "应用发布与版本绑定契约。使 KB 策略 + Profile + 索引版本可整体发布与回滚，补 v1.0 6.3 仅有 KB 索引版本之缺。",
+  "type": "object",
+  "required": ["appId", "releaseVersion", "bindings", "publishedAt", "publishedBy", "status"],
+  "properties": {
+    "appId": { "type": "string", "pattern": "^app_[a-z0-9_]+$" },
+    "releaseVersion": { "type": "integer", "minimum": 1 },
+    "bindings": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["kbId", "policyVersion", "profileVersion", "indexVersion"],
+        "properties": {
+          "kbId": { "type": "string" },
+          "policyVersion": { "type": "integer", "minimum": 1 },
+          "profileVersion": { "type": "integer", "minimum": 1 },
+          "indexVersion": { "type": "string" }
+        }
+      }
+    },
+    "publishedAt": { "type": "string", "format": "date-time" },
+    "publishedBy": { "type": "string" },
+    "status": { "type": "string", "enum": ["DRAFT", "REVIEWING", "PUBLISHED", "DEPRECATED", "ARCHIVED"] },
+    "rollbackTo": { "type": ["integer", "null"] },
+    "gateResult": {
+      "type": "object",
+      "properties": {
+        "passed": { "type": "boolean" },
+        "recallAt10": { "type": "number" },
+        "citationAccuracy": { "type": "number" },
+        "refusalAccuracy": { "type": "number" },
+        "evaluatedAt": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

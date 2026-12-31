@@ -1,0 +1,59 @@
+server:
+  port: 8081
+  tomcat:
+    # SSE 长连接：不限制 threads 超时；读超时由网关 300s 控制
+    connection-timeout: 10s
+spring:
+  application:
+    name: platform-service
+  datasource:
+    url: ${kh.mysql.jdbc}
+    username: ${kh.mysql.user}
+    password: ${kh.mysql.password}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      timeout: 2s
+  rabbitmq:
+    host: ${KH_RABBITMQ_HOST:127.0.0.1}
+    port: ${KH_RABBITMQ_PORT:5672}
+    username: ${KH_RABBITMQ_USER:kh}
+    password: ${KH_RABBITMQ_PASSWORD:kh_pwd}
+  servlet:
+    multipart:
+      max-file-size: 200MB
+      max-request-size: 200MB
+kh:
+  mysql:
+    jdbc: ${KH_MYSQL_JDBC:jdbc:mysql://127.0.0.1:3306/knowledge_hub?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
+    user: ${KH_MYSQL_USER:root}
+    password: ${KH_MYSQL_PASSWORD:kh_root_pwd}
+  jwt:
+    secret: ${KH_JWT_SECRET:knowledge-hub-dev-jwt-secret-change-in-production-2026}
+    issuer: ${KH_JWT_ISSUER:knowledge-hub}
+    ttl-seconds: ${KH_JWT_TTL_SECONDS:43200}
+  bootstrap:
+    tenant-id: ${KH_BOOTSTRAP_TENANT_ID:tenant_default}
+    admin-username: ${KH_BOOTSTRAP_ADMIN_USER:admin}
+    admin-password: ${KH_BOOTSTRAP_ADMIN_PASSWORD:Admin@123}
+    default-quota: '{"maxKbs":50,"maxDocs":5000,"maxTokensPerMonth":5000000,"maxSseConnections":20,"maxStorageMb":10240}'
+  agent:
+    url: ${KH_AGENT_URL:http://127.0.0.1:8001}
+    grpc-target: ${KH_AGENT_GRPC_TARGET:127.0.0.1:50051}
+  s3:
+    endpoint: ${KH_S3_ENDPOINT:http://127.0.0.1:9000}
+    public-endpoint: ${KH_S3_PUBLIC_ENDPOINT:}
+    bucket: ${KH_S3_BUCKET:knowledge-hub}
+    region: ${KH_S3_REGION:us-east-1}
+    access-key: ${KH_S3_ACCESS_KEY:khminio}
+    secret-key: ${KH_S3_SECRET_KEY:khminio_pwd}
+    presign-seconds: 900
+  contracts:
+    dir: ${KH_CONTRACTS_DIR:../contracts}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics

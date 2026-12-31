@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: kh-limits
+  namespace: knowledge-hub
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: "1"
+        memory: 1Gi
+      defaultRequest:
+        cpu: "200m"
+        memory: 256Mi
+      max:
+        cpu: "4"
+        memory: 8Gi

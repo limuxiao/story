@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>KnowledgeHub 知识库中台 · 项目需求与技术方案 v2.0</title>
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700;900&family=Noto+Serif+SC:wght@600;700&display=swap">
+<style>
+:root{
+  --bg:#f6f7f9;--panel:#ffffff;--ink:#14181f;--ink-2:#3d4654;--ink-3:#6b7688;
+  --line:#e2e6ec;--line-2:#eef1f5;--brand:#1f4fd8;--brand-soft:#eaf0ff;
+  --accent:#0e9f6e;--accent-soft:#e6f6ef;--warn:#c2760a;--warn-soft:#fdf3e2;
+  --danger-soft:#fdecea;--code-bg:#11161d;--code-ink:#cfd8e3;
+  --mono:"SFMono-Regular",ui-monospace,Menlo,Consolas,"Liberation Mono",monospace;
+  --sans:"Noto Sans SC","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.78;-webkit-font-smoothing:antialiased}
+.topbar{position:fixed;top:0;left:0;right:0;height:58px;z-index:60;background:rgba(255,255,255,.86);backdrop-filter:blur(14px);border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 26px;gap:14px}
+.topbar .brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:.2px}
+.logo{width:26px;height:26px;border-radius:7px;background:linear-gradient(135deg,#1f4fd8,#0e9f6e);display:grid;place-items:center;color:#fff;font-size:13px;font-weight:900}
+.topbar .ver{font-size:11px;color:var(--brand);background:var(--brand-soft);border:1px solid #d6e2ff;padding:1px 8px;border-radius:999px;font-weight:600}
+.topbar .spacer{flex:1}
+.topbar .meta{font-size:12px;color:var(--ink-3)}
+#progress{position:fixed;top:58px;left:0;height:2px;background:linear-gradient(90deg,#1f4fd8,#0e9f6e);width:0;z-index:61}
+.layout{display:grid;grid-template-columns:264px minmax(0,1fr);max-width:1500px;margin:0 auto;padding-top:58px}
+.side{position:sticky;top:58px;height:calc(100vh - 58px);overflow-y:auto;padding:26px 12px 60px 26px;border-right:1px solid var(--line)}
+.side h4{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--ink-3);margin:0 0 12px 8px;font-weight:700}
+.side a{display:block;padding:6px 10px;border-radius:7px;color:var(--ink-2);text-decoration:none;font-size:13.5px;line-height:1.5;border-left:2px solid transparent}
+.side a:hover{background:#eef1f6;color:var(--ink)}
+.side a.on{background:var(--brand-soft);color:var(--brand);font-weight:600;border-left-color:var(--brand)}
+.side a .n{font-family:var(--mono);font-size:11px;color:var(--ink-3);margin-right:7px}
+.side a.on .n{color:var(--brand)}
+main{padding:40px 52px 120px;max-width:1080px}
+h1{font-size:32px;line-height:1.32;margin:0 0 10px;letter-spacing:-.4px;font-weight:800}
+.subtitle{font-size:16px;color:var(--ink-3);margin:0 0 26px;font-weight:400}
+h2{font-size:23px;margin:64px 0 18px;padding-top:14px;letter-spacing:-.3px;border-top:1px solid var(--line);font-weight:700}
+h2 .idx{font-family:var(--mono);font-size:14px;color:var(--brand);margin-right:10px;font-weight:600}
+h3{font-size:17.5px;margin:34px 0 10px;font-weight:700;letter-spacing:-.1px}
+p{margin:10px 0}
+a{color:var(--brand)}
+ul,ol{padding-left:22px;margin:10px 0}
+li{margin:5px 0}
+code{font-family:var(--mono);font-size:12.5px;background:#eef1f6;color:#2c3646;padding:1.5px 5px;border-radius:4px;border:1px solid #e2e7ef;white-space:nowrap}
+pre{background:var(--code-bg);color:var(--code-ink);padding:18px 20px;border-radius:10px;overflow-x:auto;font-family:var(--mono);font-size:12.5px;line-height:1.7;margin:14px 0;border:1px solid #1d2530}
+pre code{background:none;border:none;padding:0;color:inherit;font-size:12.5px;white-space:pre}
+pre .c{color:#6b7a8d}pre .k{color:#7fb6ff}pre .s{color:#9ad7a0}
+.tw{overflow-x:auto;margin:16px 0;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+table{width:100%;border-collapse:collapse;font-size:13.5px;min-width:620px}
+th{background:#f2f5f9;text-align:left;padding:11px 14px;font-weight:700;color:var(--ink-2);border-bottom:1px solid var(--line);white-space:nowrap;font-size:12.5px}
+td{padding:11px 14px;border-bottom:1px solid var(--line-2);vertical-align:top;line-height:1.65}
+tr:last-child td{border-bottom:none}
+tbody tr:hover{background:#fafbfd}
+.mono td:first-child{font-family:var(--mono);font-size:12.5px}
+.callout{border-radius:10px;padding:15px 18px;margin:16px 0;font-size:14px;border:1px solid #d6e2ff;background:var(--brand-soft);color:#1b3a8f}
+.callout.warn{border-color:#f0d9ac;background:var(--warn-soft);color:#7a4a05}
+.callout.ok{border-color:#bfe6d3;background:var(--accent-soft);color:#0a6b4b}
+.callout .t{font-weight:700;display:block;margin-bottom:4px}
+.tag{display:inline-block;font-size:11.5px;padding:1.5px 8px;border-radius:999px;border:1px solid var(--line);background:#f7f9fb;color:var(--ink-3);font-weight:600;margin:0 4px 4px 0}
+.tag.b{background:var(--brand-soft);border-color:#d6e2ff;color:#1b3a8f}
+.tag.g{background:var(--accent-soft);border-color:#bfe6d3;color:#0a6b4b}
+.tag.o{background:var(--warn-soft);border-color:#f0d9ac;color:#7a4a05}
+.tag.r{background:var(--danger-soft);border-color:#f5c6c0;color:#8c2a20}
+.arch{display:flex;flex-direction:column;gap:9px;margin:20px 0 8px}
+.layer{border:1px solid var(--line);border-radius:11px;background:var(--panel);display:grid;grid-template-columns:112px 1fr;overflow:hidden}
+.layer .lb{background:#f4f7fb;border-right:1px solid var(--line);padding:14px 12px;font-size:12.5px;font-weight:700;color:var(--ink-2);display:flex;flex-direction:column;justify-content:center;gap:2px;text-align:center}
+.layer .lb span{font-size:10.5px;font-weight:500;color:var(--ink-3);letter-spacing:.06em}
+.layer .chips{display:flex;flex-wrap:wrap;gap:7px;padding:13px 15px;align-items:center}
+.chip{font-size:12.5px;padding:5px 11px;border-radius:7px;background:#f7f9fc;border:1px solid var(--line);color:var(--ink-2);font-weight:500}
+.chip.java{background:#fdf1ec;border-color:#f6d5c6;color:#8a3a17}
+.chip.py{background:#eaf3ff;border-color:#cbe0ff;color:#1a4d94}
+.chip.js{background:#eefaf4;border-color:#c8ecd9;color:#0a6b4b}
+.chip.db{background:#f3f0fd;border-color:#ddd5f7;color:#4b3596}
+.chip.infra{background:#f4f5f7;border-color:#e0e3e9;color:#4b5563}
+.chip.hl{background:#fff8e6;border-color:#f2dfa8;color:#7a5a00;font-weight:600}
+.flow{list-style:none;padding:0;margin:16px 0;counter-reset:step}
+.flow li{position:relative;padding:11px 0 11px 44px;border-left:2px solid var(--line-2);margin:0 0 0 14px;font-size:14px}
+.flow li:before{counter-increment:step;content:counter(step);position:absolute;left:-14px;top:11px;width:26px;height:26px;border-radius:50%;background:var(--panel);border:1px solid var(--line);display:grid;place-items:center;font-family:var(--mono);font-size:11.5px;font-weight:700;color:var(--brand)}
+.flow li:last-child{border-left-color:transparent}
+.flow b{color:var(--ink)}
+.grid2{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin:16px 0}
+.card{border:1px solid var(--line);border-radius:11px;background:var(--panel);padding:15px 17px}
+.card h5{margin:0 0 6px;font-size:14px;font-weight:700}
+.card p{margin:0;font-size:13px;color:var(--ink-2);line-height:1.65}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:14px 15px}
+.kpi .v{font-size:21px;font-weight:800;letter-spacing:-.5px;color:var(--brand);font-family:var(--mono)}
+.kpi .l{font-size:12px;color:var(--ink-3);margin-top:2px}
+.docinfo{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--line);border-radius:11px;overflow:hidden;background:var(--panel);margin:18px 0 0;font-size:13px}
+.di{padding:12px 15px;border-right:1px solid var(--line-2);border-bottom:1px solid var(--line-2)}
+.di .k{font-size:11px;color:var(--ink-3);letter-spacing:.06em;text-transform:uppercase}
+.di .v{font-weight:600;margin-top:2px}
+footer{border-top:1px solid var(--line);margin-top:70px;padding-top:22px;font-size:12.5px;color:var(--ink-3)}
+.menubtn{display:none}
+@media(max-width:1100px){
+  .layout{grid-template-columns:1fr}
+  .side{display:none;position:fixed;top:58px;left:0;width:270px;background:#fff;z-index:55;height:calc(100vh - 58px);box-shadow:0 8px 30px rgba(0,0,0,.12)}
+  .side.open{display:block}
+  .menubtn{display:grid;place-items:center;width:34px;height:34px;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:pointer;font-size:16px}
+  main{padding:28px 20px 100px;max-width:100%}
+  h1{font-size:25px}
+  .kpis,.docinfo{grid-template-columns:repeat(2,1fr)}
+  .grid2{grid-template-columns:1fr}
+  .layer{grid-template-columns:1fr}
+  .layer .lb{border-right:none;border-bottom:1px solid var(--line);text-align:left;flex-direction:row;justify-content:flex-start;gap:8px;padding:8px 13px}
+}
+</style>
+</head>
+<body>
+<div class="topbar">
+  <button class="menubtn" id="menubtn">☰</button>
+  <div class="brand"><div class="logo">K</div>KnowledgeHub</div>
+  <span class="ver">v2.0 方案稿</span>
+  <div class="spacer"></div>
+  <div class="meta">知识库中台 · 需求与技术方案（三端拆分 · 企业级目标栈）</div>
+</div>
+<div id="progress"></div>
+
+<div class="layout">
+  <aside class="side" id="side">
+    <h4>目录</h4>
+    <nav id="toc">
+      <a href="#s1"><span class="n">01</span>版本说明与相对 v1.0 的改进</a>
+      <a href="#s2"><span class="n">02</span>设计初衷与验收红线</a>
+      <a href="#s3"><span class="n">03</span>总体架构：三端拆分</a>
+      <a href="#s4"><span class="n">04</span>前端架构：多项目与通用性</a>
+      <a href="#s5"><span class="n">05</span>Platform 平台职能规格</a>
+      <a href="#s6"><span class="n">06</span>通用应用前端职能规格</a>
+      <a href="#s7"><span class="n">07</span>三份核心契约与接口协议</a>
+      <a href="#s8"><span class="n">08</span>数据设计与版本一致性</a>
+      <a href="#s9"><span class="n">09</span>实施路线与里程碑</a>
+      <a href="#s10"><span class="n">10</span>技术选型与工程栈</a>
+      <a href="#s11"><span class="n">11</span>评测 Gate 与实验台账</a>
+      <a href="#s12"><span class="n">12</span>端到端验收清单</a>
+      <a href="#s13"><span class="n">13</span>风险与对策</a>
+      <a href="#s14"><span class="n">14</span>v1 范围与不做项</a>
+      <a href="#s15"><span class="n">15</span>附录：映射与术语</a>
+    </nav>
+  </aside>
+
+  <main>
+    <h1>KnowledgeHub 知识库中台<br>项目需求与技术方案 v2.0</h1>
+    <p class="subtitle">先搭基座、再长应用 —— 运营在 Platform 零代码建库与衍生应用，用户打开即用，新增领域不改基座与前端本体</p>
+
+    <div class="docinfo">
+      <div class="di"><div class="k">文档版本</div><div class="v">v2.0 / 方案稿</div></div>
+      <div class="di"><div class="k">日期</div><div class="v">2026-12-29</div></div>
+      <div class="di"><div class="k">架构形态</div><div class="v">三端拆分 · 企业级目标栈</div></div>
+      <div class="di"><div class="k">交付范围</div><div class="v">需求 / 前端通用性 / 契约 / 落地规格 / 验收</div></div>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi"><div class="v">0 行</div><div class="l">新增领域的前端与基座核心改动</div></div>
+      <div class="kpi"><div class="v">1 套</div><div class="l">通用应用前端外壳服务全部应用</div></div>
+      <div class="kpi"><div class="v">4+插件</div><div class="l">结构化展示块与扩展点</div></div>
+      <div class="kpi"><div class="v">P0 全量</div><div class="l">Platform v1 运营闭环</div></div>
+    </div>
+
+    <div class="callout">
+      <span class="t">与 v1.0 的关系</span>
+      <strong>v1.0《知识库中台项目需求与技术方案》原文件完整保留</strong>，作为架构与选型基线（微服务 + SaaS 多租户 · 企业级目标栈）。本 v2.0 不推翻 v1.0、也不做任何降级实现，而是在其三级抽象与目标栈之上，补齐<strong>前端通用性、Platform 职能规格、三端契约与端到端验收</strong>，形成一份可直接按企业级目标栈施工的完整方案。
+    </div>
+
+    <h2 id="s1"><span class="idx">01</span>版本说明与相对 v1.0 的改进</h2>
+
+    <h3>1.1 v2.0 解决的问题</h3>
+    <p>v1.0 是一份专业的企业级目标架构蓝图：三级抽象、选型原则、原子索引切换、可度量指标与实验台账都成立。但仍有一处决定平台能否商用的关键空白：<strong>应用前端如何通用</strong>未展开，Platform 平台职能与三端契约也未独立定稿。v2.0 在企业级目标栈之上把这几处定到可开发、可测试的颗粒度，不引入任何简化实现或玩具替身。</p>
+
+    <h3>1.2 八项改进对照</h3>
+    <div class="tw"><table>
+      <thead><tr><th>#</th><th>v1.0 现状与章节</th><th>v2.0 改进</th><th>落点</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>3.5 仅一句「自动生成 Web 问答页」；16.1 把三个前端并列，未说明如何通用</td><td>明确「通用应用前端运行时 + App Profile 配置驱动 + Evidence Block + 展示块注册表」，一套外壳服务全部领域应用</td><td>第 04、06、07 章</td></tr>
+        <tr><td>2</td><td>Platform 职能分散在 2.1 角色 / 2.2 场景 / 3.x</td><td>独立成章，给出 10 个模块、P0/P1 归属与「终端用户不进 Platform」硬边界</td><td>第 05 章</td></tr>
+        <tr><td>3</td><td>13「接入第 3、4 个库改动 &lt; 20 行」，仅数代码行</td><td>上升为架构约束「领域差异 = 运营数据资产；共性能力才进基座」，并给出端到端可执行验收</td><td>第 02、12 章</td></tr>
+        <tr><td>4</td><td>13 迭代路线未强调前端契约的前置顺序；05 选型分散在各章</td><td>明确前端三份契约须在首个迭代一次定稿，并集中给出三端对应的企业级技术栈与实施里程碑</td><td>第 09、10 章</td></tr>
+        <tr><td>5</td><td>8.2 <code>reference</code> 仅文本引用字段</td><td>扩展为 Evidence Block 契约（<code>citation/kv/table/relation</code>）+ 未注册类型降级规则</td><td>第 07 章</td></tr>
+        <tr><td>6</td><td>1.3「不做通用 Agent 编排平台」与「Agent 端」措辞冲突；4.2 推理职责未划清</td><td>术语表定义「Agent 端 = RAG 智能推理服务」，一次划清检索融合/引用/拒答归属，工具调用留扩展位</td><td>第 03、15 章</td></tr>
+        <tr><td>7</td><td>6.3 只有 KB 索引版本切换</td><td>补 App release 版本绑定契约（KB 策略 + Profile + 索引版本），支持整个应用回滚</td><td>第 07、08 章</td></tr>
+        <tr><td>8</td><td>13 把「换库不改前端代码」排在 P4</td><td>前端三份契约前置到 P0/P1 定义，避免先写死再重构前端返工</td><td>第 09 章</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>1.3 完整保留的部分</h3>
+    <p>v1.0 的三级抽象（1.2）、「每个组件必须回答替我省掉了什么」的选型原则（05）、双写+原子切换（6.3）、全部可度量指标（12）、SSE 事件顺序与 <code>traceId</code>（8.2）、风险表（14，尤其「平台摊子铺太大」「抽象过早」）、实验台账（16.3）均<strong>原样继承</strong>，本稿在其上做增量与具体化。</p>
+
+    <h2 id="s2"><span class="idx">02</span>设计初衷与验收红线</h2>
+
+    <h3>2.1 先基座、后应用</h3>
+    <p>先搭建可复用基座，再在基座上开发第一个真实应用；基座有、应用也有，后续新增应用或完善基座都更方便。第一个真实应用选定<strong>化工工艺问答</strong>，语料来自 <code>化工rag/chem-rag-demo/data/store.json</code>（位号、联锁、表系列、版本回溯、traces 齐全）；模型网关统一走 <code>ai-gateway</code>，按 v1.0 选型接入多家生成模型（豆包 / DeepSeek / 开源 vLLM），按任务路由档位并做评测兜底。</p>
+
+    <h3>2.2 四条验收红线</h3>
+    <div class="grid2">
+      <div class="card"><h5>红线 1 · 运营零代码</h5><p>运营在 Platform 完成「建库 → 上传 → 评测 Gate → 一键衍生应用」全流程，不写代码、不敲命令行、不直连数据库。</p></div>
+      <div class="card"><h5>红线 2 · 用户打开即用</h5><p>运营衍生应用后，用户打开对应链接即可提问、看引用与反馈，<code>web-app-runtime</code> 代码零改动。</p></div>
+      <div class="card"><h5>红线 3 · 新领域零基座改动</h5><p>新增中医应用靠「领域模板 + 语料 + 黄金集 + App Profile」完成，<code>services/</code> 与 <code>ai/</code> 核心代码哈希不变。</p></div>
+      <div class="card"><h5>红线 4 · 可溯源与敢拒答</h5><p>答案可溯源到 <code>[n]</code> 原文锚点；证据不足必须拒答；每次问答有 <code>traceId</code> 且可在观测台下钻。</p></div>
+    </div>
+
+    <h3>2.3 架构约束（判断代码该放哪的唯一标准）</h3>
+    <div class="callout ok">
+      <span class="t">领域差异走运营资产，共性能力才进基座</span>
+      模板、语料、黄金集、App Profile、展示块开关属于<strong>运营数据资产</strong>，由 Platform 在 UI 维护；只有当出现「所有领域都可能需要的新能力」时才升级基座。判断标准：<em>这段逻辑是「某个领域的知识」还是「所有领域都可能要的能力」？</em>前者永远属于应用侧，后者才进基座。
+    </div>
+
+    <h2 id="s3"><span class="idx">03</span>总体架构：三端拆分</h2>
+
+    <h3>3.1 三端职责与边界</h3>
+    <div class="arch">
+      <div class="layer"><div class="lb">前端<span>CLIENT</span></div><div class="chips"><span class="chip js">React 18 + TS + Vite</span><span class="chip js">web-platform · 运营控制台</span><span class="chip js">web-app-runtime · 通用应用外壳</span><span class="chip js">web-widgets · 展示块插件</span></div></div>
+      <div class="layer"><div class="lb">后端<span>SERVER</span></div><div class="chips"><span class="chip java">Java 21 · Spring Boot 3.x / Spring Cloud</span><span class="chip java">Spring Cloud Gateway</span><span class="chip java">领域模板与策略热更新</span><span class="chip java">ingestion 与原子索引切换</span><span class="chip java">评测 Gate / 权限 / 审计</span><span class="chip java">REST + SSE 网关</span></div></div>
+      <div class="layer"><div class="lb">Agent 端<span>AGENT</span></div><div class="chips"><span class="chip py">Python 3.11 · FastAPI</span><span class="chip py">ai-gateway 模型网关</span><span class="chip py">ai-nlp（embed / rerank / rewrite）</span><span class="chip py">混合检索融合 RRF</span><span class="chip py">引用锚点与拒答判定</span></div></div>
+      <div class="layer"><div class="lb">数据<span>DATA</span></div><div class="chips"><span class="chip db">MySQL 8（元数据 + ngram 全文）</span><span class="chip db">Milvus（稠密 + 稀疏向量）</span><span class="chip db">Redis（缓存 / 会话 / 限流）</span><span class="chip db">MinIO / OSS（原文与产物）</span><span class="chip db">RabbitMQ（任务队列）</span></div></div>
+    </div>
+
+    <div class="tw"><table>
+      <thead><tr><th>端</th><th>负责</th><th>明确不负责</th></tr></thead>
+      <tbody>
+        <tr><td><strong>前端</strong></td><td>运营人员交互（Platform）；终端用户问答与引用展示（通用应用运行时）；按 <code>type</code> 渲染展示块</td><td>不直连数据库、不写检索/模型/领域逻辑、不存业务状态</td></tr>
+        <tr><td><strong>后端</strong></td><td>持久化、领域模板与策略、发布状态机、解析切分与索引切换、评测 Gate、权限/租户、审计、对外 REST+SSE、推理请求编排</td><td>不直接调用大模型、不做检索融合与答案生成</td></tr>
+        <tr><td><strong>Agent 端</strong></td><td>查询理解、路由、混合检索融合、上下文组装、模型网关、引用锚点、拒答判定、Evidence Block 与 trace 片段</td><td>不碰前端、不直接改 KB/文档/用户/权限数据、不感知具体领域</td></tr>
+      </tbody>
+    </table></div>
+    <p>一句话：<strong>前端管「点什么」，后端管「有什么、准不准、谁能看」，Agent 端管「怎么想、怎么答」</strong>。三端通过版本化契约独立演进：前端可换 React、后端可拆微服务、Agent 端可换模型运行时，彼此只受契约约束。</p>
+
+    <h3>3.2 与 v1.0 分层架构的映射</h3>
+    <p>v1.0 的 4.1 是五层技术分层（CLIENT / GATEWAY / SPRING BOOT / PYTHON / DATA+INFRA）。v2.0 从<strong>工程组织与交付</strong>视角收敛为三端：v1.0 的 CLIENT → 前端；业务微服务 + console-bff → 后端；AI 能力服务（ai-gateway / ai-nlp / ai-parse）与 chat 推理编排 → Agent 端。这既对齐蓝图，又避免 10 个微服务的爆炸式拆分。</p>
+
+    <h3>3.3 Agent 端的范围澄清</h3>
+    <div class="callout warn">
+      <span class="t">术语对齐 v1.0 的 1.3 非目标</span>
+      v1.0 明确「不做通用 Agent 编排平台」。因此本稿 <strong>Agent 端 = 面向 RAG 的智能推理服务</strong>（检索融合 + 生成 + 引用 + 拒答），而非通用多 Agent 编排。工具调用、多 Agent 协作留作 Agent 端内部的能力插件扩展位，契约预留 <code>tools / capabilities</code> 字段，不改变前后端。
+    </div>
+
+    <h2 id="s4"><span class="idx">04</span>前端架构：多项目与通用性</h2>
+
+    <h3>4.1 前端是多项目</h3>
+    <div class="tw"><table>
+      <thead><tr><th>前端项目</th><th>使用者</th><th>定位</th><th>数量</th></tr></thead>
+      <tbody>
+        <tr><td><code>web-platform</code></td><td>运营人员（知识库管理员、知识编辑者、应用开发者、平台运营）</td><td>管理和生产知识库与应用的控制台</td><td>1 个</td></tr>
+        <tr><td><code>web-app-runtime</code></td><td>终端用户（化工工艺人员、中医人员……）</td><td>所有衍生应用共用的一个前端外壳，按 <code>appSlug</code> 拉取配置渲染</td><td>1 套代码，N 个应用实例</td></tr>
+        <tr><td><code>web-widgets</code></td><td>终端用户</td><td>特殊结构化证据的展示组件，按 <code>type</code> 注册、全平台复用</td><td>按需增加</td></tr>
+      </tbody>
+    </table></div>
+    <p>第三方客户自研前端通过 Platform 签发的开放 API / 嵌入组件接入，不属于本项目代码。</p>
+
+    <h3>4.2 应用前端如何做到通用（核心机制）</h3>
+    <p>把「化工前端」和「中医前端」的差异拆开逐项消灭写代码的理由：</p>
+    <div class="tw"><table>
+      <thead><tr><th>用户感知的差异</th><th>通用化方式（不改前端代码）</th></tr></thead>
+      <tbody>
+        <tr><td>名称、Logo、主题色、欢迎语、推荐问题、免责声明</td><td><strong>App Profile 配置</strong>：运营在 Platform 填表，后端 <code>GET /api/v1/apps/{appSlug}/profile</code> 下发</td></tr>
+        <tr><td>能问什么、答得准不准、引用格式、拒答阈值</td><td><strong>后端 KB 策略 + 数据</strong>：与前端无关，用户只管提问</td></tr>
+        <tr><td>化工看位号卡片/表格版本链，中医看方剂/药材关系</td><td><strong>Evidence Block 协议</strong>：Agent 端在 SSE <code>reference</code> 事件返回带 <code>type</code> 的结构化 payload，前端组件注册表按 <code>type</code> 分发渲染</td></tr>
+      </tbody>
+    </table></div>
+    <p><strong>前端运行时本身不认识「化工」或「中医」，只认识「App Profile」与「Evidence Block 协议」.</strong> 同一套 <code>web-app-runtime</code> 代码：化工人员打开 <code>/a/chem-process</code> 看到工业风主题与位号推荐问题，提问返回 <code>table</code> 展示块 + <code>[1]</code> 锚点；中医人员打开 <code>/a/tcm-classics</code> 看到宣纸色主题与医疗免责声明，提问返回 <code>relation</code> 卡片 + 古籍出处。</p>
+
+    <h3>4.3 「运营建库 → 用户即用」链路</h3>
+    <ol class="flow">
+      <li>运营在 Platform 选「中医经典」模板 → 上传语料 → 录黄金集过 Gate → 点「一键生成应用」</li>
+      <li>后端自动生成 <code>appSlug</code>、初始 Profile、API Key、访问链接 <code>/a/{appSlug}</code></li>
+      <li>用户打开链接 → 前端外壳 <code>GET profile</code> → 渲染主题、欢迎语、推荐问题</li>
+      <li>用户提问 → <code>POST /api/v1/apps/{appSlug}/chat/stream</code> → 后端编排 Agent 端 → SSE 回传</li>
+      <li>前端按 Evidence Block <code>type</code> 渲染引用/结构化卡片，反馈携带 <code>traceId</code> 落库</li>
+    </ol>
+    <div class="callout ok"><span class="t">验收口径</span>全程 <code>web-app-runtime</code>、<code>services/</code>、<code>ai/</code> 核心代码零改动，即证明前端通用性与平台抽象同时成立。</div>
+
+    <h3>4.4 什么时候确实要写前端代码（三种边界）</h3>
+    <ul>
+      <li><strong>出现全新展示块类型</strong>（4 类不够用）→ 新增一个 <code>web-widgets</code> 插件组件，<em>写一次，全平台所有应用受益</em>，属平台能力升级，非某领域复制前端；</li>
+      <li><strong>客户深度定制品牌 / 独立域名 / 嵌入自有站点</strong> → Profile 白标配置 + 独立域名绑定 + Web Component（v1 之后启用）；</li>
+      <li><strong>客户完全自有 UI</strong> → 用开放 API + API Key 自研前端，统一复用后端能力。</li>
+    </ul>
+
+    <h3>4.5 用户入口与访问控制</h3>
+    <p>独立 URL <code>/a/{appSlug}</code>（后续可绑独立域名）；后续提供 <code>&lt;script&gt;</code> / iframe 嵌入；应用级访问策略 <code>public | token | member | sso</code> 由 Platform 配置，防止串访。终端用户只进入衍生应用，绝不进入 Platform。</p>
+
+    <h2 id="s5"><span class="idx">05</span>Platform 平台职能规格（v1 · P0 全量）</h2>
+    <p>Platform 是运营人员生产与管理知识库、应用的<strong>唯一控制台</strong>。下表给出 10 个模块的职能与优先级（对应 v1.0 的 2.1 角色 / 2.2 场景 / 3.x 功能需求）。</p>
+    <div class="tw"><table>
+      <thead><tr><th>模块</th><th>运营人员能做什么</th><th>对应 v1.0</th><th>优先级</th></tr></thead>
+      <tbody>
+        <tr><td><strong>1. 工作台总览</strong></td><td>看 KB/App 数、调用量、失败率、Gate 通过率、首字延迟、趋势与待办（待审、缺口、失败任务），一键下钻</td><td>2.1 平台运营</td><td><span class="tag b">P0</span></td></tr>
+        <tr><td><strong>2. 租户与权限</strong></td><td>建租户、配套餐配额、成员与角色 RBAC、资源级 ACL、按 App 签发/吊销 API Key、不可篡改审计日志</td><td>3.1</td><td><span class="tag b">P0</span></td></tr>
+        <tr><td><strong>3. 知识库管理</strong></td><td>建库向导（选领域模板）、策略热更新（切分/通道/权重/top_k/重排/拒答三档/Prompt semver）、版本与时效、发布状态机 <code>DRAFT→REVIEWING→PUBLISHED→DEPRECATED→ARCHIVED</code>、库级快照回滚</td><td>3.2</td><td><span class="tag b">P0</span></td></tr>
+        <tr><td><strong>4. 文档接入</strong></td><td>拖拽/批量上传 <code>md/html/json/txt/csv</code>（<code>pdf/docx/xlsx</code> 解析插件位）、版本标签/生效日期/来源标记、解析预览与切分边界调整、入库任务状态机与失败重试、checksum 增量同步</td><td>3.3</td><td><span class="tag b">P0</span></td></tr>
+        <tr><td><strong>5. 评测与质量 Gate</strong></td><td>维护黄金集（问题/期望引用/期望拒答）、一键跑评测、看 Recall@k/引用正确率/拒答准确率/有据率、新旧版本对比、<strong>不达标禁止发布</strong></td><td>3.6 / 11</td><td><span class="tag b">P0</span></td></tr>
+        <tr><td><strong>6. 应用管理与一键衍生</strong></td><td>从 KB 一键衍生 App、绑定 1~N 个 KB、编辑 Profile（主题/Logo/欢迎语/推荐问题/免责声明/展示块开关/访问策略）、发布/灰度/回滚、生成用户访问链接与 API Key</td><td>3.5</td><td><span class="tag b">P0</span></td></tr>
+        <tr><td><strong>7. 观测与问答沉淀</strong></td><td>按租户/KB/App 三维下钻、按 <code>traceId</code> 查全链路、覆盖率曲线、点赞点踩与纠错处理、高赞答转 FAQ、无答案问题转缺口任务</td><td>3.6 / 11</td><td><span class="tag b">P0</span></td></tr>
+        <tr><td><strong>8. 领域模板库</strong></td><td>运营新增/编辑领域模板（默认切分、检索权重、Prompt 人设、拒答阈值、Profile 预设、展示块组合）——「加中医零代码」的运营抓手；模板即 JSON 策略包</td><td>3.2 建库向导</td><td><span class="tag b">P0</span></td></tr>
+        <tr><td><strong>9. 展示块与插件管理</strong></td><td>查看/启用已注册展示块类型，配置在不同 App 的开关</td><td>3.5</td><td><span class="tag o">P1</span></td></tr>
+        <tr><td><strong>10. 计量与配额</strong></td><td>按 token/请求/存储计量扣减、超限降级、预算告警</td><td>3.7</td><td><span class="tag o">P1</span></td></tr>
+      </tbody>
+    </table></div>
+    <p><strong>Platform 明确不做</strong>：不写业务前端代码、不直接改索引/数据库、不承载终端用户问答、不做模型训练与通用 Agent 编排。</p>
+
+    <h2 id="s6"><span class="idx">06</span>通用应用前端职能规格</h2>
+    <div class="tw"><table>
+      <thead><tr><th>模块</th><th>终端用户能做什么</th><th>通用性来源</th></tr></thead>
+      <tbody>
+        <tr><td>6.1 会话与流式问答</td><td>多轮上下文、SSE 流式 <code>meta→reference→delta→done</code>、停止生成、断线按 Last-Event-ID 重连、会话历史与分享</td><td>协议固定，与领域无关</td></tr>
+        <tr><td>6.2 引用与溯源</td><td>正文 <code>[n]</code> 角标同步渲染、右侧引用面板、点角标高亮原文片段、标题/章节/版本/生效日期、免责声明常驻</td><td>Evidence Block 契约</td></tr>
+        <tr><td>6.3 结构化展示</td><td>按 <code>widgets</code> 与 <code>type</code> 渲染 <code>citation/kv/table/relation</code>；<code>table</code> 支持当前/历史版本切换与「非文档原文」计算列标识</td><td>展示块注册表</td></tr>
+        <tr><td>6.4 拒答与引导</td><td><code>hard</code> 直说未找到、<code>soft</code> 给相近候选并声明不确定、<code>pass</code> 正常作答，附换问法建议</td><td>Agent 策略返回，前端只渲染</td></tr>
+        <tr><td>6.5 反馈</td><td>点赞/点踩/纠正答案，自动携带 <code>traceId</code> 与 <code>messageId</code> 落库</td><td>契约固定</td></tr>
+        <tr><td>6.6 品牌与引导</td><td>按 Profile 渲染主题色/Logo/标题/欢迎语/推荐问题/空状态引导/语言</td><td>App Profile 下发</td></tr>
+        <tr><td>6.7 访问控制</td><td>按 Profile <code>access.mode</code> 走公开/口令/成员/SSO</td><td>Platform 配置</td></tr>
+      </tbody>
+    </table></div>
+    <p><strong>插件点规格（<code>web-widgets</code>）</strong>：每个展示块插件实现 <code>render(block, ctx) → DOM</code> 并声明 <code>type</code> 与所需字段；注册表按 <code>type</code> 分发，未注册 <code>type</code> 统一降级为 <code>citation</code> 文本卡片，保证前端永不崩。</p>
+
+    <h2 id="s7"><span class="idx">07</span>三份核心契约与接口协议</h2>
+    <p>前端通用性成立，依赖后端与 Agent 端提供以下三份版本化契约（承接 v1.0 的 8.1 / 8.2 / 8.3：对外 RESTful + SSE，服务间 gRPC / protobuf，契约文件前后端共源）。</p>
+
+    <h3>7.1 App Profile 契约（后端下发 → 前端渲染）</h3>
+<pre><code>{
+  "appId": "app_chem", "appSlug": "chem-process", "name": "化工工艺问答助手",
+  "status": "PUBLISHED", "profileVersion": 3,
+  "kbIds": ["kb_chem_v2"],
+  "brand": {
+    "primaryColor": "#1E5AA8", "logoUrl": "/assets/chem-logo.svg",
+    "title": "化工工艺资料查询", "welcome": "请输入位号或工艺问题",
+    "suggestedQuestions": ["P-101A 的设计压力是多少？", "FV-101 附近有哪些联锁？"],
+    "disclaimer": "资料仅供学习，不得用于实际生产操作"
+  },
+  "interaction": { "multiTurn": true, "stream": true, "citationStyle": "[n]",
+                   "emptyHint": "...", "language": "zh-CN" },
+  "widgets": ["citation", "kv", "table", "relation"],
+  "access": { "mode": "public" }
+}</code></pre>
+
+    <h3>7.2 Evidence Block 契约（扩展 v1.0 的 8.2 <code>reference</code>）</h3>
+    <div class="tw"><table>
+      <thead><tr><th><code>type</code></th><th>用途</th><th>关键字段</th><th>渲染规则</th></tr></thead>
+      <tbody>
+        <tr><td><code>citation</code></td><td>原文片段锚点</td><td><code>idx, docId, title, headingPath[], versionTag, charStart, charEnd, text, score</code></td><td>正文 <code>[n]</code> 角标 + 右侧卡片，点击高亮原文</td></tr>
+        <tr><td><code>kv</code></td><td>键值/参数</td><td><code>label, pairs[{key,value,unit}], sourceIdx</code></td><td>参数表格，标注来源角标</td></tr>
+        <tr><td><code>table</code></td><td>结构化表与版本链</td><td><code>seriesName, periodKey, columns[], rows[], versionSeq, validFrom, asOf, sourceIdx</code></td><td>可切当前/历史版本的表，标注「非文档原文」计算列</td></tr>
+        <tr><td><code>relation</code></td><td>实体关系</td><td><code>center{type,name}, nodes[], edges[], sourceIdx[]</code></td><td>关系卡片/小型图谱，节点可点开引用</td></tr>
+      </tbody>
+    </table></div>
+    <p>未注册的 <code>type</code> 降级为 <code>citation</code> 文本卡片；新增类型只需登记一个 <code>web-widgets</code> 插件，不改运行时。</p>
+
+    <h3>7.3 后端 ↔ Agent 端调用契约</h3>
+<pre><code>POST /agent/v1/answer   # 带 trace_id；SSE：meta → reference → delta → done
+
+// server → agent
+{ "trace_id": "t_9f3a", "app_id": "app_chem",
+  "kb_ids": ["chem_process_v1"], "question": "P-101A 的设计压力是多少？",
+  "policy": { "channels": ["entity","lexical","vector","table"],
+              "top_k": 6, "refusal": {"mode":"hard","min_score":0.42},
+              "citation_style": "[n]", "system_prompt": "..." },
+  "history": [], "capabilities": {} }   # capabilities 预留工具/多 Agent 扩展位
+
+// agent → server
+{ "answer": "...", "blocks": [ /* Evidence Block 数组 */ ],
+  "refusal": null, "usage": {"prompt_tokens":1820,"completion_tokens":186},
+  "trace_events": [...] }</code></pre>
+    <p>后端拿回结果后负责落 <code>trace</code>、审计、评测沉淀与配额计量；Agent 端不感知领域，只认 <code>policy</code> 与 <code>chunk</code>。</p>
+
+    <h3>7.4 应用发布与版本绑定契约（补 v1.0 6.3 之缺）</h3>
+<pre><code>{
+  "appId": "app_chem", "releaseVersion": 7,
+  "bindings": [{ "kbId": "kb_chem_v2", "policyVersion": 4,
+                 "profileVersion": 3, "indexVersion": "v2_20261229" }],
+  "publishedAt": "...", "publishedBy": "op_01",
+  "status": "PUBLISHED", "rollbackTo": 6
+}</code></pre>
+    <p>使「上周那版答得更好」可整体回滚（KB 策略 + Profile + 索引版本），而不仅回滚知识库。</p>
+
+    <h3>7.5 接口规约继承</h3>
+    <p>沿用 v1.0 的 8.1：路径 <code>/api/v1/{资源复数}</code>、游标分页、写操作 <code>Idempotency-Key</code>、错误体含 <code>traceId</code>、<code>X-Tenant-Id</code> 由网关注入防越权；8.2 的 SSE 心跳、Last-Event-ID 重连、超时与 <code>event: error</code> 收束。</p>
+
+    <h2 id="s8"><span class="idx">08</span>数据设计与版本一致性</h2>
+    <p>继承 v1.0 第 06 章核心表设计，并补 App 维度版本：</p>
+    <ul>
+      <li><strong>KB 索引版本</strong>（v1.0 6.3）：双写新版本 + 原子切换指针，<code>kb.active_index_version</code> 为唯一真相，旧版本保留 N 天供回滚。</li>
+      <li><strong>App 发布版本</strong>（v2.0 新增）：<code>app.releaseVersion</code> 绑定 KB × 策略 × Profile × 索引版本，支持灰度与整体回滚。</li>
+      <li><strong>运营资产表</strong>（v2.0 新增）：<code>kb_template</code>（领域模板策略包）、<code>app_profile</code>（Profile 版本）、<code>golden_set</code>（评测样本）——这些是「加中医零代码」的数据载体。</li>
+      <li><strong>可观测与审计</strong>：<code>trace</code>（按 <code>traceId</code> 串起全链路）、<code>audit</code>（不可删改）、<code>feedback</code>（携带 <code>traceId</code>）。</li>
+    </ul>
+
+    <h2 id="s9"><span class="idx">09</span>实施路线与里程碑</h2>
+    <p>v2.0 直接按<strong>企业级目标栈</strong>建设，不做任何降级实现或玩具替身：MySQL 8 + Milvus + RabbitMQ + Redis + MinIO + Spring Cloud + React + Python FastAPI 从第一步就按真实生产架构落地。实施顺序继承 v1.0 第 13 章，并把前端三份契约前置到首个迭代。</p>
+    <div class="tw"><table>
+      <thead><tr><th>阶段</th><th>交付（均为目标栈真实组件）</th><th>验收标准</th></tr></thead>
+      <tbody>
+        <tr><td><strong>P0 · 垂直切片</strong></td><td>三端契约（App Profile / Evidence Block / Release）+ 三端工程骨架（Spring Cloud 服务、Python FastAPI AI 服务、React 控制台与应用外壳）；单库端到端：解析 → 切分 → Milvus → 混合检索 → SSE 问答 → 引用</td><td>一个库能问答、引用可点开原文；前端契约一次定稿</td></tr>
+        <tr><td><strong>P1 · 多库抽象</strong></td><td>插件注册表 + 策略配置化，接入第二个库（不同切分与字段）</td><td>零代码接入新库</td></tr>
+        <tr><td><strong>P2 · 控制面</strong></td><td>Platform 建库向导、上传、任务状态机、MQ 流水线、解析预览</td><td>网页上完成建库到可问</td></tr>
+        <tr><td><strong>P3 · 多租户与网关</strong></td><td>IAM、租户隔离、限流、API Key、开放 API</td><td>两个租户数据完全不可见</td></tr>
+        <tr><td><strong>P4 · 应用实例化</strong></td><td>通用应用前端运行时 + 展示块注册表，Web 页自动生成、嵌入组件、机器人</td><td>换库不改前端代码</td></tr>
+        <tr><td><strong>P5 · 质量闭环</strong></td><td>评测平台、Gate、观测看板、沉淀闭环</td><td>不达标库无法发布；覆盖率曲线可见</td></tr>
+        <tr><td><strong>P6 · 调优与微调</strong></td><td>Prompt 版本与 A/B、参数扫描台账、意图小模型 LoRA</td><td>关键指标有可对比的提升记录</td></tr>
+      </tbody>
+    </table></div>
+    <div class="callout warn">
+      <span class="t">前端契约前置（修正 v1.0 13 的迭代顺序）</span>
+      App Profile / Evidence Block / 应用发布绑定三份契约必须在 <strong>P0 阶段一次定稿</strong>，不能等到「P4 应用实例化」才补——否则前面写了硬编码问答页，到 P4 再追求「换库不改前端代码」必然返工。<em>前端契约是平台骨架，必须先定；领域逻辑才允许先写死、待出现第二个真实案例再抽象（对齐 v1.0 风险表「抽象过早」）。</em>
+    </div>
+
+    <h2 id="s10"><span class="idx">10</span>技术选型与工程栈</h2>
+    <p>v2.0 完全继承 v1.0 第 05 章的企业级选型，按下表对应到三端；所有组件均为生产级选型，遵循「每个组件都必须回答它替我省掉了什么」的原则。</p>
+    <div class="tw"><table>
+      <thead><tr><th>层 / 端</th><th>技术选型</th><th>职责</th></tr></thead>
+      <tbody>
+        <tr><td>前端</td><td>React 18 + TypeScript + Vite；TanStack Query + Zustand；Ant Design 5 + Tailwind</td><td>Platform 运营控制台 + 通用应用运行时 + 展示块插件，与后端契约共源</td></tr>
+        <tr><td>网关</td><td>Spring Cloud Gateway</td><td>统一入口、JWT / API Key 鉴权、租户上下文注入、限流熔断、SSE 透传、灰度路由</td></tr>
+        <tr><td>后端业务服务</td><td>Java 21 + Spring Boot 3.x + Spring Cloud；服务间 gRPC（protobuf）</td><td>IAM / KB / ingest / retrieval / chat / app / eval / observe / billing / console-bff</td></tr>
+        <tr><td>Agent 端 AI 服务</td><td>Python 3.11 + FastAPI + uvicorn；<code>ai-gateway</code> / <code>ai-nlp</code> / <code>ai-parse</code></td><td>模型网关、embedding / rerank / 查询改写、版面解析、混合检索融合与回答编排</td></tr>
+        <tr><td>检索与存储</td><td>MySQL 8.0（InnoDB + ngram）+ Milvus 2.4+（稠密 + 稀疏向量）+ Redis 7 + MinIO / OSS</td><td>元数据与事务、向量检索、标量前置过滤、缓存/会话/限流、原文与解析产物归档</td></tr>
+        <tr><td>消息队列</td><td>RabbitMQ（quorum queue）</td><td>入库编排与任务型消息，重试与死信机制</td></tr>
+        <tr><td>模型</td><td>Embedding <code>bge-m3</code>、Rerank <code>bge-reranker-v2-m3</code>；生成模型走 <code>ai-gateway</code>（豆包 / DeepSeek / 开源 vLLM）</td><td>供应商可切换、按任务路由档位，变更过 Gate</td></tr>
+        <tr><td>可观测与部署</td><td>OpenTelemetry + Prometheus + Grafana + Loki；Kubernetes + Helm + ArgoCD；本地用 Docker Compose 起中间件</td><td>统一 trace/metric/log、SaaS 弹性伸缩与灰度交付</td></tr>
+      </tbody>
+    </table></div>
+
+    <h2 id="s11"><span class="idx">11</span>评测 Gate 与实验台账</h2>
+    <p>完整继承 v1.0 第 11、12、16.3 章，并落到可开发、可验收：</p>
+    <ul>
+      <li><strong>Gate 门禁</strong>：引用准确率 ≥ 0.90、拒答正确率 ≥ 0.90、Recall@10 ≥ 0.85（旗舰库）；指标不达标禁止从 <code>REVIEWING</code> 发布到 <code>PUBLISHED</code>，可查看未通过原因。</li>
+      <li><strong>黄金集防污染</strong>：评测样本与语料分离、来源标记（provenance）、版本绑定，评测结果随策略版本留痕，避免「用答案去背题」。</li>
+      <li><strong>实验台账</strong>（v1.0 16.3）：切分实验、检索消融、阈值扫描、模型对比、Prompt 版本，作为 ADR 与工程决策原料。</li>
+      <li><strong>问答沉淀</strong>：高赞答 → 候选 FAQ，无答案问题 → 缺口任务 → 审核入库 → 覆盖率曲线上升。</li>
+    </ul>
+
+    <h2 id="s12"><span class="idx">12</span>端到端验收清单</h2>
+    <div class="tw"><table>
+      <thead><tr><th>#</th><th>验收项</th><th>判定标准</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>运营闭环</td><td>Platform 建 KB → 选模板 → 上传文档 → 预览切分 → 录黄金集过 Gate → 一键衍生应用，全程零代码</td></tr>
+        <tr><td>2</td><td>用户即用</td><td>打开 <code>/a/chem-process</code>，Profile 渲染正确，位号提问返回 <code>[n]</code> 引用与 <code>table</code> 块，版本回溯与拒答正确</td></tr>
+        <tr><td>3</td><td><strong>中医零代码</strong></td><td>Platform 新建模板 + 建库 + 上传样例语料 + 过 Gate + 衍生 <code>/a/tcm-classics</code>，用户提问正常；断言 <code>services/</code>、<code>ai/</code>、<code>web-app-runtime/</code> 核心代码哈希不变</td></tr>
+        <tr><td>4</td><td>契约一致性</td><td>SSE 顺序 <code>meta→reference→delta→done</code>，<code>reference</code> 含合规 Evidence Block，每次问答有 <code>traceId</code> 且可下钻</td></tr>
+        <tr><td>5</td><td>Gate 生效</td><td>制造低质策略使指标不达标，验证发布被拦截</td></tr>
+        <tr><td>6</td><td>回滚生效</td><td>发布新版本后可回滚到历史 <code>releaseVersion</code>，问答结果随版本恢复</td></tr>
+      </tbody>
+    </table></div>
+
+    <h2 id="s13"><span class="idx">13</span>风险与对策</h2>
+    <p>继承 v1.0 第 14 章全部风险，并补两项 v2.0 关注点：</p>
+    <div class="tw"><table>
+      <thead><tr><th>风险</th><th>等级</th><th>对策</th></tr></thead>
+      <tbody>
+        <tr><td><strong>应用前端退化为「每领域一套」</strong></td><td>高</td><td>App Profile + Evidence Block 三份契约前置定稿；以「中医零代码」端到端测试持续锁死前端本体零改动</td></tr>
+        <tr><td><strong>为追求目标态而堆空架子</strong></td><td>高</td><td>P0 先做单库垂直切片并打到「旗舰库 90 分」，再按第 09 章里程碑扩能力；每个组件回答「替我省掉了什么」</td></tr>
+        <tr><td>平台摊子铺太大，核心指标没做深</td><td>高</td><td>先做旗舰库（化工工艺）打到 90 分，再扩领域</td></tr>
+        <tr><td>Milvus 运维与索引重建成本</td><td>中</td><td>先 Standalone 单机、再 Cluster；索引双版本 + 原子切换，chunk 文本在 MySQL 可随时重建</td></tr>
+        <tr><td>多供应商模型答案不一致</td><td>中</td><td>评测集覆盖多模型，按场景锁档位，变更过 Gate</td></tr>
+        <tr><td>SSE 被代理缓冲导致「假流式」</td><td>中</td><td>全链路关缓冲，上线前用 <code>curl -N</code> 验证逐帧到达</td></tr>
+        <tr><td>AI 生成内容污染知识池</td><td>高</td><td>审核状态机 + provenance 降权 + 来源锚定，三道闸</td></tr>
+      </tbody>
+    </table></div>
+
+    <h2 id="s14"><span class="idx">14</span>v1 范围与不做项</h2>
+    <div class="grid2">
+      <div class="card"><h5>v1 包含</h5><p>三端契约；Platform P0 全量（工作台、租户权限、知识库、文档接入、评测 Gate、应用一键衍生、观测沉淀、领域模板库）；通用应用前端 + <code>citation/kv/table/relation</code> 4 类展示块 + 插件点；计量配额 P1；化工工艺首个真实应用 + 中医零代码验收。</p></div>
+      <div class="card"><h5>v1 不做（后续版本）</h5><p>白标 / 独立域名 / 嵌入组件、多租户深度隔离与计费、通用 Agent 编排与工具调用、模型训练与微调、OCR/版面解析深度集成、IM 机器人渠道、多区域容灾——均通过已预留的契约与插件点扩展。</p></div>
+    </div>
+
+    <h2 id="s15"><span class="idx">15</span>附录：映射与术语</h2>
+    <h3>15.1 建议仓库结构</h3>
+<pre><code>knowledge-hub/
+├─ contracts/          # 三端共用的数据契约与事件协议（App Profile / Evidence Block / Release）
+├─ services/           # 后端（Java 21 + Spring Boot 3.x / Spring Cloud）：gateway / iam / kb /
+│                      #   ingest / retrieval / chat / app / eval / observe / billing / console-bff
+├─ ai/                 # Agent 端（Python 3.11 + FastAPI）：ai-gateway / ai-nlp / ai-parse / 检索融合与回答编排
+├─ web-platform/       # 前端（React 18 + TS）：Platform 运营控制台
+├─ web-app-runtime/    # 前端（React 18 + TS）：通用应用前端运行时（+ web-widgets 展示块插件）
+├─ apps/chem_process/  # 第一个真实应用：化工工艺（语料 + 黄金集 + 模板配置）
+├─ deploy/             # Docker Compose（本地起中间件）+ Helm / K8s（生产）
+└─ tests/              # 契约测试 + 端到端验收（含「中医零代码」）</code></pre>
+
+    <h3>15.2 术语表（对齐 v1.0 1.4）</h3>
+    <div class="tw"><table>
+      <thead><tr><th>术语</th><th>v2.0 定义</th></tr></thead>
+      <tbody>
+        <tr><td><strong>KnowledgeHub</strong></td><td>知识库中台，核心命题仍是「新建领域库到可用成本趋近于零且不改代码」</td></tr>
+        <tr><td><strong>KB / App / Platform</strong></td><td>沿用 v1.0 三级抽象：KB=数据集+策略+版本；App=绑定 1~N 个 KB 的用户入口；Platform=管理 KB 与 App 的运营平台</td></tr>
+        <tr><td><strong>Platform 平台</strong></td><td>运营人员对 KB 与 App 全生命周期进行生产的控制台，零代码触发，终端用户不进入</td></tr>
+        <tr><td><strong>通用应用前端运行时</strong></td><td>一套前端外壳，按 <code>appSlug</code> 拉取 App Profile 并按 Evidence Block <code>type</code> 渲染，服务所有衍生应用</td></tr>
+        <tr><td><strong>Agent 端</strong></td><td>面向 RAG 的智能推理服务（检索融合+生成+引用+拒答），独立于后端进程；<strong>不等于</strong>通用 Agent 编排平台</td></tr>
+        <tr><td><strong>Evidence Block</strong></td><td>SSE <code>reference</code> 事件中的结构化展示块协议，驱动通用前端按 <code>type</code> 渲染</td></tr>
+        <tr><td><strong>领域模板</strong></td><td>由运营维护的 JSON 策略包，决定新 KB 的默认切分、检索权重、Prompt、拒答与 Profile 预设，是「加领域零代码」的抓手</td></tr>
+      </tbody>
+    </table></div>
+
+    <footer>
+      KnowledgeHub 知识库中台 · 项目需求与技术方案 v2.0 · 2026-12-29 · 保留 v1.0 方案稿作为终态目标架构蓝图。本方案为技术设计稿，接口与表结构为示意，实施时以 ADR 与契约文件为准。
+    </footer>
+  </main>
+</div>
+
+<script>
+(function(){
+  var links = Array.prototype.slice.call(document.querySelectorAll('#toc a'));
+  var heads = links.map(function(a){ return document.querySelector(a.getAttribute('href')); });
+  var side = document.getElementById('side');
+  var btn = document.getElementById('menubtn');
+  var bar = document.getElementById('progress');
+
+  btn.addEventListener('click', function(){ side.classList.toggle('open'); });
+  links.forEach(function(a){
+    a.addEventListener('click', function(){
+      if(window.innerWidth <= 1100){ side.classList.remove('open'); }
+    });
+  });
+
+  function onScroll(){
+    var y = window.scrollY + 120;
+    var idx = 0;
+    for(var i=0;i<heads.length;i++){
+      if(heads[i] && heads[i].offsetTop <= y){ idx = i; }
+    }
+    links.forEach(function(a,i){ a.classList.toggle('on', i===idx); });
+    var h = document.documentElement.scrollHeight - window.innerHeight;
+    bar.style.width = (h>0 ? Math.min(100, window.scrollY/h*100) : 0) + '%';
+  }
+  window.addEventListener('scroll', onScroll, {passive:true});
+  window.addEventListener('resize', onScroll);
+  onScroll();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knowledge-hub.local/contracts/app-profile.schema.json",
+  "title": "AppProfile",
+  "version": "1.0.0",
+  "description": "后端下发、通用应用前端运行时渲染的应用配置契约。领域差异全部走此配置，前端本体零改动。",
+  "type": "object",
+  "required": ["appId", "appSlug", "name", "status", "profileVersion", "kbIds", "brand", "interaction", "widgets", "access"],
+  "properties": {
+    "appId": { "type": "string", "pattern": "^app_[a-z0-9_]+$" },
+    "appSlug": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+    "name": { "type": "string", "minLength": 1 },
+    "status": { "type": "string", "enum": ["DRAFT", "REVIEWING", "PUBLISHED", "DEPRECATED", "ARCHIVED"] },
+    "profileVersion": { "type": "integer", "minimum": 1 },
+    "kbIds": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+    "brand": {
+      "type": "object",
+      "required": ["primaryColor", "title", "welcome", "suggestedQuestions", "disclaimer"],
+      "properties": {
+        "primaryColor": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "logoUrl": { "type": "string" },
+        "title": { "type": "string" },
+        "welcome": { "type": "string" },
+        "suggestedQuestions": { "type": "array", "items": { "type": "string" } },
+        "disclaimer": { "type": "string" }
+      }
+    },
+    "interaction": {
+      "type": "object",
+      "required": ["multiTurn", "stream", "citationStyle", "language"],
+      "properties": {
+        "multiTurn": { "type": "boolean" },
+        "stream": { "type": "boolean" },
+        "citationStyle": { "type": "string", "enum": ["[n]", "【n】"] },
+        "emptyHint": { "type": "string" },
+        "language": { "type": "string", "default": "zh-CN" }
+      }
+    },
+    "widgets": {
+      "type": "array",
+      "items": { "type": "string", "enum": ["citation", "kv", "table", "relation"] },
+      "description": "启用的展示块类型；未注册的 type 由前端降级为 citation 文本卡。"
+    },
+    "access": {
+      "type": "object",
+      "required": ["mode"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["public", "token", "member", "sso"] },
+        "allowedAcl": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

@@ -1,0 +1,26 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  namespace: knowledge-hub
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: grafana } }
+  template:
+    metadata: { labels: { app: grafana, kh.role: observability } }
+    spec:
+      containers:
+        - name: grafana
+          image: grafana/grafana:11.5.2
+          env:
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: kh-secrets, key: GRAFANA_PASSWORD } }
+          ports: [{ containerPort: 3000 }]
+          volumeMounts:
+            - { name: provisioning, mountPath: /etc/grafana/provisioning }
+            - { name: dashboards, mountPath: /var/lib/grafana/dashboards }
+      volumes:
+        - name: provisioning
+          configMap: { name: kh-grafana-provisioning }
+        - name: dashboards
+          configMap: { name: kh-grafana-dashboards }

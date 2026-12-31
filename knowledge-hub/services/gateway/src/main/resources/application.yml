@@ -1,0 +1,94 @@
+server:
+  port: 8080
+spring:
+  application:
+    name: gateway
+  datasource:
+    url: ${kh.mysql.jdbc}
+    username: ${kh.mysql.user}
+    password: ${kh.mysql.password}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      timeout: 2s
+  cloud:
+    gateway:
+      httpclient:
+        connect-timeout: 10000
+        # SSE 长连接读超时 >= 120s（v1.0 8.2）
+        response-timeout: 300s
+      routes:
+        # SSE 路由禁止 Retry 与响应缓冲，避免重复推送与假流式
+        - id: platform-sse
+          uri: ${KH_PLATFORM_URL:http://127.0.0.1:8081}
+          predicates:
+            - Path=/api/v1/apps/*/chat/stream,/api/v1/open/apps/*/chat/stream
+        - id: platform-service
+          uri: ${KH_PLATFORM_URL:http://127.0.0.1:8081}
+          predicates:
+            - Path=/api/v1/**,/health,/actuator/**
+          filters:
+            # 仅对幂等 GET 重试，禁止对非幂等 POST 重试
+            - name: Retry
+              args:
+                retries: 1
+                methods: GET
+                statuses: BAD_GATEWAY, GATEWAY_TIMEOUT
+        - id: agent-service
+          uri: ${KH_AGENT_URL:http://127.0.0.1:8001}
+          predicates:
+            - Path=/agent/v1/**
+kh:
+  mysql:
+    jdbc: ${KH_MYSQL_JDBC:jdbc:mysql://127.0.0.1:3306/knowledge_hub?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
+    user: ${KH_MYSQL_USER:root}
+    password: ${KH_MYSQL_PASSWORD:kh_root_pwd}
+  jwt:
+    secret: ${KH_JWT_SECRET:knowledge-hub-dev-jwt-secret-change-in-production-2026}
+    issuer: ${KH_JWT_ISSUER:knowledge-hub}
+  gateway:
+    require-api-key: true
+    public-paths:
+      - /health
+      - /actuator/health
+      - /api/v1/auth/login
+      - /api/v1/auth/register
+      - /api/v1/apps/*/profile
+      - /api/v1/open/apps/*/profile
+      - /api/v1/apps/*/chat/stream
+      - /api/v1/open/apps/*/chat/stream
+      - /api/v1/feedback
+      - /api/v1/sessions
+      - /api/v1/sessions/*
+    ratelimit:
+      capacity: 60
+      refill-per-second: 30
+      default-max-sse-connections: 20
+      fail-closed: false
+      script-path: ${KH_RATELIMIT_LUA:../deploy/redis/ratelimit.lua}
+    gray:
+      header: X-Gray-Version
+      values: gray,v2,canary
+      target: ${KH_GRAY_PLATFORM_URL:http://127.0.0.1:8082}
+resilience4j:
+  circuitbreaker:
+    instances:
+      platformService:
+        slidingWindowSize: 20
+        minimumNumberOfCalls: 5
+        failureRateThreshold: 50
+        waitDurationInOpenState: 15s
+        permittedNumberOfCallsInHalfOpenState: 3
+      agentService:
+        slidingWindowSize: 20
+        minimumNumberOfCalls: 5
+        failureRateThreshold: 50
+        waitDurationInOpenState: 15s
+        permittedNumberOfCallsInHalfOpenState: 3
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics

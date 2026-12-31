@@ -1,0 +1,32 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-agent
+  namespace: knowledge-hub
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: ai-agent } }
+  template:
+    metadata:
+      labels: { app: ai-agent, kh.role: agent }
+    spec:
+      containers:
+        - name: ai-agent
+          image: knowledge-hub/ai-agent:2.0.0
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              python -m ai.agent.grpc_server &
+              exec uvicorn agent.app:app --app-dir ai --host 0.0.0.0 --port 8001
+          envFrom:
+            - configMapRef: { name: kh-config }
+            - secretRef: { name: kh-secrets }
+          ports:
+            - { name: http, containerPort: 8001 }
+            - { name: grpc, containerPort: 50051 }
+          readinessProbe:
+            httpGet: { path: /health, port: 8001 }
+            initialDelaySeconds: 15
+          resources:
+            requests: { cpu: "500m", memory: 1Gi }
+            limits: { cpu: "2", memory: 4Gi }

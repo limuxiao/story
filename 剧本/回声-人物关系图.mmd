@@ -1,0 +1,121 @@
+%% 《回声》人物关系图 —— 纯文本源码，任意编辑器可改
+%% 线型：实线 --> 组织/单线联系；虚线 -.-> 情感/同乡/同学/家庭；粗线 ==> 冲突/生死/敌对
+%% 改完可粘贴到 https://mermaid.live 预览，或用配套的《回声-人物关系图.html》直接编辑并实时看图
+flowchart TB
+
+  %% ===== 中共地下线 =====
+  subgraph CP["中共地下线"]
+    direction TB
+    S["沈硕（老猫）<br/>原名沈应时·临海日报主编"]
+    L["林深（白狐）<br/>后勤组组长·日文翻译"]
+    U["苏晴（雨燕）<br/>情报组译电员"]
+    W["吴妈（寒鸦）<br/>顾家佣人"]
+    F["方敏<br/>苏晴上线·女子学校教师"]
+  end
+
+  %% ===== 临海情报站（国民政府）=====
+  subgraph ST["临海情报站（国民政府）"]
+    direction TB
+    G["顾长风<br/>站长·兼审讯组组长"]
+    C["程敬之<br/>副站长·兼行动组组长"]
+    SL["宋兰<br/>情报组组长"]
+    H["高明远（河狸）<br/>特派员·督察组·实为叛徒"]
+    O["欧阳欣<br/>站长秘书"]
+    D["小杜<br/>顾长风司机"]
+    ZM["周牧<br/>后勤助理"]
+    TG["老唐·老齐<br/>档案员／厨师"]
+  end
+
+  %% ===== 顾家 =====
+  subgraph FAM["顾家"]
+    direction TB
+    SF["孙夫人<br/>顾长风之妻"]
+    GP["顾鹏飞<br/>之子·不出场"]
+  end
+
+  %% ===== 日方「灰隼」=====
+  subgraph JP["日方「灰隼」"]
+    direction TB
+    QG["全谷介信<br/>灰隼首脑"]
+    KX["小林正雄<br/>日本商会贸易协调室室长"]
+  end
+
+  %% ===== 英方 =====
+  subgraph UK["英方"]
+    direction TB
+    HL["哈洛<br/>英国情报机构驻临海代表"]
+    BL["布兰奇<br/>英国商会协商成员"]
+  end
+
+  %% ===== 临海地方实力派 =====
+  subgraph LOCAL["临海地方实力派"]
+    direction TB
+    HS["何绍洋<br/>临海首富·云福山铜矿"]
+    HT["何婷婷<br/>何绍洋独生女"]
+  end
+
+  PORT{{"港口三方协商"}}
+
+  %% --- 组织隶属与单线联系（实线）---
+  S -->|"单线·上线"| L
+  S -->|"单线·下线"| W
+  F -->|"单线·上线"| U
+  G -->|"直属"| C
+  G -->|"直属"| SL
+  G -->|"直属"| L
+  G -->|"设立督察组"| H
+  G -->|"秘书"| O
+  L -->|"后勤组"| D
+  L -->|"后勤组"| ZM
+  L -->|"后勤组"| TG
+  G -->|"主仆"| W
+  G -->|"雇主"| D
+
+  %% --- 情感、同乡、同学、家庭（虚线）---
+  L -.->|"互不知身份·互生情愫"| U
+  SL -.->|"爱慕·求而不得"| L
+  H -.->|"曾追求未果"| SL
+  SL -.->|"闺蜜"| U
+  O -.->|"闺蜜"| U
+  SL -.->|"不睦"| O
+  S -.->|"同乡"| G
+  H -.->|"黄埔同期"| SL
+  L -.->|"留日同学"| KX
+  C -.->|"关系紧张·欲取代"| G
+  G -.->|"夫妻·关系紧张"| SF
+  G -.->|"父子"| GP
+  HS -.->|"父女"| HT
+  G -.->|"远房表弟·崇拜"| TG
+
+  %% --- 港口三方协商 ---
+  L -->|"国府代表"| PORT
+  KX -->|"日方代表"| PORT
+  HL -->|"英方"| PORT
+  BL -->|"英方"| PORT
+
+  %% --- 冲突、生死、敌对（粗线）---
+  H ==>|"叛徒·严刑拷打"| S
+  L ==>|"为护林深·奉命处决"| S
+  D ==>|"击毙"| G
+  G ==>|"射杀"| ZM
+  SL ==>|"为护林深中弹身亡"| L
+  U ==>|"击毙"| QG
+  QG ==>|"扔进大海·派杀手暗杀"| KX
+  L ==>|"救起"| KX
+  QG ==>|"绑架"| HT
+  L ==>|"营救"| HT
+  QG -.->|"图谋铜矿·控制港口"| HS
+
+  %% --- 阵营配色 ---
+  classDef cp fill:#e8f3e8,stroke:#2e7d32,color:#1b5e20
+  classDef st fill:#e8eef7,stroke:#1565c0,color:#0d47a1
+  classDef fam fill:#f5eef7,stroke:#6a1b9a,color:#4a148c
+  classDef jp fill:#fdecea,stroke:#c62828,color:#b71c1c
+  classDef uk fill:#eef4f8,stroke:#455a64,color:#263238
+  classDef loc fill:#fff3e0,stroke:#ef6c00,color:#e65100
+  class S,L,U,W,F cp
+  class G,C,SL,H,O,D,ZM,TG st
+  class SF,GP fam
+  class QG,KX jp
+  class HL,BL uk
+  class HS,HT loc

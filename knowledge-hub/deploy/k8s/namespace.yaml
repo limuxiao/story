@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: knowledge-hub
+  labels:
+    app.kubernetes.io/part-of: knowledge-hub
+    kh.tier: platform

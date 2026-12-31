@@ -1,0 +1,80 @@
+# KnowledgeHub Helm 默认值（开发/验收；生产请覆盖镜像、密钥与资源配额）
+nameOverride: ""
+fullnameOverride: ""
+
+global:
+  imagePullPolicy: IfNotPresent
+  otelEndpoint: "http://otel-collector:4317"
+  mysqlHost: mysql
+  redisUrl: "redis://redis:6379/0"
+  milvusUri: "http://milvus:19530"
+  s3Endpoint: "http://minio:9000"
+  rabbitmqHost: rabbitmq
+
+secretName: kh-secrets
+
+gateway:
+  enabled: true
+  replicaCount: 2
+  image: knowledge-hub/gateway:2.0.0
+  port: 8080
+  requireApiKey: true
+  resources:
+    requests: { cpu: 200m, memory: 512Mi }
+    limits: { cpu: "1", memory: 1Gi }
+
+platform:
+  enabled: true
+  replicaCount: 2
+  image: knowledge-hub/platform-service:2.0.0
+  port: 8081
+  resources:
+    requests: { cpu: 200m, memory: 512Mi }
+    limits: { cpu: "1", memory: 1Gi }
+
+agent:
+  enabled: true
+  replicaCount: 2
+  image: knowledge-hub/ai-agent:2.0.0
+  httpPort: 8001
+  grpcPort: 50051
+  resources:
+    requests: { cpu: 500m, memory: 1Gi }
+    limits: { cpu: "2", memory: 4Gi }
+
+ingestWorker:
+  enabled: true
+  image: knowledge-hub/ai-agent:2.0.0
+  minReplicas: 0
+  maxReplicas: 20
+  queueLength: "16"
+
+web:
+  platformEnabled: true
+  appRuntimeEnabled: true
+  platformImage: knowledge-hub/web-platform:2.0.0
+  appRuntimeImage: knowledge-hub/web-app-runtime:2.0.0
+  platformPort: 5173
+  appRuntimePort: 5174
+
+ingress:
+  enabled: false
+  className: nginx
+  host: kh.example.com
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
+  tls: []
+
+autoscaling:
+  enabled: true
+  gatewayMaxReplicas: 10
+  platformMaxReplicas: 8
+  agentMaxReplicas: 12
+
+observability:
+  enabled: true
+  otelImage: otel/opentelemetry-collector-contrib:0.114.0
+  prometheusImage: prom/prometheus:v3.2.1
+  lokiImage: grafana/loki:3.4.2
+  grafanaImage: grafana/grafana:11.5.2
